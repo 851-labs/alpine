@@ -23,7 +23,7 @@ make test      # includes a complete headless run through the compiled ABI
 make play
 ```
 
-The optional `make display-test` uses Xvfb, xauth, xdotool, xwd and timeout. To refresh the screenshot after building, run `bash tools/display-test.sh docs/orbit.png` with ffmpeg installed.
+Run `make screenshot-test` with Python 3 and FFmpeg to check that both documentation PNGs use RGB24 and decode to fully opaque, nonblank frames. The optional `make display-test` also exercises a fresh Orbit capture using Xvfb, xauth, xdotool, xwd and timeout. Run `make screenshots` to regenerate both images from Orbit and the Relay replay. This builds the Relay window with CMake and Ninja.
 
 ## Embed a simulation
 
