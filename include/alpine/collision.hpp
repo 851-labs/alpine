@@ -91,16 +91,52 @@ inline Contact cast_box(Vec3 start, double radius, Vec3 delta, const Box& box) {
 }
 }
 
-// Positive radius, ordered bounds, finite coordinates. Equal hits keep input order.
-inline Contact sweep_sphere(const std::vector<Box>& boxes, Vec3 start, double radius,
-                            Vec3 delta, std::uint32_t mask = ~0u) {
+// Vertical capsule centered at position. half_segment is the distance from
+// the midpoint to either cap center. A zero length segment gives a sphere.
+struct Capsule {
+    Vec3 position, velocity;
+    double radius, half_segment;
+    double height() const { return 2*(radius+half_segment); }
+    Vec3 feet() const { return position-Vec3{0,radius+half_segment,0}; }
+};
+
+// Positive radius, nonnegative half_segment, ordered bounds, finite coordinates.
+// Equal hits keep input order.
+inline Contact sweep_capsule(const std::vector<Box>& boxes, Vec3 start, double radius,
+                             double half_segment, Vec3 delta, std::uint32_t mask = ~0u) {
     Contact best;
     for (const auto& box : boxes) {
         if (!(mask & box.layers)) continue;
-        auto contact = detail::cast_box(start,radius,delta,box);
+        // A vertical segment swept against an axis-aligned box extends
+        // only its Y interval. The remaining radius uses the sphere solver.
+        Box expanded=box;
+        expanded.low.y-=half_segment;
+        expanded.high.y+=half_segment;
+        auto contact = detail::cast_box(start,radius,delta,expanded);
         if (contact.hit && (!best.hit || contact.fraction < best.fraction)) best = contact;
     }
     return best;
+}
+
+inline Contact sweep_sphere(const std::vector<Box>& boxes, Vec3 start, double radius,
+                            Vec3 delta, std::uint32_t mask = ~0u) {
+    return sweep_capsule(boxes,start,radius,0,delta,mask);
+}
+
+// Start in a valid pose. Shrinking removes volume. Extending adds only
+// the sweep of the upper cap. A blocked stand leaves the pose untouched.
+inline bool try_height(const std::vector<Box>& boxes, Capsule& body, double height,
+                       std::uint32_t mask = ~0u) {
+    if (!std::isfinite(height) || height<2*body.radius) return false;
+    double change = height-body.height();
+    if (change>0) {
+        Vec3 top = body.position+Vec3{0,body.half_segment,0};
+        auto hit = sweep_sphere(boxes,top,body.radius,{0,change,0},mask);
+        if (hit.hit && hit.fraction<1) return false;
+    }
+    body.position.y+=change*.5;
+    body.half_segment=height*.5-body.radius;
+    return true;
 }
 
 struct Sphere {
@@ -119,12 +155,12 @@ struct Motion {
     }
 };
 
-inline Motion move_and_slide(const std::vector<Box>& boxes, Sphere& body, double seconds,
+inline Motion move_and_slide(const std::vector<Box>& boxes, Capsule& body, double seconds,
                              std::uint32_t mask = ~0u) {
     Motion motion;
     while (motion.count < int(motion.contacts.size())) {
         auto delta = body.velocity*seconds;
-        auto hit = sweep_sphere(boxes,body.position,body.radius,delta,mask);
+        auto hit = sweep_capsule(boxes,body.position,body.radius,body.half_segment,delta,mask);
         if (!hit.hit) {
             body.position = body.position + delta;
             return motion;
@@ -137,6 +173,15 @@ inline Motion move_and_slide(const std::vector<Box>& boxes, Sphere& body, double
     // Stop at the last safe point instead of integrating unchecked through geometry.
     motion.exhausted = true;
     return motion;
+}
+
+inline Motion move_and_slide(const std::vector<Box>& boxes, Sphere& body, double seconds,
+                             std::uint32_t mask = ~0u) {
+    Capsule point{body.position,body.velocity,body.radius,0};
+    auto result=move_and_slide(boxes,point,seconds,mask);
+    body.position=point.position;
+    body.velocity=point.velocity;
+    return result;
 }
 
 // Retract the boom before a wall can hide the subject. Start outside solids.

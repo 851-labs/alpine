@@ -94,3 +94,16 @@ auto camera = alpine::chase_camera(solids, ball.position, {0,3,-6}, ball.positio
 - `move_and_slide` updates position and velocity against static boxes. Apply acceleration first. Each contact fraction refers to the remaining step. `grounded()` checks normals encountered during that step. For resting support, apply gravity or cast down. Check `exhausted` for the six-contact limit. Resolve invalid spawns separately.
 - `chase_camera` sweeps from a clear pivot to the requested offset and faces the target. Choose clearance large enough for the near plane. `Camera::project` returns pixel x/y and forward depth. Discard points nearer than `near_plane`.
 - `make core` exercises the geometry against 4,000 seeded distance searches without a window, GPU or Blood compiler.
+
+### Upright character collision
+
+Use `Capsule` with the same boxes, masks and `move_and_slide` call as a sphere. Position is the shape center. The last two arguments are radius and half the length of the straight section. Full height includes both round caps.
+
+```cpp
+alpine::Capsule actor{{0,.9,0},{1,-1,3},.32,.58}; // 1.8 m tall
+auto motion = alpine::move_and_slide(solids, actor, 1.0/60);
+bool crouched = alpine::try_height(solids, actor, 1.1);
+bool stood = alpine::try_height(solids, actor, 1.8);
+```
+
+From a valid pose, `try_height` keeps the feet fixed and checks the upper cap's entire path. A ceiling blocks expansion without changing the pose. A requested height below the diameter is invalid. Read `actor.feet()` for the animation origin. For pure queries, use `sweep_capsule(solids, actor.position, actor.radius, actor.half_segment, displacement, mask)`. The axis is fixed to world Y. The host owns stairs, stance policy, input and gravity.

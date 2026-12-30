@@ -53,6 +53,12 @@ int main() try {
     require(hash==0xb3eab45c4be0dbc1ull,"millimetre trajectory changed");
     require(run.won() && jumps==3 && run.tick()==392,"recording did not finish on time");
 
+    // A character host can query the same deck and rail set as the ball.
+    alpine::Capsule walker{{0,.9,0},{6,-1,2},.32,.58};
+    auto curb=alpine::move_and_slide(course().solids,walker,1.);
+    require(curb.grounded() && !curb.exhausted && walker.position.x<3.2 &&
+            walker.position.x>3.1 && std::abs(walker.position.z-2)<1e-6,
+            "capsule did not slide along the first platform curb");
     Run drive;
     for (int i=0; i<100; ++i) drive.step({1});
     require(drive.ball.position.x<3 && drive.ball.position.x>2.8,"curb failed");

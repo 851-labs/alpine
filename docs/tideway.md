@@ -32,7 +32,7 @@ Follow [the pinned dependency guide](embedding.md) to link `Alpine::Core`. No sc
 | Presentation | [raster.hpp](../include/alpine/raster.hpp) is an optional CPU triangle renderer with near-plane clipping and reciprocal-depth testing. Call `begin(camera)`, submit world-space triangles, then draw overlays. Pixel words are 0x00RRGGBB. Export only the three color bytes. |
 | Testing | [History](../include/alpine/history.hpp) records commands and snapshots. The [motion test](../examples/tideway/test.cpp) corrects a dropped jump after a fall and compares every subsequent position and velocity to the uninterrupted simulation. |
 
-The host owns time, input and collision data. Use consistent units, +Y up and +Z camera forward. Tideway uses metres and a 60 Hz command stream. Its decks and curbs are solid axis-aligned boxes. Gates are crossing tests. Scenery is decorative. A sphere against ordered static boxes is the supported moving shape here. Mesh contacts, character capsules and dynamic rigid bodies are outside this sample.
+The host owns time, input and collision data. Use consistent units, +Y up and +Z camera forward. Tideway uses metres and a 60 Hz command stream. Its decks and curbs are solid axis-aligned boxes. Gates are crossing tests. Scenery is decorative. The movement test also drives an upright character capsule against the same deck and curb. Mesh contacts and dynamic rigid bodies are outside this sample.
 
 ## Change the game
 
