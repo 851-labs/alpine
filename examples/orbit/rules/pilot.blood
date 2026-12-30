@@ -1,0 +1,11 @@
+namespace orbit
+
+@export("orbit_move")
+pub fn steer(position:i32, direction:i32) -> i32 {
+    (position + direction + 120) % 120
+}
+
+test "wrap both ways" {
+    assert steer(0,-1) == 119
+    assert steer(119,1) == 0
+}

@@ -1,0 +1,2 @@
+namespace orbit
+pub fn main() {}

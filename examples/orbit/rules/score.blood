@@ -1,0 +1,14 @@
+namespace orbit
+
+@export("orbit_score")
+pub fn points(score:i32, combo:i32, result:i32) -> i32 {
+    if result == 1 { score + 10 + combo * 2 }
+    else if result == -1 && score >= 10 { score - 10 }
+    else if result == -1 { 0 }
+    else { score }
+}
+
+test "hazards cannot create debt" {
+    assert points(4,0,-1) == 0
+    assert points(10,1,1) == 22
+}

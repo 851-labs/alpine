@@ -1,0 +1,50 @@
+# Alpine
+
+A small C++17 game engine with Blood gameplay rules. Run the same fixed-step simulation in a window, a prediction loop or a headless test.
+
+## Play Orbit
+
+Catch twenty incoming arcs with the gold satellite. Mint builds a combo. Red costs ten points. Press **Space** to launch or replay, **A/D** or the **arrow keys** to turn, and **Esc** to quit.
+
+![Orbit launch screen](docs/orbit.png)
+
+On Linux use GNU Make 4.3+, Bash, a C++17 compiler and Blood 0.0.25 on PATH. The window also needs X11 development files and a 24-bit display.
+
+```sh
+make core      # engine tests with just C++ and Make
+make rules     # just the Blood tests
+make test      # includes a complete headless run through the compiled ABI
+make play
+```
+
+The optional `make display-test` uses Xvfb, xauth, xdotool, xwd and timeout. To refresh the screenshot after building, run `bash tools/display-test.sh docs/orbit.png` with ffmpeg installed.
+
+## Embed a simulation
+
+Add `include/` to the host's include path. The simulation is header-only.
+
+```cpp
+#include <alpine/world.hpp>
+
+struct Command { int speed; };
+struct Distance {
+    int meters = 0;
+    template<class View>
+    Distance next(const View&, Command command) const {
+        return {meters + command.speed};
+    }
+};
+using Simulation = alpine::World<Command, Distance>;
+```
+
+- Start with `Simulation sim;`. Call `sim.step({2})` exactly once per command tick. Read `sim.get<Distance>().meters` and `sim.tick()` after commit. Tick zero is the initial state.
+- Each system owns one value and returns its replacement. All systems see the same pre-step world through const references. Duplicate types fail compilation. Keep values self-contained and moves nonthrowing. A throwing rule leaves the previous tick intact. Keep I/O and external mutations outside the step.
+- Copy the world for an in-memory checkpoint. Reassign it and replay recorded commands to resimulate. Use explicit field codecs for storage or network exchange. Tuple memory layout is private.
+- For local presentation, `alpine::Clock<60,8>::advance` accepts elapsed nanoseconds and returns at most eight steps, dropping excess whole ticks. Use the host's exact tick sequence for authoritative play. The optional X11 surface lives in its own header.
+- Build a Blood package with `bash tools/blood.sh PACKAGE OUTPUT UNIQUE_PREFIX`. Include the generated `rules.h` and link the matching `rules.a`. Use a separate output directory, runtime prefix and unique export names per package. Rebuild both together when signatures change. See [Orbit's adapters](examples/orbit/game.hpp) for trap handling and cross-system reads.
+
+## Work in parallel
+
+Own a rule and its tests together in one Blood file. Orbit separates [steering](examples/orbit/rules/pilot.blood), [pulse timing and contacts](examples/orbit/rules/pulse.blood) and [scoring](examples/orbit/rules/score.blood). New files in the package are discovered automatically. Agree on exported signatures before splitting work. Keep host wiring in the composition unit and presentation in the window client. Run `make rules` during edits and `make test` before merging.
+
+This is an early source interface. Pin a revision in downstream builds. No public license has been selected.
