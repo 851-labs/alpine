@@ -1,0 +1,80 @@
+namespace atelier
+
+// Broad-phase fit assertions on posed geometry. "on" additionally requires
+// the bottom of A to match the height of the top of B.
+@derive(std.Json)
+pub struct Fit {
+    name:str, a:str, b:str, mode:str="overlap"
+    first:u64, last:u64, tolerance:f64=0.001
+}
+@derive(Copy)
+pub struct Bounds { low:V, high:V }
+@derive(std.Json)
+pub struct Measure { name:str, samples:u64, max_error:f64, worst_tick:u64 }
+
+pub fn Asset.mesh_index(a:Asset,name:str) -> u64 fails { Issue } {
+    for i in 0..a.meshes.len() {
+        if a.meshes[i].name==name { return i }
+    }
+    fail .Invalid("missing mesh: $name")
+}
+priv fn Bounds.extend(mut b:Bounds,v:V) {
+    b.low.x=std.num.min(b.low.x,v.x)
+    b.low.y=std.num.min(b.low.y,v.y)
+    b.low.z=std.num.min(b.low.z,v.z)
+    b.high.x=std.num.max(b.high.x,v.x)
+    b.high.y=std.num.max(b.high.y,v.y)
+    b.high.z=std.num.max(b.high.z,v.z)
+}
+priv fn bounds(tris:[Triangle]) -> Bounds fails { Issue } {
+    need(tris.len()>0,"empty mesh")?
+    let box=Bounds{low:tris[0].a,high:tris[0].a}
+    for t in tris {
+        box.extend(t.a)
+        box.extend(t.b)
+        box.extend(t.c)
+    }
+    box
+}
+pub fn Bounds.gap(a:Bounds,b:Bounds,mode:str) -> f64 {
+    let d=a.low.sub(b.high)
+    let e=b.low.sub(a.high)
+    let x=std.num.max(0.0,std.num.max(d.x,e.x))
+    let y=if mode=="on" { d.y.abs() } else { std.num.max(0.0,std.num.max(d.y,e.y)) }
+    let z=std.num.max(0.0,std.num.max(d.z,e.z))
+    v(x,y,z).length()
+}
+
+pub fn Asset.audit(a:Asset,bind:[Pose],count:u64) -> Vec<Measure> fails { Issue } {
+    need(count>0,"empty clip")?
+    let results:Vec<Measure> = []
+    let used=Vec.filled<bool>(a.meshes.len(),false)
+    for f in a.fits {
+        need(f.last<count,"fit ${f.name} extends beyond clip")?
+        used[a.mesh_index(f.a)?]=true
+        used[a.mesh_index(f.b)?]=true
+        results.push(Measure{name:f.name.clone(),samples:f.last-f.first+1,max_error:0.0,worst_tick:f.first})
+    }
+    for tick in 0..count {
+        let frame=a.pose(tick,false)?
+        let boxes=Vec.filled<Bounds>(a.meshes.len(),Bounds{low:V{},high:V{}})
+        for i in 0..a.meshes.len() {
+            if used[i] {
+                let tris:Vec<Triangle> = []
+                a.emit_mesh(a.meshes[i],bind,frame,mut tris)?
+                boxes[i]=bounds(tris)?
+            }
+        }
+        for i in 0..a.fits.len() {
+            let f=a.fits[i]
+            if tick<f.first || tick>f.last { continue }
+            let gap=boxes[a.mesh_index(f.a)?].gap(boxes[a.mesh_index(f.b)?],f.mode)
+            need(gap<=f.tolerance,"fit ${f.name} (${f.a}, ${f.b}) misses tick $tick by $gap")?
+            if gap>results[i].max_error {
+                results[i].max_error=gap
+                results[i].worst_tick=tick
+            }
+        }
+    }
+    results
+}

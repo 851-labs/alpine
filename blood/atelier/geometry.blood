@@ -1,0 +1,87 @@
+namespace atelier
+
+@derive(Copy)
+pub struct Triangle { a:V, b:V, c:V, color:V }
+@derive(Copy)
+pub struct Skin {
+    first:Pose, second:Pose, bindDelta:V
+}
+pub fn Skin.point(s:Skin,local:V,weight:f64) -> V {
+    // Bind joints differ only by translation. Each influence transforms
+    // the same rest-space vertex from its own local coordinates.
+    let p=s.first.point(local)
+    if weight==0.0 { return p }
+    p.mix(s.second.point(local.add(s.bindDelta)),weight)
+}
+
+priv fn face(mut out:Vec<Triangle>, a:V,b:V,c:V,paint:Paint) {
+    let n=b.sub(a).cross(c.sub(a))
+    let length=n.length()
+    if length<0.0000000001 { return }
+    let unit=n.scale(1.0/length)
+    let key=std.num.max(0.0,unit.dot(v(-0.44,0.72,0.53)))
+    let rim=std.num.max(0.0,unit.dot(v(0.8,0.42,-0.42)))
+    let fill=0.53+key*0.53+rim*0.34
+    let color=paint.rgb.scale(fill).add(v(9.0,12.0,24.0).scale(1.0-key)).mix(paint.rgb,paint.glow)
+    out.push(Triangle{a,b,c,color})
+}
+
+priv fn Mesh.row(m:Mesh,index:u64) -> Ring {
+    if m.kind=="loft" { return m.rings[index] }
+    if m.kind=="box" {
+        return Ring { y:if index==0 { -m.size.y } else { m.size.y }, x:m.size.x, z:m.size.z }
+    }
+    let angle=index.to_f64()*3.141592653589793/12.0-1.5707963267948966
+    Ring { y:m.size.y*angle.sin(),x:m.size.x*angle.cos(),z:m.size.z*angle.cos() }
+}
+
+pub fn Mesh.emit(m:Mesh, skin:Skin, paint:Paint, mut triangles:Vec<Triangle>) {
+    let count:u64=if m.kind=="loft" { m.rings.len() } else if m.kind=="box" { 2 } else { 13 }
+    let sides:u64=if m.kind=="box" { 4 } else { m.sides }
+    let previous:Vec<V> = []
+    for i in 0..count {
+        let row=m.row(i)
+        let line:Vec<V> = []
+        for j in 0..sides {
+            let angle=6.283185307179586*j.to_f64()/sides.to_f64()
+            let p=if m.kind=="box" {
+                v(if j<2 { row.x } else { -row.x },row.y,if j==0 || j==3 { row.z } else { -row.z })
+            } else { v(row.x*angle.sin(),row.y,row.z*angle.cos()) }
+            line.push(skin.point(m.offset.add(p),row.blend))
+        }
+        for j in 0..sides {
+            let k=(j+1)%sides
+            if i>0 {
+                face(mut triangles,previous[j],previous[k],line[k],paint)
+                face(mut triangles,previous[j],line[k],line[j],paint)
+            }
+            if i==0 || i==count-1 {
+                let center=skin.point(m.offset.add(v(0.0,row.y,0.0)),row.blend)
+                if i==0 { face(mut triangles,center,line[k],line[j],paint) }
+                else { face(mut triangles,center,line[j],line[k],paint) }
+            }
+        }
+        previous=move line
+    }
+}
+
+
+test "blended elbow preserves the common bind point" {
+    let arm=identity()
+    let forearm=arm.child(v(0.0,-1.0,0.0),v(0.0,0.0,90.0))
+    let skin=Skin { first:arm,second:forearm,bindDelta:v(0.0,1.0,0.0) }
+    assert skin.point(v(0.0,-2.0,0.0),0.5).sub(v(0.5,-1.5,0.0)).length()<0.000001
+}
+
+pub fn Asset.emit_mesh(a:Asset,m:Mesh,bind:[Pose],frame:[Pose],mut out:Vec<Triangle>) fails { Issue } {
+    let first=a.anchor(m.joint)?
+    let second=if m.second.is_empty() { first } else { a.bone(m.second)? }
+    let skin=Skin { first:frame[first],second:frame[second],bindDelta:bind[first].p.sub(bind[second].p) }
+    m.emit(skin,a.paints[a.paint(m.material)?],mut out)
+}
+
+pub fn Asset.triangles(a:Asset,bind:[Pose],frame:[Pose]) -> Vec<Triangle> fails { Issue } {
+    let out:Vec<Triangle> = []
+    for m in a.meshes { a.emit_mesh(m,bind,frame,mut out)? }
+    out
+}

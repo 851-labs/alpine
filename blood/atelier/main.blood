@@ -1,0 +1,97 @@
+namespace atelier
+
+@derive(std.Json)
+pub struct SocketInfo { name:str, position:V }
+@derive(std.Json)
+pub struct GearInfo { name:str, socket:str, position:V }
+@derive(std.Json)
+pub struct Report {
+    tick:u64, triangles:u64, meshes:u64, skinned:u64, tracks:u64, materials:u64
+    joints:Vec<SocketInfo>, gear:Vec<GearInfo>, worst_handoff_gap:f64
+}
+@derive(std.Json)
+pub struct Error { error:str }
+
+priv fn report(a:Asset,frame:[Pose],tick:u64,count:u64,gap:f64) -> Report {
+    let joints:Vec<SocketInfo> = []
+    let gear:Vec<GearInfo> = []
+    let skinned:u64=0
+    for i in 0..a.joints.len() {
+        joints.push(SocketInfo{name:a.joints[i].name.clone(),position:frame[i].p})
+    }
+    for i in 0..a.mounts.len() {
+        let m=a.mounts[i]
+        gear.push(GearInfo{name:m.name.clone(),socket:m.grips[m.active(tick)].socket.clone(),
+            position:frame[a.joints.len()+i].p})
+    }
+    for mesh in a.meshes { if !mesh.second.is_empty() { skinned=skinned+1 } }
+    Report {tick,triangles:count,meshes:a.meshes.len(),skinned,tracks:a.tracks.len(),
+        materials:a.paints.len(),joints:move joints,gear:move gear,worst_handoff_gap:gap}
+}
+
+priv fn number(s:str) -> u64 fails { Issue } {
+    std.num.parse_u64(s) catch { _ => fail .Invalid("expected a nonnegative integer: $s") }
+}
+
+pub fn execute(args:[str]) needs { std.sys.Fs, std.sys.Stdio } fails { Issue, std.sys.IoError, std.Malformed } {
+    need(args.len()>=2,"atelier preview SOURCE OUT.ppm TICK YAW | inspect SOURCE TICK | bake SOURCE OUT.json | film SOURCE COUNT | audit SOURCE COUNT")?
+    let op=args[0]
+    let path=args[1]
+    let a=if path.ends_with(".json") { asset_part(path)? } else { assemble(path)? }
+    a.validate()?
+    let bind=a.pose(0,true)?
+    let gap=a.contacts()?
+    if op=="bake" {
+        need(args.len()==3,"bake SOURCE OUT.json")?
+        std.sys.write_text(args[2],std.json.encode(a))?
+        return
+    }
+    if op=="audit" {
+        need(args.len()==3,"audit SOURCE COUNT")?
+        let results=a.audit(bind,number(args[2])?)?
+        std.sys.Stdio.write_out(std.json.encode(results))?
+        std.sys.Stdio.write_out("\n")?
+        return
+    }
+    if op=="film" {
+        need(args.len()==3,"film SOURCE COUNT")?
+        let count=number(args[2])?
+        need(count>0,"empty clip")?
+        for i in 0..count {
+            let frame=a.pose(i,false)?
+            let model=a.triangles(bind,frame)?
+            let yaw=18.0+25.0*(6.283185307179586*i.to_f64()/count.to_f64()).sin()
+            let image=render(lens(yaw),model)
+            std.sys.Stdio.write_out(image.rgb)?
+        }
+        return
+    }
+    let preview=op=="preview"
+    need((preview && args.len()==5) || (op=="inspect" && args.len()==3),"preview SOURCE OUT.ppm TICK YAW | inspect SOURCE TICK")?
+    let tick=number(if preview { args[3] } else { args[2] })?
+    let frame=a.pose(tick,false)?
+    let model=a.triangles(bind,frame)?
+    if preview {
+        let yaw=std.num.parse_f64(args[4]) catch { _ => fail .Invalid("invalid yaw") }
+        let cam=lens(yaw)
+        let image=render(cam,model)
+        let data=std.bytes.Bytes.new()
+        data.push_str("P6\n${cam.width} ${cam.height}\n255\n")
+        data.push_bytes(image.rgb)
+        std.sys.Fs.write(args[2],data.into_vec())?
+    }
+    std.sys.Stdio.write_out(std.json.encode(report(a,frame,tick,model.len(),gap)))?
+    std.sys.Stdio.write_out("\n")?
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, Issue } {
+    provide { std.sys.Host } {
+        execute(std.os.args()) catch {
+            Issue.Invalid { reason } => {
+                std.sys.Stdio.eprintln(std.json.encode(Error{error:reason.clone()}))
+                std.sys.Process.exit(1)
+            }
+            _ => ?
+        }
+    }
+}

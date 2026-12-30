@@ -12,6 +12,15 @@ if [[ ${4:-} == test ]]; then
     "${BLOOD:-blood}" test --db "$TMPDIR/db"
     exit
 fi
+if [[ ${4:-} == exe ]]; then
+    "${BLOOD:-blood}" build --db "$TMPDIR/db" --release -o "$TMPDIR/program"
+    stage=$(mktemp "$out/.program.XXXXXXXX")
+    trap 'rm -rf -- "$TMPDIR"; rm -f -- "$stage"' EXIT
+    cp "$TMPDIR/program" "$stage"
+    chmod u+x "$stage"
+    mv -f "$stage" "$out/$3"
+    exit
+fi
 prefix=${3:?supply a unique runtime prefix}
 if [[ ! $prefix =~ ^[a-z][a-z0-9_]*$ ]]; then
     echo "Expected a lowercase C identifier for the runtime prefix" >&2

@@ -1,0 +1,82 @@
+namespace atelier
+
+pub fn Track.sample(track:Track,tick:u64) -> Key {
+    let result=track.keys[0]
+    for key in track.keys {
+        if tick<=result.tick { return result }
+        if tick<key.tick {
+            let t=(tick-result.tick).to_f64()/(key.tick-result.tick).to_f64()
+            let s=t*t*(3.0-2.0*t)
+            return Key { tick,turn:result.turn.mix(key.turn,s),offset:result.offset.mix(key.offset,s) }
+        }
+        result=key
+    }
+    result
+}
+
+pub fn Mount.active(m:Mount,tick:u64) -> u64 {
+    let grip:u64=0
+    for i in 0..m.grips.len() {
+        if m.grips[i].tick<=tick { grip=i }
+    }
+    grip
+}
+
+pub fn Asset.pose(a:Asset,tick:u64,rest:bool) -> Vec<Pose> fails { Issue } {
+    let poses=Vec.filled<Pose>(a.joints.len(),identity())
+    let ready=Vec.filled<bool>(a.joints.len(),false)
+    let count:u64=0
+    while count<a.joints.len() {
+        let before=count
+        for i in 0..a.joints.len() {
+            if ready[i] { continue }
+            let j=a.joints[i]
+            let parent=identity()
+            if !j.parent.is_empty() {
+                let index=a.bone(j.parent)?
+                if !ready[index] { continue }
+                parent=poses[index]
+            }
+            let k=Key{tick:0}
+            if !rest {
+                for track in a.tracks {
+                    if track.joint==j.name { k=track.sample(tick) }
+                }
+            }
+            poses[i]=parent.child(j.at.add(k.offset),k.turn)
+            ready[i]=true
+            count=count+1
+        }
+        need(count>before,"cyclic joint hierarchy")?
+    }
+    for m in a.mounts {
+        let p=poses[a.bone(m.grips[m.active(tick)].socket)?]
+        poses.push(p)
+    }
+    poses
+}
+
+// Gear changing hands must meet at the authored frame. Compare both origins
+// and frame axes so a tool cannot silently spin during a hand-off.
+pub fn Asset.contacts(a:Asset) -> f64 fails { Issue } {
+    let worst=0.0
+    for m in a.mounts {
+        for i in 1..m.grips.len() {
+            let tick=m.grips[i].tick
+            let frame=a.pose(tick,false)?
+            let src=frame[a.bone(m.grips[i-1].socket)?]
+            let dst=frame[a.bone(m.grips[i].socket)?]
+            let gap=src.p.sub(dst.p).length()
+            let turn=src.x.sub(dst.x).length()+src.y.sub(dst.y).length()
+            need(gap<=0.001 && turn<=0.001,"mount ${m.name} misses tick $tick (gap $gap, axes $turn)")?
+            if gap>worst { worst=gap }
+        }
+    }
+    worst
+}
+
+test "midpoint interpolation and hold" {
+    let t=Track{joint:"elbow", keys:[Key{tick:0},Key{tick:20,turn:v(0.0,0.0,90.0)}]}
+    assert t.sample(10).turn.z==45.0
+    assert t.sample(21).turn.z==90.0
+}

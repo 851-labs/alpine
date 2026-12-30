@@ -1,0 +1,20 @@
+{
+  "joints": [
+    {"name":"base"},
+    {"name":"hip","parent":"base","at":{"y":0.9}},
+    {"name":"chest","parent":"hip","at":{"y":0.28}},
+    {"name":"head","parent":"chest","at":{"y":0.7}},
+    {"name":"shoulder.R","parent":"chest","at":{"x":0.46,"y":0.345}},
+    {"name":"elbow.R","parent":"shoulder.R","at":{"y":-0.32}},
+    {"name":"wrist.R","parent":"elbow.R","at":{"y":-0.29}},
+    {"name":"grip","parent":"wrist.R","at":{"x":0.09,"y":-0.065,"z":0.10}},
+    {"name":"belt","parent":"hip","at":{"x":0.55,"y":-0.05,"z":0.1}},
+    {"name":"pack","parent":"chest","at":{"z":-0.34,"y":0.09}},
+    {"name":"shoulder.L","parent":"chest","at":{"x":-0.46,"y":0.345}},
+    {"name":"elbow.L","parent":"shoulder.L","at":{"y":-0.32}},
+    {"name":"leg.L","parent":"base","at":{"y":0.9,"x":-0.21}},
+    {"name":"leg.R","parent":"base","at":{"y":0.9,"x":0.21}},
+    {"name":"knee.L","parent":"leg.L","at":{"y":-0.37}},
+    {"name":"knee.R","parent":"leg.R","at":{"y":-0.37}}
+  ]
+}

@@ -13,6 +13,8 @@ def check(path):
         raise ValueError("missing PNG header")
     width, height, depth, color = struct.unpack(">IIBB", header[16:])
     expected = (760, 680) if path.stem in ("orbit", "relay") else (960, 540)
+    if path.stem == "beacon":
+        expected = (720, 640)
     if (width, height) != expected:
         raise ValueError(f"expected {expected}, got {width}x{height}")
     # Decode to RGBA so even a color-key transparency chunk gets checked.
@@ -35,7 +37,7 @@ def check(path):
 
 if __name__ == "__main__":
     failed = False
-    for name in sys.argv[1:] or ["docs/orbit.png", "docs/relay.png", "docs/tideway.png", "docs/skyferry.png"]:
+    for name in sys.argv[1:] or ["docs/orbit.png", "docs/relay.png", "docs/tideway.png", "docs/skyferry.png", "docs/beacon.png"]:
         try:
             check(Path(name))
         except (ValueError, OSError, subprocess.CalledProcessError) as error:

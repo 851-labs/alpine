@@ -1,0 +1,168 @@
+namespace atelier
+
+@derive(std.Json)
+pub struct Paint { name:str, rgb:V, glow:f64=0.0 }
+@derive(std.Json)
+pub struct Joint { name:str, parent:str="", at:V=V{} }
+@derive(std.Json, Copy)
+pub struct Key { tick:u64, turn:V=V{}, offset:V=V{} }
+@derive(std.Json)
+pub struct Track { joint:str, keys:Vec<Key> }
+@derive(std.Json)
+pub struct Grip { tick:u64, socket:str }
+@derive(std.Json)
+pub struct Mount { name:str, grips:Vec<Grip> }
+@derive(std.Json, Copy)
+pub struct Ring { y:f64, x:f64, z:f64, blend:f64=0.0 }
+@derive(std.Json)
+pub struct Mesh {
+    name:str, material:str, joint:str
+    offset:V=V{}, size:V=V{}, kind:str="oval"
+    second:str="", rings:Vec<Ring> = [], sides:u64=16
+}
+@derive(std.Json)
+pub struct Asset {
+    version:u64=1
+    fits:Vec<Fit> = []
+    paints:Vec<Paint> = []
+    joints:Vec<Joint> = []
+    tracks:Vec<Track> = []
+    mounts:Vec<Mount> = []
+    meshes:Vec<Mesh> = []
+}
+
+pub enum Issue { Invalid { reason:str } }
+
+pub fn need(ok:bool, reason:str) fails { Issue } {
+    if !ok { fail .Invalid(reason.clone()) }
+}
+
+pub fn asset_part(path:str) -> Asset needs { std.sys.Fs } fails { Issue, std.sys.IoError, std.Malformed } {
+    let raw=std.sys.Fs.read_text(path)?
+    let part=std.json.decode<Asset>(raw) catch { _ => fail .Invalid("invalid asset JSON in $path") }
+    need(part.version==1,"unsupported asset version in $path")?
+    part
+}
+
+// Names are unique per category across the whole scene. Keep file order
+// deterministic and report both sources when two contributors collide.
+priv fn claim(mut owners:Map<str,str>, kind:str, name:str, file:str) fails { Issue } {
+    need(!name.is_empty(),"empty $kind in $file")?
+    let key="$kind/$name"
+    if owners.lookup(key) is .Some(old) { fail .Invalid("$key claimed by $old and $file") }
+    owners.insert(key,file.clone())
+}
+
+pub fn assemble(root:str) -> Asset needs { std.sys.Fs } fails { Issue, std.sys.IoError, std.Malformed } {
+    let names:Vec<str> = []
+    for entry in std.sys.Fs.list(root)? {
+        if entry.name.ends_with(".part.json") { names.push(entry.name.clone()) }
+    }
+    names.sort()
+    need(names.len()>0,"no .part.json files")?
+    let owners=Map.new<str,str>()
+    let a=Asset{}
+    for name in names {
+        let item=asset_part(std.path.join(root,name))?
+        for f in item.fits {
+            claim(mut owners,"fit",f.name,name)?
+            a.fits.push(f.clone())
+        }
+        for p in item.paints {
+            claim(mut owners,"paint",p.name,name)?
+            a.paints.push(p.clone())
+        }
+        for j in item.joints {
+            claim(mut owners,"joint",j.name,name)?
+            a.joints.push(j.clone())
+        }
+        for track in item.tracks {
+            claim(mut owners,"track",track.joint,name)?
+            a.tracks.push(track.clone())
+        }
+        for mount in item.mounts {
+            claim(mut owners,"joint",mount.name,name)?
+            a.mounts.push(mount.clone())
+        }
+        for mesh in item.meshes {
+            claim(mut owners,"mesh",mesh.name,name)?
+            a.meshes.push(mesh.clone())
+        }
+    }
+    a
+}
+
+pub fn Asset.bone(a:Asset,name:str) -> u64 fails { Issue } {
+    for i in 0..a.joints.len() {
+        if a.joints[i].name==name { return i }
+    }
+    fail .Invalid("missing joint: $name")
+}
+pub fn Asset.anchor(a:Asset,name:str) -> u64 fails { Issue } {
+    for i in 0..a.mounts.len() {
+        if a.mounts[i].name==name { return a.joints.len()+i }
+    }
+    a.bone(name)?
+}
+pub fn Asset.paint(a:Asset,name:str) -> u64 fails { Issue } {
+    for i in 0..a.paints.len() {
+        if a.paints[i].name==name { return i }
+    }
+    fail .Invalid("missing material: $name")
+}
+
+pub fn Asset.validate(a:Asset) fails { Issue } {
+    let owners=Map.new<str,str>()
+    for p in a.paints { claim(mut owners,"paint",p.name,"asset")? }
+    for j in a.joints { claim(mut owners,"joint",j.name,"asset")? }
+    for t in a.tracks { claim(mut owners,"track",t.joint,"asset")? }
+    for m in a.mounts { claim(mut owners,"joint",m.name,"asset")? }
+    for m in a.meshes { claim(mut owners,"mesh",m.name,"asset")? }
+    for f in a.fits {
+        claim(mut owners,"fit",f.name,"asset")?
+        a.mesh_index(f.a)?
+        a.mesh_index(f.b)?
+        need(f.a!=f.b && f.first<=f.last && f.tolerance>=0.0,"invalid fit: ${f.name}")?
+        need(f.mode=="overlap" || f.mode=="on","unknown fit mode: ${f.mode}")?
+    }
+    need(a.joints.len()>0 && a.meshes.len()>0,"empty skeleton or model")?
+    for p in a.paints {
+        let c=p.rgb
+        need(c.x>=0.0 && c.x<=255.0 && c.y>=0.0 && c.y<=255.0 && c.z>=0.0 && c.z<=255.0 &&
+             p.glow>=0.0 && p.glow<=1.0,"invalid paint: ${p.name}")?
+    }
+    for track in a.tracks {
+        a.bone(track.joint)?
+        need(track.keys.len()>0,"empty track: ${track.joint}")?
+        for i in 1..track.keys.len() {
+            need(track.keys[i].tick>track.keys[i-1].tick,"unordered track: ${track.joint}")?
+        }
+    }
+    for m in a.mounts {
+        need(m.grips.len()>0 && m.grips[0].tick==0,"mount needs initial grip: ${m.name}")?
+        for i in 0..m.grips.len() {
+            a.bone(m.grips[i].socket)?
+            if i>0 { need(m.grips[i].tick>m.grips[i-1].tick,"unordered grips: ${m.name}")? }
+        }
+    }
+    for mesh in a.meshes {
+        a.anchor(mesh.joint)?
+        a.paint(mesh.material)?
+        if !mesh.second.is_empty() {
+            a.bone(mesh.second)?
+            a.bone(mesh.joint)?
+            need(mesh.kind=="loft","blending needs a loft: ${mesh.name}")?
+        }
+        need(mesh.sides>=3 && mesh.sides<=64,"expected 3..64 sides: ${mesh.name}")?
+        if mesh.kind=="loft" {
+            need(mesh.rings.len()>1,"loft needs rings: ${mesh.name}")?
+            for r in mesh.rings {
+                need(r.blend>=0.0 && r.blend<=1.0 && r.x>0.0 && r.z>0.0 &&
+                     (r.blend==0.0 || !mesh.second.is_empty()),"invalid skin or radius: ${mesh.name}")?
+            }
+        } else {
+            need(mesh.kind=="oval" || mesh.kind=="box","unknown mesh kind: ${mesh.kind}")?
+            need(mesh.size.x>0.0 && mesh.size.y>0.0 && mesh.size.z>0.0,"invalid extents: ${mesh.name}")?
+        }
+    }
+}

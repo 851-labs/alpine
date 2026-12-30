@@ -1,0 +1,11 @@
+{
+  "fits": [
+    {"name":"plant.L","a":"sole.L","b":"stand","mode":"on","first":0,"last":130},
+    {"name":"plant.R","a":"sole.R","b":"stand","mode":"on","first":0,"last":130},
+    {"name":"stowed","a":"lamp.handle","b":"belt.clip","first":0,"last":18},
+    {"name":"in-hand","a":"lamp.handle","b":"glove.R","first":18,"last":111},
+    {"name":"returned","a":"lamp.handle","b":"belt.clip","first":111,"last":130},
+    {"name":"strap","a":"belt.clip","b":"belt.strap","first":0,"last":130},
+    {"name":"harness","a":"belt.strap","b":"harness","first":0,"last":130}
+  ]
+}

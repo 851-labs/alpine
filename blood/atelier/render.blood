@@ -1,0 +1,86 @@
+namespace atelier
+
+@derive(Copy)
+pub struct Lens { width:u64, height:u64, sine:f64, cosine:f64 }
+
+pub fn lens(yaw:f64) -> Lens {
+    let angle=yaw*0.017453292519943295
+    Lens{width:720,height:640,sine:angle.sin(),cosine:angle.cos()}
+}
+
+pub fn Lens.project(cam:Lens,p:V) -> V {
+    let x=p.x-0.17
+    let y=p.y-1.16
+    let z=x*cam.sine+p.z*cam.cosine
+    let depth=z*0.988686+y*0.15
+    let k=1.0/(8.0-depth)
+    v(360.0+(x*cam.cosine-p.z*cam.sine)*k*1510.0,320.0-(y*0.988686-z*0.15)*k*1510.0,k)
+}
+
+priv fn channel(x:f64) -> u8 { std.num.clamp(x,0.0,255.0).to_u8() }
+pub struct Buffer { rgb:Vec<u8>, depth:Vec<f64> }
+pub fn canvas(cam:Lens) -> Buffer {
+    let n=cam.width*cam.height
+    let rgb=Vec.filled<u8>(n*3,0)
+    for y in 0..cam.height {
+        let t=y.to_f64()/cam.height.to_f64()
+        let bg=v(12.0,21.0,43.0).mix(v(51.0,86.0,104.0),t)
+        for x in 0..cam.width {
+            let i=3*(y*cam.width+x)
+            rgb[i]=channel(bg.x)
+            rgb[i+1]=channel(bg.y)
+            rgb[i+2]=channel(bg.z)
+        }
+    }
+    Buffer { rgb:move rgb,depth:Vec.filled<f64>(n,0.0) }
+}
+
+priv fn lo(a:f64,b:f64,c:f64,limit:u64) -> u64 {
+    std.num.clamp(std.num.min(a,std.num.min(b,c)),0.0,limit.to_f64()).to_u64()
+}
+priv fn hi(a:f64,b:f64,c:f64,limit:u64) -> u64 {
+    std.num.clamp(std.num.max(a,std.num.max(b,c))+1.0,0.0,limit.to_f64()).to_u64()
+}
+
+pub fn Buffer.draw(mut buf:Buffer,cam:Lens,tri:Triangle) {
+    let a=cam.project(tri.a)
+    let b=cam.project(tri.b)
+    let c=cam.project(tri.c)
+    if a.z<=0.0 || b.z<=0.0 || c.z<=0.0 { return }
+    let det=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
+    if det.abs()<0.0000001 { return }
+    let ux=(c.y-a.y)/det
+    let uy=(a.x-c.x)/det
+    let vx=(a.y-b.y)/det
+    let vy=(b.x-a.x)/det
+    let x0=lo(a.x,b.x,c.x,cam.width)
+    let x1=hi(a.x,b.x,c.x,cam.width)
+    let y0=lo(a.y,b.y,c.y,cam.height)
+    let y1=hi(a.y,b.y,c.y,cam.height)
+    let red=channel(tri.color.x)
+    let green=channel(tri.color.y)
+    let blue=channel(tri.color.z)
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let dx=x.to_f64()+0.5-a.x
+            let dy=y.to_f64()+0.5-a.y
+            let u=ux*dx+uy*dy
+            let w=vx*dx+vy*dy
+            if u<0.0 || w<0.0 || u+w>1.0 { continue }
+            let d=a.z+u*(b.z-a.z)+w*(c.z-a.z)
+            let i=y*cam.width+x
+            if d>buf.depth[i] {
+                buf.depth[i]=d
+                buf.rgb[i*3]=red
+                buf.rgb[i*3+1]=green
+                buf.rgb[i*3+2]=blue
+            }
+        }
+    }
+}
+
+pub fn render(cam:Lens, triangles:[Triangle]) -> Buffer {
+    let frame=canvas(cam)
+    for tri in triangles { frame.draw(cam,tri) }
+    frame
+}

@@ -1,0 +1,44 @@
+namespace atelier
+
+@derive(Copy, std.Json)
+pub struct V { x:f64=0.0, y:f64=0.0, z:f64=0.0 }
+
+pub fn v(x:f64, y:f64, z:f64) -> V { V { x,y,z } }
+pub fn V.add(a:V,b:V) -> V { v(a.x+b.x,a.y+b.y,a.z+b.z) }
+pub fn V.sub(a:V,b:V) -> V { v(a.x-b.x,a.y-b.y,a.z-b.z) }
+pub fn V.scale(a:V,k:f64) -> V { v(a.x*k,a.y*k,a.z*k) }
+pub fn V.dot(a:V,b:V) -> f64 { a.x*b.x+a.y*b.y+a.z*b.z }
+pub fn V.cross(a:V,b:V) -> V { v(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x) }
+pub fn V.length(a:V) -> f64 { a.dot(a).sqrt() }
+pub fn V.mix(a:V,b:V,t:f64) -> V { a.scale(1.0-t).add(b.scale(t)) }
+
+@derive(Copy)
+pub struct Pose { p:V, x:V, y:V, z:V }
+
+pub fn identity() -> Pose {
+    Pose { p:V{}, x:v(1.0,0.0,0.0), y:v(0.0,1.0,0.0), z:v(0.0,0.0,1.0) }
+}
+pub fn Pose.rotate(m:Pose, a:V) -> V {
+    m.x.scale(a.x).add(m.y.scale(a.y)).add(m.z.scale(a.z))
+}
+pub fn Pose.point(m:Pose, a:V) -> V { m.rotate(a).add(m.p) }
+pub fn Pose.child(parent:Pose, at:V, degrees:V) -> Pose {
+    let rad = degrees.scale(0.017453292519943295)
+    let sx = rad.x.sin()
+    let cx = rad.x.cos()
+    let sy = rad.y.sin()
+    let cy = rad.y.cos()
+    let sz = rad.z.sin()
+    let cz = rad.z.cos()
+    Pose {
+        p:parent.point(at)
+        x:parent.rotate(v(cz*cy,sz*cy,-sy))
+        y:parent.rotate(v(cz*sy*sx-sz*cx,sz*sy*sx+cz*cx,cy*sx))
+        z:parent.rotate(v(cz*sy*cx+sz*sx,sz*sy*cx-cz*sx,cy*cx))
+    }
+}
+
+test "child inherits rotation and translation" {
+    let t=identity().child(v(1.0,2.0,0.0),v(0.0,0.0,90.0))
+    assert t.point(v(2.0,0.0,0.0)).sub(v(1.0,4.0,0.0)).length()<0.000001
+}

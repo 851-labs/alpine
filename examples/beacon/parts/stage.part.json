@@ -1,0 +1,8 @@
+{
+  "meshes":[
+    {"name":"stand","joint":"base","material":"graphite","kind":"loft","sides":48,"rings":[
+      {"y":-0.15,"x":0.94,"z":0.94},{"y":-0.105,"x":1,"z":1},{"y":-0.05,"x":1,"z":1},{"y":0,"x":0.95,"z":0.95}]},
+    {"name":"stand.trim","joint":"base","material":"light","kind":"loft","sides":48,"rings":[
+      {"y":-0.095,"x":1.005,"z":1.005},{"y":-0.076,"x":1.005,"z":1.005}]}
+  ]
+}

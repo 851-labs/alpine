@@ -1,0 +1,9 @@
+{
+  "meshes":[
+    {"name":"tank","joint":"pack","kind":"box","material":"graphite","offset":{"z":-0.11},"size":{"x":0.356,"y":0.354,"z":0.175}},
+    {"name":"panel","joint":"pack","kind":"box","material":"teal","offset":{"z":-0.285},"size":{"x":0.315,"y":0.311,"z":0.043}},
+    {"name":"pack.power","joint":"pack","kind":"box","material":"light","offset":{"z":-0.334},"size":{"x":0.182,"y":0.026,"z":0.016}},
+    {"name":"tank.L","joint":"pack","material":"copper","offset":{"z":-0.139,"x":-0.357},"size":{"x":0.105,"y":0.333,"z":0.118}},
+    {"name":"tank.R","joint":"pack","material":"copper","offset":{"z":-0.139,"x":0.357},"size":{"x":0.105,"y":0.333,"z":0.118}}
+  ]
+}

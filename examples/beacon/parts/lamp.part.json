@@ -1,0 +1,9 @@
+{
+  "mounts":[{"name":"lantern","grips":[{"tick":0,"socket":"belt"},{"tick":18,"socket":"grip"},{"tick":111,"socket":"belt"}]}],
+  "meshes":[
+    {"name":"lamp.handle","material":"steel","joint":"lantern","kind":"box","offset":{"y":-0.09},"size":{"x":0.025,"y":0.094,"z":0.022}},
+    {"name":"lamp.cap","material":"copper","joint":"lantern","offset":{"y":-0.186},"size":{"x":0.178,"y":0.073,"z":0.178}},
+    {"name":"lamp.glass","material":"light","joint":"lantern","kind":"loft","rings":[{"y":-0.5,"x":0.117,"z":0.117},{"y":-0.323,"x":0.161,"z":0.161},{"y":-0.20,"x":0.118,"z":0.118}]},
+    {"name":"lamp.base","material":"rust","joint":"lantern","kind":"loft","rings":[{"y":-0.551,"x":0.114,"z":0.114},{"y":-0.532,"x":0.161,"z":0.161},{"y":-0.474,"x":0.161,"z":0.161}]}
+  ]
+}

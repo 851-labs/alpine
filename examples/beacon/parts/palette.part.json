@@ -1,0 +1,13 @@
+{
+  "paints": [
+    {"name":"porcelain","rgb":{"x":247,"y":224,"z":179}},
+    {"name":"rust","rgb":{"x":242,"y":76,"z":27}},
+    {"name":"copper","rgb":{"x":255,"y":155,"z":32}},
+    {"name":"graphite","rgb":{"x":22,"y":35,"z":58}},
+    {"name":"glass","rgb":{"x":6,"y":20,"z":38}},
+    {"name":"blue","rgb":{"x":24,"y":117,"z":155}},
+    {"name":"teal","rgb":{"x":16,"y":178,"z":181}},
+    {"name":"light","rgb":{"x":89,"y":255,"z":233},"glow":0.82},
+    {"name":"steel","rgb":{"x":88,"y":118,"z":147}}
+  ]
+}

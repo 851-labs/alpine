@@ -1,0 +1,135 @@
+namespace beacon
+
+// A black-box test. Only the CLI and its documented data cross the process boundary.
+pub enum Failure { Broken { detail:str } }
+priv fn check(pass:bool,detail:str) fails { Failure } {
+    if !pass { fail .Broken(detail.clone()) }
+}
+priv fn run(exe:str,args:Vec<str>,error:str) -> str
+    needs { std.sys.Process } fails { Failure, std.sys.IoError } {
+    let cmd=std.sys.command(exe)
+    cmd.args=args.clone()
+    cmd.timeout_ns=10000000000
+    let out=std.sys.Process.run_status(cmd)?
+    if error.is_empty() {
+        check(out.status==std.sys.Exit.Code(0),"command failed: ${out.stderr}")?
+        return out.stdout.clone()
+    }
+    check(out.status!=std.sys.Exit.Code(0) && out.stderr.contains(error),"wanted $error, got ${out.stderr}")?
+    out.stderr.clone()
+}
+
+priv struct Snapshot { path:str, bytes:Vec<u8>, stat:std.sys.Stat }
+priv fn snapshot(path:str) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError } {
+    Snapshot{path:path.clone(),bytes:std.sys.Fs.read(path)?,stat:std.sys.Fs.stat(path)?}
+}
+priv fn Snapshot.unchanged(s:Snapshot) needs { std.sys.Fs } fails { Failure,std.sys.IoError } {
+    check(s.stat==std.sys.Fs.stat(s.path)? && s.bytes==std.sys.Fs.read(s.path)?,"rewrote ${s.path}")?
+}
+@derive(std.Json)
+pub struct Result {
+    edit_us:Vec<u64>, median_us:u64, untouched_parts:u64, untouched_outputs:u64
+    audit_frames:u64, negative_tests:u64
+}
+priv fn trial(exe:str,source:str,dir:str) -> Result
+    needs { std.sys.Fs,std.sys.Process } fails { Failure,std.sys.IoError,std.Malformed } {
+    let root=std.path.join(dir,"parts")
+    std.sys.Fs.create_dir_mode(root,448)?
+    let inputs:Vec<Snapshot> = []
+    for f in std.sys.Fs.list(source)? {
+        if !f.name.ends_with(".part.json") { continue }
+        let path=std.path.join(root,f.name)
+        std.sys.Fs.write(path,std.sys.Fs.read(std.path.join(source,f.name))?)?
+        if f.name!="lamp.part.json" { inputs.push(snapshot(path)?) }
+    }
+    let package=std.path.join(dir,"beacon.json")
+    let original=std.path.join(dir,"reference.ppm")
+    let preview=std.path.join(dir,"preview.ppm")
+    let lamp=std.path.join(root,"lamp.part.json")
+    let start=std.sys.Fs.read_text(lamp)?
+    let edit=start.replace("\"material\":\"light\"","\"material\":\"copper\"")
+    check(edit!=start,"missing lamp material")?
+    run(exe,["bake",root.clone(),package.clone()],"")?
+    let baked=snapshot(package)?
+    let audit=run(exe,["audit",root.clone(),"131"],"")?
+    check(audit.contains("plant.R") && audit.contains("in-hand") &&
+          audit==run(exe,["audit",package.clone(),"131"],"")?,"audit mismatch")?
+    let pose=run(exe,["preview",package.clone(),original.clone(),"60","18"],"")?
+    let frame=snapshot(original)?
+    check(frame.bytes.len()==1382415 && pose.contains("\"socket\":\"grip\""),"wrong reference pose")?
+    let args:Vec<str> = ["preview",root.clone(),preview.clone(),"60","18"]
+    check(run(exe,args,"")?==pose && std.sys.Fs.read(preview)?==frame.bytes,"baked frame differs")?
+    for tick in ["0","17","18","110","111","130"] {
+        let hand=tick=="18" || tick=="110"
+        let state=run(exe,["inspect",root.clone(),tick.clone()],"")?
+        let socket=if hand { "grip" } else { "belt" }
+        check(state.contains("\"socket\":\"$socket\""),"wrong socket at $tick")?
+    }
+
+    // Include durable edit, fresh process startup, validation, raster and output write.
+    let samples:Vec<u64> = []
+    let alternate:Vec<u8> = []
+    for i in 0..10 {
+        let changed=i%2==0
+        let before=std.perf.now_ns()
+        std.sys.write_text(lamp,if changed { edit } else { start })?
+        let output=run(exe,args,"")?
+        samples.push((std.perf.now_ns()-before)/1000)
+        let pixels=std.sys.Fs.read(preview)?
+        check(output==pose,"material edit changed pose")?
+        if i==0 { alternate=pixels.clone() }
+        check((pixels!=frame.bytes)==changed && (pixels==alternate)==changed,"unexpected edit pixels")?
+    }
+    for s in inputs { s.unchanged()? }
+    baked.unchanged()?
+    frame.unchanged()?
+    let last=snapshot(preview)?
+
+    // Broken changes must fail before replacing anyone's last good render.
+    let clash=std.path.join(root,"clash.part.json")
+    std.sys.write_text(clash,start)?
+    run(exe,args,"claimed by clash.part.json and lamp.part.json")?
+    std.sys.Fs.remove(clash)?
+    std.sys.write_text(clash,"{\"tracks\":[{\"joint\":\"grip\",\"keys\":[{\"tick\":18,\"turn\":{\"z\":10}}]}]}")?
+    run(exe,args,"lantern misses tick 18")?
+    std.sys.Fs.remove(clash)?
+    let rig=std.path.join(root,"rig.part.json")
+    let joints=std.sys.Fs.read_text(rig)?
+    std.sys.write_text(rig,joints.replace("\"x\":0.09,","\"x\":0.12,"))?
+    run(exe,args,"lantern misses tick 18")?
+    std.sys.write_text(rig,joints.replace("\"parent\":\"base\",\"at\":{\"y\":0.9}","\"parent\":\"head\",\"at\":{\"y\":0.9}"))?
+    run(exe,args,"cyclic joint")?
+    std.sys.write_text(rig,joints)?
+    std.sys.write_text(lamp,start.replace("\"material\":\"light\"","\"material\":\"lost\""))?
+    run(exe,args,"missing material: lost")?
+    std.sys.write_text(lamp,start.replace("\"y\":-0.09","\"y\":-0.40"))?
+    run(exe,["audit",root.clone(),"131"],"stowed (lamp.handle, belt.clip) misses tick 0")?
+    std.sys.write_text(lamp,start)?
+    let limbs=std.path.join(root,"limbs.part.json")
+    let body=std.sys.Fs.read_text(limbs)?
+    std.sys.write_text(limbs,body.replace("\"blend\":0.8","\"blend\":1.2"))?
+    run(exe,args,"invalid skin or radius: sleeve.R")?
+    std.sys.write_text(limbs,body.replace("-0.496","-0.456"))?
+    run(exe,["audit",root.clone(),"131"],"plant.L (sole.L, stand) misses tick 0")?
+    last.unchanged()?
+    let sorted=samples.clone()
+    sorted.sort()
+    Result{edit_us:move samples,median_us:(sorted[4]+sorted[5])/2,untouched_parts:inputs.len(),
+           untouched_outputs:2,audit_frames:131,negative_tests:8}
+}
+
+pub fn main() fails { Failure,std.sys.IoError,std.Malformed } {
+    provide { std.sys.Host } {
+        let args=std.os.args()
+        check(args.len()==3,"proof EXE PARTS EMPTY_DIR")?
+        let result=trial(args[0],args[1],args[2]) catch {
+            Failure.Broken {detail} => {
+                std.sys.Stdio.eprintln(detail)
+                fail .Broken(detail.clone())
+            }
+            _ => ?
+        }
+        std.sys.Stdio.write_out(std.json.encode(result))?
+        std.sys.Stdio.write_out("\n")?
+    }
+}

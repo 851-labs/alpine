@@ -1,0 +1,31 @@
+{
+  "meshes":[
+    {"name":"sleeve.R","material":"porcelain","joint":"shoulder.R","second":"elbow.R","kind":"loft","rings":[
+      {"y":-0.59,"x":0.111,"z":0.111,"blend":1.0},{"y":-0.44,"x":0.137,"z":0.137,"blend":1.0},
+      {"y":-0.35,"x":0.118,"z":0.118,"blend":0.8},{"y":-0.32,"x":0.128,"z":0.128,"blend":0.5},
+      {"y":-0.29,"x":0.119,"z":0.119,"blend":0.2},{"y":-0.18,"x":0.136,"z":0.136},{"y":0,"x":0.141,"z":0.141}]},
+    {"name":"sleeve.L","material":"porcelain","joint":"shoulder.L","second":"elbow.L","kind":"loft","rings":[
+      {"y":-0.59,"x":0.111,"z":0.111,"blend":1.0},{"y":-0.44,"x":0.137,"z":0.137,"blend":1.0},
+      {"y":-0.35,"x":0.118,"z":0.118,"blend":0.8},{"y":-0.32,"x":0.128,"z":0.128,"blend":0.5},
+      {"y":-0.29,"x":0.119,"z":0.119,"blend":0.2},{"y":-0.18,"x":0.136,"z":0.136},{"y":0,"x":0.141,"z":0.141}]},
+    {"name":"cap.R","joint":"shoulder.R","material":"rust","size":{"x":0.184,"y":0.165,"z":0.184}},
+    {"name":"cap.L","joint":"shoulder.L","material":"rust","size":{"x":0.184,"y":0.165,"z":0.184}},
+    {"name":"cuff.R","joint":"elbow.R","material":"teal","offset":{"y":-0.215},"size":{"x":0.146,"y":0.078,"z":0.146}},
+    {"name":"cuff.L","joint":"elbow.L","material":"teal","offset":{"y":-0.215},"size":{"x":0.146,"y":0.078,"z":0.146}},
+    {"name":"glove.R","joint":"wrist.R","material":"graphite","offset":{"x":0.037,"y":-0.03,"z":0.035},"size":{"x":0.125,"y":0.135,"z":0.129}},
+    {"name":"glove.L","joint":"elbow.L","material":"graphite","offset":{"y":-0.334},"size":{"x":0.124,"y":0.144,"z":0.133}},
+    {"name":"thumb","joint":"wrist.R","material":"blue","offset":{"x":0.028,"y":-0.04,"z":0.154},"size":{"x":0.069,"y":0.073,"z":0.069}},
+    {"name":"pants.R","material":"blue","joint":"leg.R","second":"knee.R","kind":"loft","rings":[
+      {"y":-0.72,"x":0.135,"z":0.153,"blend":1},{"y":-0.46,"x":0.162,"z":0.161,"blend":1},
+      {"y":-0.37,"x":0.14,"z":0.15,"blend":0.5},{"y":-0.24,"x":0.16,"z":0.17},{"y":0,"x":0.171,"z":0.178}]},
+    {"name":"pants.L","material":"blue","joint":"leg.L","second":"knee.L","kind":"loft","rings":[
+      {"y":-0.72,"x":0.135,"z":0.153,"blend":1},{"y":-0.46,"x":0.162,"z":0.161,"blend":1},
+      {"y":-0.37,"x":0.14,"z":0.15,"blend":0.5},{"y":-0.24,"x":0.16,"z":0.17},{"y":0,"x":0.171,"z":0.178}]},
+    {"name":"guard.R","joint":"knee.R","material":"copper","offset":{"z":0.136},"size":{"x":0.118,"y":0.104,"z":0.052}},
+    {"name":"guard.L","joint":"knee.L","material":"copper","offset":{"z":0.136},"size":{"x":0.118,"y":0.104,"z":0.052}},
+    {"name":"boot.R","joint":"knee.R","material":"graphite","offset":{"y":-0.389,"z":0.058},"size":{"x":0.197,"y":0.155,"z":0.251}},
+    {"name":"boot.L","joint":"knee.L","material":"graphite","offset":{"y":-0.389,"z":0.058},"size":{"x":0.197,"y":0.155,"z":0.251}},
+    {"name":"sole.R","joint":"knee.R","material":"rust","kind":"box","offset":{"y":-0.496,"z":0.058},"size":{"x":0.172,"y":0.034,"z":0.21}},
+    {"name":"sole.L","joint":"knee.L","material":"rust","kind":"box","offset":{"y":-0.496,"z":0.058},"size":{"x":0.172,"y":0.034,"z":0.21}}
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "tracks":[
+    {"joint":"head","keys":[
+      {"tick":0,"turn":{"y":-15}},{"tick":18,"turn":{"x":17,"y":22}},
+      {"tick":58,"turn":{"x":-5,"y":32}},{"tick":87,"turn":{"x":6,"y":40}},
+      {"tick":111,"turn":{"x":17,"y":22}},{"tick":130,"turn":{"y":-15}}
+    ]},
+    {"joint":"hip","keys":[
+      {"tick":0},{"tick":18,"offset":{"y":-0.04}},{"tick":55,"offset":{"y":0.025}},
+      {"tick":83},{"tick":111,"offset":{"y":-0.04}},{"tick":130}
+    ]},
+    {"joint":"shoulder.R","keys":[
+      {"tick":0,"turn":{"x":-14,"z":29}},{"tick":18},
+      {"tick":42,"turn":{"x":-10,"z":26}},{"tick":60,"turn":{"z":54}},
+      {"tick":86,"turn":{"z":46}},{"tick":111},{"tick":130,"turn":{"x":-14,"z":29}}
+    ]},
+    {"joint":"elbow.R","keys":[
+      {"tick":0,"turn":{"z":18}},{"tick":18},
+      {"tick":42,"turn":{"z":27}},{"tick":60,"turn":{"z":81}},
+      {"tick":86,"turn":{"z":62}},{"tick":111},{"tick":130,"turn":{"z":18}}
+    ]},
+    {"joint":"wrist.R","keys":[
+      {"tick":0,"turn":{"z":-47}},{"tick":18},
+      {"tick":42,"turn":{"z":-53}},{"tick":60,"turn":{"z":-135}},
+      {"tick":86,"turn":{"z":-108}},{"tick":111},{"tick":130,"turn":{"z":-47}}
+    ]},
+    {"joint":"shoulder.L","keys":[
+      {"tick":0,"turn":{"x":-15,"z":-13}},{"tick":60,"turn":{"x":14,"z":-21}},
+      {"tick":130,"turn":{"x":-15,"z":-13}}
+    ]},
+    {"joint":"elbow.L","keys":[
+      {"tick":0,"turn":{"x":-12}},{"tick":65,"turn":{"x":-28}},{"tick":130,"turn":{"x":-12}}
+    ]}
+  ]
+}
