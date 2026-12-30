@@ -36,6 +36,17 @@ priv fn Mesh.row(m:Mesh,index:u64) -> Ring {
 }
 
 pub fn Mesh.emit(m:Mesh, skin:Skin, paint:Paint, mut triangles:Vec<Triangle>) {
+    if m.kind=="triangles" {
+        let points:Vec<V> = []
+        for vertex in m.vertices {
+            points.push(skin.point(m.offset.add(vertex.p),vertex.blend))
+        }
+        for i in 0..(m.indices.len()/3) {
+            let k=i*3
+            face(mut triangles,points[m.indices[k]],points[m.indices[k+1]],points[m.indices[k+2]],paint)
+        }
+        return
+    }
     let count:u64=if m.kind=="loft" { m.rings.len() } else if m.kind=="box" { 2 } else { 13 }
     let sides:u64=if m.kind=="box" { 4 } else { m.sides }
     let previous:Vec<V> = []
@@ -65,6 +76,22 @@ pub fn Mesh.emit(m:Mesh, skin:Skin, paint:Paint, mut triangles:Vec<Triangle>) {
     }
 }
 
+pub fn Mesh.validate_triangles(m:Mesh) fails { Issue } {
+    need(m.indices.len()>0 && m.indices.len()%3==0,"incomplete triangle list: ${m.name}")?
+    for vtx in m.vertices {
+        need(vtx.blend>=0.0 && vtx.blend<=1.0 && (vtx.blend==0.0 || !m.second.is_empty()),
+             "invalid vertex weight: ${m.name}")?
+    }
+    for i in 0..m.indices.len() {
+        need(m.indices[i]<m.vertices.len(),"bad index ${m.indices[i]} at $i in ${m.name}")?
+    }
+    for i in 0..(m.indices.len()/3) {
+        let a=m.vertices[m.indices[3*i]].p
+        let b=m.vertices[m.indices[3*i+1]].p
+        let c=m.vertices[m.indices[3*i+2]].p
+        need(b.sub(a).cross(c.sub(a)).length()>=0.0000000001,"degenerate triangle $i in ${m.name}")?
+    }
+}
 
 test "blended elbow preserves the common bind point" {
     let arm=identity()
@@ -84,4 +111,17 @@ pub fn Asset.triangles(a:Asset,bind:[Pose],frame:[Pose]) -> Vec<Triangle> fails 
     let out:Vec<Triangle> = []
     for m in a.meshes { a.emit_mesh(m,bind,frame,mut out)? }
     out
+}
+
+test "indexed triangle applies independent vertex weights and preserves winding" {
+    let m=Mesh{name:"sail",kind:"triangles",material:"cloth",joint:"spar",second:"tip",
+        vertices:[Vertex{p:V{}},Vertex{p:V{x:1.0},blend:0.25},Vertex{p:V{y:1.0},blend:1.0}],
+        indices:[2,0,1]}
+    let skin=Skin{first:identity(),second:identity().child(V{z:2.0},V{}),bindDelta:V{}}
+    let tris:Vec<Triangle> = []
+    m.emit(skin,Paint{name:"cloth",rgb:V{x:255.0}},mut tris)
+    assert tris.len()==1
+    assert tris[0].a.y==1.0 && tris[0].a.z==2.0
+    assert tris[0].b.length()==0.0
+    assert tris[0].c.x==1.0 && tris[0].c.z==0.5
 }

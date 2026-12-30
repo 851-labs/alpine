@@ -31,7 +31,7 @@ parts=examples/beacon/parts
 ```
 
 - `inspect SOURCE TICK` emits one JSON object with counts, world joint positions, mounted gear, active sockets and the largest origin error at any transfer.
-- `preview SOURCE FILE TICK YAW` also writes a binary P6 image with 8-bit RGB channels. Yaw is in degrees. The studio camera and lighting are fixed apart from yaw.
+- `preview SOURCE FILE TICK YAW` also writes a binary P6 image with 8-bit RGB channels. Yaw is in degrees. The studio camera supports yaw and distance. Lighting is fixed.
 - `bake SOURCE FILE.json` assembles a portable data file including the curves and tests. It checks structure, references, hierarchy and transfers. Run `audit` separately to enforce the fit ranges.
 - `audit SOURCE COUNT` samples ticks zero through COUNT minus one. It checks all fit ranges and reports counts, maximum errors and worst ticks. Every declared range must fit inside the requested clip.
 - `film SOURCE COUNT` streams raw 720×640 RGB24 frames on stdout with a moving camera. [The capture target](../examples/beacon/scene.mk) uses 24 fps.
@@ -51,4 +51,26 @@ The loader sorts immediate `*.part.json` filenames. Each file may supply any sub
 | Equipment | `mounts` | A virtual anchor in the joint namespace. Ordered `grips` choose sockets starting at tick zero. At each switch both world origins must agree within 0.001 units and the summed X/Y basis differences within 0.001. |
 | QA | `fits` | Name, mesh names `a,b`, inclusive `first,last`, optional `tolerance` (default 0.001). `overlap` measures the gap between posed world bounding boxes. `on` also matches the bottom of A to the top of B. |
 
-Use +Y up and consistent units. Beacon uses meters. A change to a socket or grip should come with a check at the transfer tick. Bounds tests catch gross gaps and foot drift. They cannot prove triangle contact or exclude interpenetration. The bind pose uses translation only. Skinning uses at most two influences per ring. The CPU preview assumes a small subject near the origin, skips triangles crossing the eye plane and has no textures, IK or scene culling. The bake is a versioned data package for this Blood runtime. Native gameplay still needs an explicit integration step.
+Use +Y up and consistent units. Beacon uses meters. A change to a socket or grip should come with a check at the transfer tick. Bounds tests catch gross gaps and foot drift. They cannot prove triangle contact or exclude interpenetration. The bind pose uses translation only. Skinning uses at most two influences per ring or indexed vertex. The CPU preview assumes a small subject near the origin, skips triangles crossing the eye plane and has no textures, IK or scene culling. The bake is a versioned data package for this Blood runtime. Native gameplay still needs an explicit integration step.
+
+## Combine independently authored gear
+
+Run `make beacon-kits` for the executable parallel test and `make flight-capture` for the rear-view movie of the assembled backpack. Both use the original character and motion unchanged.
+
+- [Wing](../examples/beacon/wing/main.blood) is a Blood program. It imports Alpine's `atelier` package and generates two mirrored sails with an animated hinge, a second flex joint, editable cross sections and per-vertex weights. The output is an ordinary part under the build directory.
+- [Rotor](../examples/beacon/rotor/rotor.part.json) is a hand-authored indexed fan with a drive shaft, animated joint and its own fit checks. Both options depend only on the base pack, panel and paints.
+- [The proof](../examples/beacon/proof/kits.blood) runs two concurrent Blood tasks in a private directory. Each assembles, audits and renders one option. It then combines them and verifies that reversing the directory arguments preserves the exact package, pose and frame. Changing the rotor material must change the rendered pixels while preserving the generated sail part, the wing-only package and its preview. A bad triangle index and a duplicate part must fail before replacing the combined package.
+
+```sh
+make beacon-kits
+d=build/atelier
+"$d/atelier" compose "$d/flight.json" examples/beacon/parts "$d/sail" examples/beacon/rotor
+"$d/atelier" audit "$d/flight.json" 131
+"$d/atelier" preview "$d/flight.json" "$d/rear.ppm" 64 178 9.8
+```
+
+`compose OUT.json DIR...` takes one or more part directories. It sorts all parts by basename, rejects duplicate filenames and applies the usual ownership checks across directories. The output contains no source paths. The optional last argument to `preview` sets camera distance, default 8. `film SOURCE COUNT [YAW [DISTANCE]]` accepts the same settings for the center of the orbit.
+
+A mesh with `kind: "triangles"` has a `vertices` array of objects containing local `p` and optional `blend`, plus a flat `indices` list of zero-based triples. Winding controls face lighting. As with lofts, a nonzero weight requires a `second` joint. Assembly rejects incomplete lists, invalid weights, out-of-range indices and degenerate rest triangles.
+
+For a Blood authoring tool, pin this checkout and put `blood/atelier` and your own package in a Blood workspace. Declare `deps: [Dep { name: "atelier" }]` and emit `std.json.encode(atelier.Asset{...})` to a distinct part path. The Make example stages both flat packages under `TMPDIR` using `tools/blood.sh` and does not add other projects to the compiler workspace. Rebuilding the generator needs the Blood compiler. Editing data and re-rendering with an existing binary does not. The example schedules only the requested loadouts. There is no persistent incremental mesh cache.

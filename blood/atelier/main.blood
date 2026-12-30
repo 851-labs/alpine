@@ -33,14 +33,34 @@ priv fn number(s:str) -> u64 fails { Issue } {
     std.num.parse_u64(s) catch { _ => fail .Invalid("expected a nonnegative integer: $s") }
 }
 
+priv fn camera(args:[str],angle:f64) -> Lens fails { Issue } {
+    let yaw=angle
+    if args.len()>0 {
+        yaw=std.num.parse_f64(args[0]) catch { _ => fail .Invalid("invalid yaw") }
+    }
+    let cam=lens(yaw)
+    if args.len()>1 {
+        cam.distance=std.num.parse_f64(args[1]) catch { _ => fail .Invalid("invalid distance") }
+    }
+    need(cam.distance>0.0 && cam.distance<10000.0 && yaw.abs()<1000000.0,"invalid camera")?
+    cam
+}
+
 pub fn execute(args:[str]) needs { std.sys.Fs, std.sys.Stdio } fails { Issue, std.sys.IoError, std.Malformed } {
-    need(args.len()>=2,"atelier preview SOURCE OUT.ppm TICK YAW | inspect SOURCE TICK | bake SOURCE OUT.json | film SOURCE COUNT | audit SOURCE COUNT")?
+    need(args.len()>=2,"atelier compose OUT.json DIR... | preview SOURCE OUT.ppm TICK YAW [DISTANCE] | inspect SOURCE TICK | bake SOURCE OUT.json | film SOURCE COUNT | audit SOURCE COUNT")?
     let op=args[0]
     let path=args[1]
-    let a=if path.ends_with(".json") { asset_part(path)? } else { assemble(path)? }
+    let a=if op=="compose" { assemble(args[2..])? }
+        else if path.ends_with(".json") { asset_part(path)? }
+        else { assemble([path.clone()])? }
     a.validate()?
     let bind=a.pose(0,true)?
     let gap=a.contacts()?
+    if op=="compose" {
+        need(path.ends_with(".json") && !path.ends_with(".part.json"),"compose needs a .json output outside the parts")?
+        std.sys.write_text(path,std.json.encode(a))?
+        return
+    }
     if op=="bake" {
         need(args.len()==3,"bake SOURCE OUT.json")?
         std.sys.write_text(args[2],std.json.encode(a))?
@@ -54,26 +74,27 @@ pub fn execute(args:[str]) needs { std.sys.Fs, std.sys.Stdio } fails { Issue, st
         return
     }
     if op=="film" {
-        need(args.len()==3,"film SOURCE COUNT")?
+        need(args.len()>=3 && args.len()<=5,"film SOURCE COUNT [YAW [DISTANCE]]")?
+        let view=camera(args[3..],18.0)?
         let count=number(args[2])?
         need(count>0,"empty clip")?
         for i in 0..count {
             let frame=a.pose(i,false)?
             let model=a.triangles(bind,frame)?
-            let yaw=18.0+25.0*(6.283185307179586*i.to_f64()/count.to_f64()).sin()
-            let image=render(lens(yaw),model)
+            let arc=25.0*(6.283185307179586*i.to_f64()/count.to_f64()).sin()
+            let cam=view.orbit(arc)
+            let image=render(cam,model)
             std.sys.Stdio.write_out(image.rgb)?
         }
         return
     }
     let preview=op=="preview"
-    need((preview && args.len()==5) || (op=="inspect" && args.len()==3),"preview SOURCE OUT.ppm TICK YAW | inspect SOURCE TICK")?
+    need((preview && args.len()>=5 && args.len()<=6) || (op=="inspect" && args.len()==3),"preview SOURCE OUT.ppm TICK YAW | inspect SOURCE TICK")?
     let tick=number(if preview { args[3] } else { args[2] })?
     let frame=a.pose(tick,false)?
     let model=a.triangles(bind,frame)?
     if preview {
-        let yaw=std.num.parse_f64(args[4]) catch { _ => fail .Invalid("invalid yaw") }
-        let cam=lens(yaw)
+        let cam=camera(args[4..],18.0)?
         let image=render(cam,model)
         let data=std.bytes.Bytes.new()
         data.push_str("P6\n${cam.width} ${cam.height}\n255\n")

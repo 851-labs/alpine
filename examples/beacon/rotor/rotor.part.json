@@ -1,0 +1,28 @@
+{
+  "joints":[
+    {"name":"turbine","parent":"pack","at":{"z":-0.4}},
+    {"name":"rotor","parent":"turbine","at":{"z":-0.095}}
+  ],
+  "tracks":[
+    {"joint":"rotor","keys":[
+      {"tick":0},{"tick":22},{"tick":107,"turn":{"z":1440}},{"tick":130,"turn":{"z":1440}}
+    ]}
+  ],
+  "meshes":[
+    {"name":"turbine.outer","joint":"turbine","material":"rust","size":{"x":0.263,"y":0.263,"z":0.097}},
+    {"name":"turbine.trim","joint":"turbine","material":"copper","offset":{"z":-0.052},"size":{"x":0.239,"y":0.239,"z":0.053}},
+    {"name":"turbine.inner","joint":"turbine","material":"glass","offset":{"z":-0.076},"size":{"x":0.216,"y":0.216,"z":0.035}},
+    {"name":"rotor.fan","joint":"rotor","material":"porcelain","kind":"triangles","offset":{"z":-0.028},"vertices":[
+      {"p":{"x":0.02,"y":0}},{"p":{"x":0.191,"y":0}},{"p":{"x":0.151,"y":0.095}},{"p":{"x":0.036,"y":0.034}},
+      {"p":{"x":0,"y":0.02}},{"p":{"x":0,"y":0.191}},{"p":{"x":-0.095,"y":0.151}},{"p":{"x":-0.034,"y":0.036}},
+      {"p":{"x":-0.02,"y":0}},{"p":{"x":-0.191,"y":0}},{"p":{"x":-0.151,"y":-0.095}},{"p":{"x":-0.036,"y":-0.034}},
+      {"p":{"x":0,"y":-0.02}},{"p":{"x":0,"y":-0.191}},{"p":{"x":0.095,"y":-0.151}},{"p":{"x":0.034,"y":-0.036}}
+    ],"indices":[0,2,1,0,3,2,4,6,5,4,7,6,8,10,9,8,11,10,12,14,13,12,15,14]},
+    {"name":"rotor.axle","joint":"rotor","material":"teal","offset":{"z":-0.028},"size":{"x":0.069,"y":0.069,"z":0.042}},
+    {"name":"rotor.hub","joint":"rotor","material":"light","offset":{"z":-0.066},"size":{"x":0.042,"y":0.042,"z":0.018}}
+  ],
+  "fits":[
+    {"name":"turbine.base","a":"turbine.outer","b":"panel","first":0,"last":130},
+    {"name":"turbine.drive","a":"rotor.fan","b":"rotor.axle","first":0,"last":130}
+  ]
+}

@@ -6,6 +6,8 @@ Alpine is building one fully headless game engine and 3D creation platform in Bl
 
 Run `make beacon` to assemble a character from independently owned parts, test a belt-to-hand gear transfer and measure edit-to-preview latency. Run `make beacon-capture` for the movie. [The asset contract](docs/beacon.md) covers the CLI, schema and limits.
 
+Run `make beacon-kits` to compose two optional equipment packages in parallel and verify that an edit to the rotor leaves the folding wings untouched. `make flight-capture` shows the backpack in motion.
+
 ![Beacon lifting a lantern](docs/beacon.png)
 
 ### Implementation status

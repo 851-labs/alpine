@@ -1,0 +1,5 @@
+Package {
+    name: "wing"
+    entry: "wing.main"
+    deps: [Dep { name: "atelier" }]
+}

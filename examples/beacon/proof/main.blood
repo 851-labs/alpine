@@ -2,10 +2,10 @@ namespace beacon
 
 // A black-box test. Only the CLI and its documented data cross the process boundary.
 pub enum Failure { Broken { detail:str } }
-priv fn check(pass:bool,detail:str) fails { Failure } {
+pub fn check(pass:bool,detail:str) fails { Failure } {
     if !pass { fail .Broken(detail.clone()) }
 }
-priv fn run(exe:str,args:Vec<str>,error:str) -> str
+pub fn run(exe:str,args:Vec<str>,error:str) -> str
     needs { std.sys.Process } fails { Failure, std.sys.IoError } {
     let cmd=std.sys.command(exe)
     cmd.args=args.clone()
@@ -19,11 +19,11 @@ priv fn run(exe:str,args:Vec<str>,error:str) -> str
     out.stderr.clone()
 }
 
-priv struct Snapshot { path:str, bytes:Vec<u8>, stat:std.sys.Stat }
-priv fn snapshot(path:str) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError } {
+pub struct Snapshot { path:str, bytes:Vec<u8>, stat:std.sys.Stat }
+pub fn snapshot(path:str) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError } {
     Snapshot{path:path.clone(),bytes:std.sys.Fs.read(path)?,stat:std.sys.Fs.stat(path)?}
 }
-priv fn Snapshot.unchanged(s:Snapshot) needs { std.sys.Fs } fails { Failure,std.sys.IoError } {
+pub fn Snapshot.unchanged(s:Snapshot) needs { std.sys.Fs } fails { Failure,std.sys.IoError } {
     check(s.stat==std.sys.Fs.stat(s.path)? && s.bytes==std.sys.Fs.read(s.path)?,"rewrote ${s.path}")?
 }
 @derive(std.Json)
@@ -121,6 +121,20 @@ priv fn trial(exe:str,source:str,dir:str) -> Result
 pub fn main() fails { Failure,std.sys.IoError,std.Malformed } {
     provide { std.sys.Host } {
         let args=std.os.args()
+        if args.len()==5 {
+            provide { std.tasks.PoolTasks } {
+                let result=kits(args[0],args[1],args[2],args[3],args[4]) catch {
+                    Failure.Broken {detail} => {
+                        std.sys.Stdio.eprintln(detail)
+                        fail .Broken(detail.clone())
+                    }
+                    _ => ?
+                }
+                std.sys.Stdio.write_out(std.json.encode(result))?
+                std.sys.Stdio.write_out("\n")?
+            }
+            return
+        }
         check(args.len()==3,"proof EXE PARTS EMPTY_DIR")?
         let result=trial(args[0],args[1],args[2]) catch {
             Failure.Broken {detail} => {

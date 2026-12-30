@@ -7,13 +7,24 @@ export TMPDIR
 trap 'rm -rf -- "$TMPDIR"' EXIT
 export BLOOD_CACHE_DIR="$TMPDIR/cache"
 mkdir -m700 "$BLOOD_CACHE_DIR"
-cd "$1"
+entry=()
+if [[ ${4:-} == exe && -n ${5:-} ]]; then
+    # Isolate a flat Blood app and its local library from unrelated packages.
+    mkdir -p "$TMPDIR/project/"{app,lib}
+    cp "$1"/*.blood "$TMPDIR/project/app/"
+    cp "$5"/*.blood "$TMPDIR/project/lib/"
+    cd "$TMPDIR/project"
+    echo 'Workspace { members: ["app","lib"] }' >workspace.blood
+    entry=("$3.main")
+else
+    cd "$1"
+fi
 if [[ ${4:-} == test ]]; then
     "${BLOOD:-blood}" test --db "$TMPDIR/db"
     exit
 fi
 if [[ ${4:-} == exe ]]; then
-    "${BLOOD:-blood}" build --db "$TMPDIR/db" --release -o "$TMPDIR/program"
+    "${BLOOD:-blood}" build "${entry[@]}" --db "$TMPDIR/db" --release -o "$TMPDIR/program"
     stage=$(mktemp "$out/.program.XXXXXXXX")
     trap 'rm -rf -- "$TMPDIR"; rm -f -- "$stage"' EXIT
     cp "$TMPDIR/program" "$stage"

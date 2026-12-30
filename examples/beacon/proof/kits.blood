@@ -1,0 +1,71 @@
+namespace beacon
+
+// Each contributor gets an isolated asset package, audit and preview.
+priv fn variant(exe:str,body:str,kit:str,dir:str,tag:str)
+    needs { std.sys.Process } fails { Failure,std.sys.IoError } {
+    let out=std.path.join(dir,"$tag.json")
+    let frame=std.path.join(dir,"$tag.ppm")
+    run(exe,["compose",out.clone(),body.clone(),kit.clone()],"")?
+    run(exe,["audit",out.clone(),"131"],"")?
+    let _=run(exe,["preview",out.clone(),frame.clone(),"64","178","9.8"],"")?
+}
+
+@derive(std.Json)
+pub struct KitResult {
+    parallel_us:u64, merge_us:u64, rotor_edit_us:u64, untouched_wing_files:u64
+    identical_reversed_order:bool, rejected_bad_index:bool, rejected_part_collision:bool
+}
+
+pub fn kits(exe:str,body:str,sails:str,propeller:str,dir:str) -> KitResult
+    needs { std.sys.Process,std.sys.Fs,std.tasks.Tasks } fails { Failure,std.sys.IoError,std.Malformed } {
+    let rotor=std.path.join(dir,"rotor")
+    std.sys.Fs.create_dir_mode(rotor,448)?
+    let fan=std.path.join(rotor,"rotor.part.json")
+    let source=std.sys.Fs.read_text(std.path.join(propeller,"rotor.part.json"))?
+    std.sys.write_text(fan,source)?
+    let authored=snapshot(std.path.join(sails,"sails.part.json"))?
+    let start=std.perf.now_ns()
+    scope(max_concurrency = 2) {
+        all {
+            variant(exe,body,sails,dir,"wings")?,
+            variant(exe,body,rotor,dir,"rotor")?
+        }
+    }
+    let parallel=(std.perf.now_ns()-start)/1000
+    let wings=snapshot(std.path.join(dir,"wings.json"))?
+    let glider=snapshot(std.path.join(dir,"wings.ppm"))?
+    let turbine=snapshot(std.path.join(dir,"rotor.ppm"))?
+    let combined=std.path.join(dir,"flight.json")
+    let frame=std.path.join(dir,"flight.ppm")
+    let preview:Vec<str> = ["preview",combined.clone(),frame.clone(),"64","178","9.8"]
+    let merge=std.perf.now_ns()
+    run(exe,["compose",combined.clone(),body.clone(),sails.clone(),rotor.clone()],"")?
+    let state=run(exe,preview,"")?
+    let merge_us=(std.perf.now_ns()-merge)/1000
+    let expected=snapshot(combined)?
+    let image=snapshot(frame)?
+    check(glider.bytes!=image.bytes && turbine.bytes!=image.bytes && turbine.bytes!=glider.bytes,"missing kit pixels")?
+    let checks=run(exe,["audit",combined.clone(),"131"],"")?
+    check(checks.contains("pivot.L") && checks.contains("turbine.drive"),"missing kit checks")?
+    run(exe,["compose",combined.clone(),rotor.clone(),sails.clone(),body.clone()],"")?
+    check(std.sys.Fs.read(combined)?==expected.bytes && run(exe,preview,"")?==state &&
+          std.sys.Fs.read(frame)?==image.bytes,"assembly order changed package, pose or pixels")?
+
+    let recolor=source.replace("\"material\":\"porcelain\"","\"material\":\"light\"")
+    let before=std.perf.now_ns()
+    std.sys.write_text(fan,recolor)?
+    variant(exe,body,rotor,dir,"rotor")?
+    let edit_us=(std.perf.now_ns()-before)/1000
+    check(std.sys.Fs.read(turbine.path)?!=turbine.bytes,"blade edit invisible")?
+    authored.unchanged()?
+    wings.unchanged()?
+    glider.unchanged()?
+
+    let previous=snapshot(combined)?
+    std.sys.write_text(fan,source.replace("[0,2,1,","[0,22,1,"))?
+    run(exe,["compose",combined.clone(),body.clone(),sails.clone(),rotor.clone()],"bad index 22 at 1 in rotor.fan")?
+    run(exe,["compose",combined.clone(),body.clone(),sails.clone(),sails.clone()],"part sails.part.json claimed by")?
+    previous.unchanged()?
+    KitResult{parallel_us:parallel,merge_us,rotor_edit_us:edit_us,untouched_wing_files:3,
+              identical_reversed_order:true,rejected_bad_index:true,rejected_part_collision:true}
+}

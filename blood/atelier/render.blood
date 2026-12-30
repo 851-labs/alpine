@@ -1,11 +1,17 @@
 namespace atelier
 
 @derive(Copy)
-pub struct Lens { width:u64, height:u64, sine:f64, cosine:f64 }
+pub struct Lens { width:u64, height:u64, sine:f64, cosine:f64, yaw:f64, distance:f64=8.0 }
 
 pub fn lens(yaw:f64) -> Lens {
     let angle=yaw*0.017453292519943295
-    Lens{width:720,height:640,sine:angle.sin(),cosine:angle.cos()}
+    Lens{width:720,height:640,yaw,sine:angle.sin(),cosine:angle.cos()}
+}
+
+pub fn Lens.orbit(cam:Lens,arc:f64) -> Lens {
+    let result=lens(cam.yaw+arc)
+    result.distance=cam.distance
+    result
 }
 
 pub fn Lens.project(cam:Lens,p:V) -> V {
@@ -13,7 +19,8 @@ pub fn Lens.project(cam:Lens,p:V) -> V {
     let y=p.y-1.16
     let z=x*cam.sine+p.z*cam.cosine
     let depth=z*0.988686+y*0.15
-    let k=1.0/(8.0-depth)
+    if depth>=cam.distance-0.001 { return V{} }
+    let k=1.0/(cam.distance-depth)
     v(360.0+(x*cam.cosine-p.z*cam.sine)*k*1510.0,320.0-(y*0.988686-z*0.15)*k*1510.0,k)
 }
 

@@ -14,11 +14,14 @@ pub struct Grip { tick:u64, socket:str }
 pub struct Mount { name:str, grips:Vec<Grip> }
 @derive(std.Json, Copy)
 pub struct Ring { y:f64, x:f64, z:f64, blend:f64=0.0 }
+@derive(std.Json, Copy)
+pub struct Vertex { p:V, blend:f64=0.0 }
 @derive(std.Json)
 pub struct Mesh {
     name:str, material:str, joint:str
     offset:V=V{}, size:V=V{}, kind:str="oval"
     second:str="", rings:Vec<Ring> = [], sides:u64=16
+    vertices:Vec<Vertex> = [], indices:Vec<u64> = []
 }
 @derive(std.Json)
 pub struct Asset {
@@ -53,17 +56,34 @@ priv fn claim(mut owners:Map<str,str>, kind:str, name:str, file:str) fails { Iss
     owners.insert(key,file.clone())
 }
 
-pub fn assemble(root:str) -> Asset needs { std.sys.Fs } fails { Issue, std.sys.IoError, std.Malformed } {
+pub fn assemble(roots:[str]) -> Asset needs { std.sys.Fs } fails { Issue, std.sys.IoError, std.Malformed } {
+    // Basenames are logical part IDs. Neither argument order nor absolute
+    // checkout paths affect the order of draws in the combined model.
     let names:Vec<str> = []
-    for entry in std.sys.Fs.list(root)? {
-        if entry.name.ends_with(".part.json") { names.push(entry.name.clone()) }
+    let paths=Map.new<str,str>()
+    for root in roots {
+        let before=names.len()
+        for entry in std.sys.Fs.list(root)? {
+            if !entry.name.ends_with(".part.json") { continue }
+            let path=std.path.join(root,entry.name)
+            if paths.lookup(entry.name) is .Some(other) {
+                fail .Invalid("part ${entry.name} claimed by $other and $path")
+            }
+            paths.insert(entry.name.clone(),path.clone())
+            names.push(entry.name.clone())
+        }
+        need(names.len()>before,"no .part.json files in $root")?
     }
     names.sort()
     need(names.len()>0,"no .part.json files")?
     let owners=Map.new<str,str>()
     let a=Asset{}
     for name in names {
-        let item=asset_part(std.path.join(root,name))?
+        let path=match paths.lookup(name) {
+            .Some(p) => p.clone()
+            .None => fail .Invalid("missing part $name")
+        }
+        let item=asset_part(path)?
         for f in item.fits {
             claim(mut owners,"fit",f.name,name)?
             a.fits.push(f.clone())
@@ -151,10 +171,12 @@ pub fn Asset.validate(a:Asset) fails { Issue } {
         if !mesh.second.is_empty() {
             a.bone(mesh.second)?
             a.bone(mesh.joint)?
-            need(mesh.kind=="loft","blending needs a loft: ${mesh.name}")?
+            need(mesh.kind=="loft" || mesh.kind=="triangles","invalid skin kind: ${mesh.name}")?
         }
         need(mesh.sides>=3 && mesh.sides<=64,"expected 3..64 sides: ${mesh.name}")?
-        if mesh.kind=="loft" {
+        if mesh.kind=="triangles" {
+            mesh.validate_triangles()?
+        } else if mesh.kind=="loft" {
             need(mesh.rings.len()>1,"loft needs rings: ${mesh.name}")?
             for r in mesh.rings {
                 need(r.blend>=0.0 && r.blend<=1.0 && r.x>0.0 && r.z>0.0 &&

@@ -1,0 +1,68 @@
+namespace wing
+
+// A mirrored pair of folding sails. Author one cross section in the local
+// frame of the spar. Each station has a separate flex weight at the hinge.
+priv fn strip(mut model:atelier.Asset, side:str, sign:f64, name:str, material:str,
+              top:[f64], bottom:[f64],depth:f64) {
+    let span=[0.0f64,0.28,0.58,0.71,1.04,1.32]
+    let weights=[0.0f64,0.0,0.24,0.8,1.0,1.0]
+    let mesh=atelier.Mesh{name:"sail.$name.$side",material:material.clone(),kind:"triangles",
+        joint:"spar.$side",second:"flex.$side"}
+    for i in 0..span.len() {
+        for y in [top[i],bottom[i]] {
+            mesh.vertices.push(atelier.Vertex{p:atelier.v(sign*span[i],y,depth),blend:weights[i]})
+        }
+        if i>0 {
+            let k=(i-1)*2
+            for index in [k,k+2,k+1,k+1,k+2,k+3] {
+                let flip=if index%2==0 { index+1 } else { index-1 }
+                mesh.indices.push(if sign>0.0 { index } else { flip })
+            }
+        }
+    }
+    model.meshes.push(move mesh)
+}
+
+priv fn hinge(mut a:atelier.Asset,name:str,parent:str,at:atelier.V,sign:f64,angles:[f64]) {
+    a.joints.push(atelier.Joint{name:name.clone(),parent:parent.clone(),at})
+    let t=atelier.Track{joint:name.clone(),keys:[]}
+    let ticks:[u64;7]=[0,22,48,64,82,107,130]
+    for i in 0..ticks.len() {
+        t.keys.push(atelier.Key{tick:ticks[i],turn:atelier.V{z:sign*angles[i]}})
+    }
+    a.tracks.push(move t)
+}
+
+priv fn sails() -> atelier.Asset {
+    let a=atelier.Asset{}
+    a.paints.push(atelier.Paint{name:"sail.shadow",rgb:atelier.v(20.0,62.0,112.0)})
+    a.paints.push(atelier.Paint{name:"sail.fabric",rgb:atelier.v(12.0,160.0,185.0)})
+    for side in ["R","L"] {
+        let sign=if side=="R" { 1.0 } else { -1.0 }
+        hinge(mut a,"spar.$side","pack",atelier.v(sign*0.304,0.11,-0.377),sign,
+              [-84.0,-84.0,34.0,21.0,26.0,-84.0,-84.0])
+        hinge(mut a,"flex.$side","spar.$side",atelier.V{x:sign*0.63},sign,
+              [7.0,7.0,-30.0,9.0,-12.0,7.0,7.0])
+        a.meshes.push(atelier.Mesh{name:"pivot.$side",material:"copper",joint:"spar.$side",
+            size:atelier.v(0.102,0.102,0.076)})
+        a.fits.push(atelier.Fit{name:"pivot.$side",a:"pivot.$side",b:"panel",first:0,last:130})
+
+        strip(mut a,side,sign,"edge","copper",
+            [0.06,0.11,0.15,0.15,0.15,0.12],[0.0,0.05,0.09,0.09,0.09,0.06],-0.014)
+        strip(mut a,side,sign,"panel","sail.fabric",
+            [0.0,0.05,0.09,0.09,0.09,0.06],[-0.06,-0.17,-0.18,-0.17,-0.10,0.01],0.0)
+        strip(mut a,side,sign,"rail","light",
+            [-0.06,-0.17,-0.18,-0.17,-0.10,0.01],[-0.08,-0.20,-0.21,-0.2,-0.13,-0.01],0.0)
+        strip(mut a,side,sign,"fan","sail.shadow",
+            [-0.08,-0.20,-0.21,-0.2,-0.13,-0.01],[-0.12,-0.35,-0.27,-0.35,-0.26,-0.045],0.0)
+    }
+    a
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args=std.os.args()
+        assert args.len()==1
+        std.sys.write_text(args[0],std.json.encode(sails()))?
+    }
+}
