@@ -8,8 +8,9 @@ game = $(OUT)/axis_rt.h $(OUT)/axis_rt.a examples/orbit/game.hpp include/alpine/
 .PHONY: test core rules play display-test screenshot-test screenshots
 test: core rules $(OUT)/replay
 	$(OUT)/replay
-core: $(OUT)/world
+core: $(OUT)/world $(OUT)/collision
 	$(OUT)/world
+	$(OUT)/collision
 rules:
 	bash tools/blood.sh blood/input $(OUT) axis_rt test
 	$(blood) test
@@ -26,6 +27,8 @@ screenshots: $(OUT)/orbit relay-window
 
 $(OUT):
 	mkdir -p $@
+$(OUT)/collision: tests/collision.cpp include/alpine/collision.hpp include/alpine/space.hpp | $(OUT)
+	$(compile) $< -o $@
 $(OUT)/world: tests/world.cpp include/alpine/world.hpp include/alpine/history.hpp | $(OUT)
 	$(compile) $< -o $@
 $(OUT)/orbit_rt.h $(OUT)/orbit_rt.a &: $(wildcard $(rules)/*.blood) $(rules) tools/blood.sh | $(OUT)

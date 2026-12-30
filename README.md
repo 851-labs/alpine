@@ -72,3 +72,19 @@ int meters = predicted.current().get<Distance>().meters; // 7
 Corrections outside `[oldest(), current().tick())` return false. Request a fresh authoritative snapshot for expired commands. Corrections copy the retained window and replay the affected suffix. Keep snapshots small and keep presentation effects out of replay. If a rule throws, existing history stays intact.
 
 The [integration test](tests/orbit.cpp) links two independent Blood packages in one executable. The [input package](blood/input/axis.blood) converts a signed axis to a turn command. Orbit consumes the commands and replays a late correction across the first scoring boundary. Both packages have separate generated headers and runtime trap accessors. The sample runs on one thread.
+
+## 3D collision and cameras
+
+Include `<alpine/collision.hpp>` from `Alpine::Core`. Use a consistent length unit, seconds, +Y up and camera-local +Z forward. The box list and moving state belong to the host.
+
+```cpp
+std::vector<alpine::Box> solids{{{-10,-1,-10},{10,0,10},1}};
+alpine::Sphere ball{{0,0.5,0},{2,-1,0},0.5};
+auto contacts = alpine::move_and_slide(solids, ball, 1.0/60);
+auto camera = alpine::chase_camera(solids, ball.position, {0,3,-6}, ball.position);
+```
+
+- `sweep_sphere` takes a displacement and returns the earliest entering fraction in [0,1], outward unit normal, overlap depth and collider ID. Tangent motion is free. Order boxes consistently to break ties. Use positive radii, finite values, ordered box bounds and a bit mask to select collision layers.
+- `move_and_slide` updates position and velocity against static boxes. Apply acceleration first. Each contact fraction refers to the remaining step. `grounded()` checks normals encountered during that step. For resting support, apply gravity or cast down. Check `exhausted` for the six-contact limit. Resolve invalid spawns separately.
+- `chase_camera` sweeps from a clear pivot to the requested offset and faces the target. Choose clearance large enough for the near plane. `Camera::project` returns pixel x/y and forward depth. Discard points nearer than `near_plane`.
+- `make core` exercises the geometry against 4,000 seeded distance searches without a window, GPU or Blood compiler.
