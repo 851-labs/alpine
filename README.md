@@ -2,6 +2,12 @@
 
 Alpine is building one fully headless game engine and 3D creation platform in Blood. The goal is to let independent contributors model, rig, animate, simulate, render, playtest and ship a game from reproducible commands. Every feature should be inspectable through data and, where visible, a real rendered frame.
 
+## Fly Crosswind
+
+Run `make crosswind` to build and test a four-file headless game bundle. Edit a steering tape, fly through three hoops and land on the dock. The [Blood player](docs/crosswind.md) reports each crossing, the first miss and the landing result. `make crosswind-capture` renders a movie of the same run.
+
+![Beacon banking through the second hoop above the water](docs/crosswind.png)
+
 ## Animate Beacon
 
 Run `make beacon` to assemble a character from independently owned parts, test a belt-to-hand gear transfer and measure edit-to-preview latency. Run `make beacon-capture` for the movie. [The asset contract](docs/beacon.md) covers the CLI, schema and limits.
@@ -12,9 +18,9 @@ Run `make beacon-kits` to compose two optional equipment packages in parallel an
 
 ### Implementation status
 
-The new asset loader, mesh generation, materials, rig, animation, skinning, CPU rasterizer and verification harness run in Blood. JSON holds editable data. Bash and Make bootstrap builds. FFmpeg packages optional images and movies.
+Crosswind’s simulation and runtime, the asset loader, mesh generation, materials, rig, animation, skinning, CPU rasterizer and verification harness run in Blood. JSON holds editable data. Bash and Make bootstrap builds. FFmpeg packages optional images and movies.
 
-The existing fixed-step world, collision, history, native rendering and window code still use C++17 with Blood gameplay. The existing feature planner and screenshot checks still use Python. Keep those paths usable through migration. Move behavior into Blood behind repeatable fixtures, compare state and images at known ticks, and preserve the pinned native interfaces for consumers. A fully Blood scene runtime and standalone game distribution are still goals.
+The existing fixed-step world, collision, history, native rendering and window code still use C++17 with Blood gameplay. The existing feature planner and screenshot checks still use Python. Keep those paths usable through migration. Move behavior into Blood behind repeatable fixtures, compare state and images at known ticks, and preserve the pinned native interfaces for consumers. The first Blood game bundle targets the build host. Broader gameplay systems and cross-platform packaging still need migration and verification.
 
 ## Ride Skyferry
 
@@ -49,7 +55,7 @@ make test      # includes a complete headless run through the compiled ABI
 make play
 ```
 
-Run `make screenshot-test` with Python 3 and FFmpeg to check that the documentation PNGs use RGB24 and decode to fully opaque, nonblank frames. The optional `make display-test` also exercises a fresh Orbit capture using Xvfb, xauth, xdotool, xwd and timeout. Run `make screenshots` to regenerate the images from Orbit, Relay, Tideway, Skyferry and Beacon. This builds the Relay window with CMake and Ninja.
+Run `make screenshot-test` with Python 3 and FFmpeg to check that the documentation PNGs use RGB24 and decode to fully opaque, nonblank frames. The optional `make display-test` also exercises a fresh Orbit capture using Xvfb, xauth, xdotool, xwd and timeout. Run `make screenshots` to regenerate the images from Orbit, Relay, Tideway, Skyferry, Beacon and Crosswind. This builds the Relay window with CMake and Ninja.
 
 ## Embed a simulation
 

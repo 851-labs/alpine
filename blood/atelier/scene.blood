@@ -1,0 +1,33 @@
+namespace atelier
+
+// A shared depth buffer lets independently posed models, scenery and effects
+// occlude one another. Place joints before lighting so normals follow the actor.
+@derive(Copy)
+pub struct Instance {
+    origin:V=V{}, turn:V=V{}, scale:f64=1.0
+}
+pub fn Instance.place(t:Instance,p:Pose) -> Pose {
+    let basis=identity().child(t.origin,t.turn)
+    Pose{p:basis.point(p.p.scale(t.scale)),
+        x:basis.rotate(p.x).scale(t.scale),
+        y:basis.rotate(p.y).scale(t.scale),
+        z:basis.rotate(p.z).scale(t.scale)}
+}
+pub fn Buffer.draw_model(mut buf:Buffer,cam:Lens,model:[Triangle]) {
+    for t in model { buf.draw(cam,t) }
+}
+pub fn Buffer.actor(mut buf:Buffer,cam:Lens,asset:Asset,bind:[Pose],tick:u64,world:Instance) fails { Issue } {
+    need(world.scale>0.0,"actor scale must be positive")?
+    let local=asset.pose(tick,false)?
+    let frame:Vec<Pose> = []
+    for p in local { frame.push(world.place(p)) }
+    let tris=asset.triangles(bind,frame)?
+    buf.draw_model(cam,tris)
+}
+
+test "a placed joint moves both its origin and basis" {
+    let actor=Instance{origin:V{x:7.0},turn:V{y:90.0},scale:2.0}
+    let joint=identity().child(V{x:1.0},V{})
+    let point=actor.place(joint).point(V{z:1.5})
+    assert point.sub(v(10.0,0.0,-2.0)).length()<0.000001
+}

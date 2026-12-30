@@ -1,0 +1,59 @@
+namespace pilot
+
+@derive(std.Json,Copy)
+pub struct Gate { tick:u64, x:i64 }
+@derive(std.Json)
+pub struct Course { gates:Vec<Gate>, tolerance:i64, dock:i64 }
+@derive(std.Json,Copy)
+pub struct Input { tick:u64, steer:i64 }
+@derive(std.Json)
+pub struct Tape { inputs:Vec<Input> = [] }
+@derive(std.Json,Copy)
+pub struct Sample { tick:u64, x:i64, steer:i64, bank:i64, cleared:u64 }
+@derive(std.Json,Copy)
+pub struct Crossing { tick:u64, x:i64, target:i64, hit:bool }
+@derive(std.Json)
+pub struct Result {
+    gates:Vec<Crossing>, cleared:u64, first_miss:i64, final_x:i64, docked:bool, complete:bool
+}
+pub struct Run { frames:Vec<Sample>, result:Result }
+
+pub fn Course.play(course:Course,tape:Tape) -> Run fails { atelier.Issue } {
+    atelier.need(course.tolerance>0 && course.tolerance<=1000 && course.gates.len()>0 && course.gates.len()<=24 &&
+        course.dock>=-10000 && course.dock<=10000,"invalid course")?
+    for i in 0..course.gates.len() {
+        let g=course.gates[i]
+        atelier.need(g.tick>=32 && g.tick<=98 && g.x>=-10000 && g.x<=10000 &&
+            (i==0 || course.gates[i-1].tick<g.tick),"invalid gate $i")?
+    }
+    for i in 0..tape.inputs.len() {
+        let c=tape.inputs[i]
+        atelier.need(c.tick<130 && c.steer>=-1 && c.steer<=1 &&
+            (i==0 || tape.inputs[i-1].tick<c.tick),"invalid input $i")?
+    }
+    let frames:Vec<Sample> = []
+    let crossings:Vec<Crossing> = []
+    let x:i64=0
+    let steer:i64=0
+    let bank:i64=0
+    let cleared:u64=0
+    let first:i64=-1
+    // State at tick t is observed before applying the command for [t,t+1).
+    for tick in 0..131 {
+        for c in tape.inputs { if c.tick==tick { steer=c.steer } }
+        for g in course.gates {
+            if g.tick!=tick { continue }
+            let hit=x>=g.x-course.tolerance && x<=g.x+course.tolerance
+            crossings.push(Crossing{tick,x,target:g.x,hit})
+            if hit { cleared=cleared+1 }
+            else if first<0 { first=tick.to_i64() }
+        }
+        frames.push(Sample{tick,x,steer,bank,cleared})
+        bank=bank+std.num.clamp(steer*110-bank,-18,18)
+        if tick<130 { x=x+90*steer }
+    }
+    let docked=x>=course.dock-course.tolerance && x<=course.dock+course.tolerance
+    if !docked && first<0 { first=130 }
+    let result=Result{gates:move crossings,cleared,first_miss:first,final_x:x,docked,complete:first<0}
+    Run{frames:move frames,result:move result}
+}

@@ -1,0 +1,130 @@
+namespace pilot
+
+priv fn xyz(x:f64,y:f64,z:f64) -> atelier.V { atelier.v(x,y,z) }
+
+priv fn prop(mut out:Vec<atelier.Triangle>,kind:str,position:atelier.V,size:atelier.V,
+             color:atelier.V,roll:f64,glow:f64) {
+    let p=atelier.identity().child(position,atelier.V{z:roll})
+    let skin=atelier.Skin{first:p,second:p,bindDelta:atelier.V{}}
+    let mesh=atelier.Mesh{name:"prop",material:"surface",kind:kind.clone(),joint:"root",size,sides:9}
+    mesh.emit(skin,atelier.Paint{name:"surface",rgb:color,glow},mut out)
+}
+
+priv fn block(mut out:Vec<atelier.Triangle>,position:atelier.V,size:atelier.V,color:atelier.V) {
+    prop(mut out,"box",position,size,color,0.0,0.26)
+}
+
+priv fn dock(mut out:Vec<atelier.Triangle>,x:f64,z:f64) {
+    block(mut out,xyz(x,-0.28,z),xyz(3.0,0.24,3.15),xyz(28.0,63.0,92.0))
+    block(mut out,xyz(x,-0.022,z),xyz(2.98,0.022,3.13),xyz(57.0,96.0,120.0))
+    for side in [-1.0f64,1.0] {
+        block(mut out,xyz(x+side*2.8,0.0,z),xyz(0.08,0.02,3.13),xyz(255.0,158.0,43.0))
+        for i in 0..5 {
+            block(mut out,xyz(x+side*1.3,0.0,z-2.0+i.to_f64()),xyz(0.04,0.014,0.31),xyz(108.0,247.0,253.0))
+        }
+    }
+}
+
+priv fn ring(mut out:Vec<atelier.Triangle>,g:Crossing,tick:u64) {
+    let z=-0.29*g.tick.to_f64()
+    let x=g.target.to_f64()/1000.0
+    let lit=if g.hit { xyz(61.0,255.0,192.0) } else { xyz(255.0,52.0,85.0) }
+    for i in 0..28 {
+        let a=i.to_f64()*6.283185307179586/28.0
+        let axis=i.to_f64()*360.0/28.0
+        let rim=if tick>=g.tick { lit } else if i%7==0 { xyz(254.0,245.0,187.0) } else { xyz(255.0,129.0,27.0) }
+        prop(mut out,"box",xyz(x+1.78*a.cos(),2.2+1.78*a.sin(),z),xyz(0.108,0.207,0.133),rim,axis,0.61)
+        prop(mut out,"box",xyz(x+1.65*a.cos(),2.2+1.65*a.sin(),z),xyz(0.028,0.188,0.136),
+             if tick>=g.tick { lit } else { xyz(255.0,240.0,125.0) },axis,0.92)
+    }
+    for side in [-1.0f64,1.0] {
+        block(mut out,xyz(x+side*1.08,0.19,z),xyz(0.074,0.64,0.087),xyz(41.0,59.0,102.0))
+        block(mut out,xyz(x+side*1.08,-0.36,z),xyz(0.31,0.14,0.32),xyz(255.0,139.0,34.0))
+    }
+}
+
+// Static triangles are built once and shared by every frame of a run.
+pub fn scenery(course:Course) -> Vec<atelier.Triangle> {
+    let out:Vec<atelier.Triangle> = []
+    for i in 0..40 {
+        let z=5.0-i.to_f64()*2.0
+        let sea=if i%2==0 { xyz(26.0,137.0,169.0) } else { xyz(26.0,145.0,174.0) }
+        block(mut out,xyz(0.0,-0.55,z),xyz(90.0,0.12,1.01),sea)
+        for j in 0..6 {
+            let seed=i*6+j
+            let x=((seed*47)%103).to_f64()/4.0-13.0
+            block(mut out,xyz(x,-0.428,z+((seed*31)%9).to_f64()*0.15-0.6),
+                  xyz(0.2+(seed%4).to_f64()*0.15,0.004,0.021),xyz(125.0,222.0,220.0))
+        }
+    }
+    for i in 0..22 {
+        let side=if i%2==0 { -1.0 } else { 1.0 }
+        let z=-i.to_f64()*3.6
+        let x=side*(8.0+((i*31)%9).to_f64())
+        let h=2.0+((i*67)%7).to_f64()*0.47
+        let base=xyz(38.0,80.0,110.0)
+        prop(mut out,"box",xyz(x,-0.9,z),xyz(2.7,h,2.75),base,side*9.0,0.37)
+        prop(mut out,"box",xyz(x-side*0.16*h,h-0.97,z),xyz(2.76,0.22,2.82),
+             xyz(69.0,186.0,144.0),side*9.0,0.35)
+        let cloud=xyz(238.0,248.0,255.0)
+        prop(mut out,"oval",xyz(x*1.5,5.7+h,z-25.0),xyz(8.5,0.85,2.5),cloud,0.0,0.8)
+        prop(mut out,"oval",xyz(x*1.5-1.7,6.1+h,z-25.0),xyz(3.4,1.8,3.0),cloud,0.0,0.84)
+    }
+    dock(mut out,0.0,0.0)
+    dock(mut out,course.dock.to_f64()/1000.0,-37.7)
+    out
+}
+
+priv fn score(mut frame:atelier.Buffer,cam:atelier.Lens,result:Result,tick:u64) {
+    let count=result.gates.len()
+    let length=count*28+18
+    let left=(cam.width-length)/2
+    for y in 0..32 {
+        for x in 0..length {
+            let dx=x.to_f64()-std.num.clamp(x.to_f64(),16.0,length.to_f64()-16.0)
+            let dy=y.to_f64()-16.0
+            if dx*dx+dy*dy>244.0 { continue }
+            let color=xyz(21.0,42.0,72.0)
+            if x>=9 && x<length-9 {
+                let gate=result.gates[(x-9)/28]
+                let u=((x-9)%28).to_f64()-14.0
+                let r=u*u+dy*dy
+                let status=if tick<gate.tick { xyz(255.0,179.0,45.0) }
+                    else if gate.hit { xyz(58.0,245.0,191.0) } else { xyz(255.0,68.0,99.0) }
+                if r<=80.0 && (r>=34.0 || tick>=gate.tick) { color=status }
+            }
+            let i=3*((y+13)*cam.width+left+x)
+            frame.rgb[i]=color.x.to_u8()
+            frame.rgb[i+1]=color.y.to_u8()
+            frame.rgb[i+2]=color.z.to_u8()
+        }
+    }
+}
+
+pub fn flight(model:atelier.Asset,bind:[atelier.Pose],scene:[atelier.Triangle],run:Run,tick:u64) -> atelier.Buffer fails { atelier.Issue } {
+    let s=run.frames[tick]
+    let x=s.x.to_f64()/1000.0
+    let z=-0.29*s.tick.to_f64()
+    let t=std.num.min(1.0,std.num.min(s.tick,130-s.tick).to_f64()/32.0)
+    let y=1.36*t*t*(3.0-2.0*t)
+    let cam=atelier.lens(0.0)
+    cam.width=800
+    cam.height=450
+    cam.distance=6.9
+    cam.focal=452.0
+    cam.center=xyz(x*0.72,1.23+0.76*y,z-2.45)
+    cam.sky=xyz(74.0,160.0,222.0)
+    cam.ground=xyz(239.0,247.0,223.0)
+    let frame=atelier.canvas(cam)
+    frame.draw_model(cam,scene)
+    let gates:Vec<atelier.Triangle> = []
+    for g in run.result.gates {
+        if tick<=g.tick+16 { ring(mut gates,g,tick) }
+    }
+    frame.draw_model(cam,gates)
+    let bank=-s.bank.to_f64()*0.1*t
+    let world=atelier.Instance{origin:xyz(x,y,z),turn:xyz(0.0,180.0,bank),scale:0.69}
+    frame.actor(cam,model,bind,s.tick,world)?
+    score(mut frame,cam,run.result,tick)
+    frame
+}

@@ -1,0 +1,72 @@
+namespace pilot
+
+priv fn play(args:[str]) needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError,std.Malformed,std.json.Bad,atelier.Issue } {
+    let frame=args.len()>0 && args[0]=="frame"
+    let required:u64=if frame { 2 } else { 1 }
+    atelier.need(args.len()>=required && args.len()<=required+1,"pilot run|film|check|frame TICK [inputs.json]")?
+    let course=std.json.decode<Course>(std.sys.Fs.read_text("route.json")?)?
+    let file=if args.len()>required { args[required] } else { "inputs.json" }
+    let tape=std.json.decode<Tape>(std.sys.Fs.read_text(file)?)?
+    let run=course.play(tape)?
+    if args[0]=="run" {
+        std.sys.Stdio.write_out(std.json.encode(run.result))?
+        std.sys.Stdio.write_out("\n")?
+        return
+    }
+
+    let model=atelier.asset_part("flight.json")?
+    model.validate()?
+    let bind=model.pose(0,true)?
+    model.contacts()?
+    let check=args[0]=="check"
+    if check {
+        let checks=model.audit(bind,131)?
+        atelier.need(checks.len()==11,"expected both equipment kits")?
+    }
+    // Leave the preview turntable behind. The baked rig and all gear are unchanged.
+    let meshes:Vec<atelier.Mesh> = []
+    for m in model.meshes {
+        if m.name!="stand" && m.name!="stand.trim" { meshes.push(m.clone()) }
+    }
+    model.meshes=move meshes
+    let scene=scenery(course)
+    if frame {
+        let tick=std.num.parse_u64(args[1]) catch { _ => fail atelier.Issue.Invalid("invalid frame") }
+        atelier.need(tick<run.frames.len(),"expected tick 0..130")?
+        let image=flight(model,bind,scene,run,tick)?
+        std.sys.Stdio.write_out("P6\n800 450\n255\n")?
+        std.sys.Stdio.write_out(image.rgb)?
+        return
+    }
+    if args[0]=="film" {
+        for s in run.frames {
+            let image=flight(model,bind,scene,run,s.tick)?
+            std.sys.Stdio.write_out(image.rgb)?
+        }
+        return
+    }
+    atelier.need(check,"pilot run|film|check|frame TICK [inputs.json]")?
+    let again=course.play(tape)?
+    let missed=course.play(Tape{})?
+    atelier.need(run.result.complete && run.result.cleared==3 && run.result.final_x==0,"failed reference flight")?
+    atelier.need(!missed.result.complete && missed.result.first_miss==36,"expected miss on tick 36")?
+    atelier.need(std.json.encode(again.frames)==std.json.encode(run.frames),"state replay mismatch")?
+    let a=flight(model,bind,scene,run,64)?
+    let b=flight(model,bind,scene,again,64)?
+    let c=flight(model,bind,scene,missed,64)?
+    atelier.need(a.rgb==b.rgb && a.rgb!=c.rgb,"frame replay mismatch")?
+    std.sys.Stdio.write_out(std.json.encode(run.result))?
+    std.sys.Stdio.write_out("\n")?
+}
+
+pub fn main() fails { std.sys.IoError,std.Malformed,std.json.Bad,atelier.Issue } {
+    provide { std.sys.Host } {
+        play(std.os.args()) catch {
+            atelier.Issue.Invalid {reason} => {
+                std.sys.Stdio.eprintln(std.json.encode(atelier.Error{error:reason.clone()}))
+                std.sys.Process.exit(1)
+            }
+            _ => ?
+        }
+    }
+}

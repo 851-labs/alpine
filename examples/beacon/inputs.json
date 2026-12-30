@@ -1,0 +1,10 @@
+{
+  "inputs":[
+    {"tick":0,"steer":-1},
+    {"tick":22,"steer":0},
+    {"tick":42,"steer":1},
+    {"tick":72,"steer":-1},
+    {"tick":100,"steer":1},
+    {"tick":120,"steer":0}
+  ]
+}

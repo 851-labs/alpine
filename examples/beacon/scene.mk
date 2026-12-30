@@ -47,3 +47,32 @@ flight-capture: $(atelier) $(sails)/sails.part.json
 	$(atelier) compose $(flight) $(beacon_parts) $(sails) $(rotor)
 	$(atelier) audit $(flight) 131
 	bash -o pipefail -c '$(atelier) film $(flight) 131 180 9.8 | ffmpeg -nostdin -v error -threads 1 -f rawvideo -video_size 720x640 -pix_fmt rgb24 -framerate 24 -i - -an -c:v libx264 -crf 18 -threads 1 -preset fast -pix_fmt yuv420p -movflags +faststart -y $(atelier_dir)/flight.mp4'
+
+crosswind := $(atelier_dir)/crosswind
+pilot := $(crosswind)/pilot
+flight_parts := $(wildcard $(beacon_parts)/*.part.json $(rotor)/*.part.json)
+
+$(pilot): $(wildcard examples/beacon/pilot/*.blood blood/atelier/*.blood) examples/beacon/pilot blood/atelier tools/blood.sh
+	bash tools/blood.sh examples/beacon/pilot $(crosswind) pilot exe blood/atelier
+
+$(crosswind)/flight.json: $(atelier) $(sails)/sails.part.json $(flight_parts) $(beacon_parts) $(rotor)
+	mkdir -p $(crosswind)
+	$(atelier) compose $@ $(beacon_parts) $(sails) $(rotor)
+$(crosswind)/%.json: examples/beacon/%.json
+	mkdir -p $(crosswind)
+	cp $< $@
+
+.PHONY: crosswind crosswind-bundle crosswind-still crosswind-capture
+crosswind-bundle: $(pilot) $(crosswind)/flight.json $(crosswind)/inputs.json $(crosswind)/route.json
+
+crosswind: crosswind-bundle
+	@set -eu; scratch=$$(mktemp -d "$${TMPDIR:-/tmp}/pilot.XXXXXXXX"); \
+	trap 'rm -rf -- "$$scratch"' EXIT; \
+	cp $(pilot) $(crosswind)/flight.json $(crosswind)/route.json $(crosswind)/inputs.json "$$scratch/"; \
+	(cd "$$scratch" && env -i PATH=. ./pilot check)
+
+crosswind-still: crosswind-bundle
+	bash -o pipefail -c 'cd $(crosswind) && ./pilot frame 63 | ffmpeg -nostdin -v error -threads 1 -f image2pipe -i - -frames:v 1 -pix_fmt rgb24 -threads 1 -compression_level 9 -y ../crosswind.png'
+
+crosswind-capture: crosswind-still
+	bash -o pipefail -c 'cd $(crosswind) && ./pilot film | ffmpeg -nostdin -v error -threads 1 -f rawvideo -video_size 800x450 -pix_fmt rgb24 -framerate 24 -i - -an -c:v libx264 -crf 18 -threads 1 -preset fast -pix_fmt yuv420p -movflags +faststart -y ../crosswind.mp4'

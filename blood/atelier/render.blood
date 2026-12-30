@@ -1,7 +1,11 @@
 namespace atelier
 
 @derive(Copy)
-pub struct Lens { width:u64, height:u64, sine:f64, cosine:f64, yaw:f64, distance:f64=8.0 }
+pub struct Lens {
+    width:u64, height:u64, sine:f64, cosine:f64, yaw:f64, distance:f64=8.0
+    center:V=V{x:0.17,y:1.16}, focal:f64=1510.0
+    sky:V=V{x:12.0,y:21.0,z:43.0}, ground:V=V{x:51.0,y:86.0,z:104.0}
+}
 
 pub fn lens(yaw:f64) -> Lens {
     let angle=yaw*0.017453292519943295
@@ -9,19 +13,24 @@ pub fn lens(yaw:f64) -> Lens {
 }
 
 pub fn Lens.orbit(cam:Lens,arc:f64) -> Lens {
-    let result=lens(cam.yaw+arc)
-    result.distance=cam.distance
+    let next=lens(cam.yaw+arc)
+    let result=cam
+    result.sine=next.sine
+    result.cosine=next.cosine
+    result.yaw=next.yaw
     result
 }
 
 pub fn Lens.project(cam:Lens,p:V) -> V {
-    let x=p.x-0.17
-    let y=p.y-1.16
-    let z=x*cam.sine+p.z*cam.cosine
+    let local=p.sub(cam.center)
+    let x=local.x
+    let y=local.y
+    let z=x*cam.sine+local.z*cam.cosine
     let depth=z*0.988686+y*0.15
     if depth>=cam.distance-0.001 { return V{} }
     let k=1.0/(cam.distance-depth)
-    v(360.0+(x*cam.cosine-p.z*cam.sine)*k*1510.0,320.0-(y*0.988686-z*0.15)*k*1510.0,k)
+    v(cam.width.to_f64()*0.5+(x*cam.cosine-local.z*cam.sine)*k*cam.focal,
+      cam.height.to_f64()*0.5-(y*0.988686-z*0.15)*k*cam.focal,k)
 }
 
 priv fn channel(x:f64) -> u8 { std.num.clamp(x,0.0,255.0).to_u8() }
@@ -31,7 +40,7 @@ pub fn canvas(cam:Lens) -> Buffer {
     let rgb=Vec.filled<u8>(n*3,0)
     for y in 0..cam.height {
         let t=y.to_f64()/cam.height.to_f64()
-        let bg=v(12.0,21.0,43.0).mix(v(51.0,86.0,104.0),t)
+        let bg=cam.sky.mix(cam.ground,t)
         for x in 0..cam.width {
             let i=3*(y*cam.width+x)
             rgb[i]=channel(bg.x)

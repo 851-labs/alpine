@@ -23,7 +23,7 @@ display-test: $(OUT)/orbit screenshot-test
 	OUT="$(OUT)" bash tools/display-test.sh
 screenshot-test:
 	python3 tests/screenshots.py
-screenshots: beacon-capture $(OUT)/orbit relay-window tideway-build skyferry-build
+screenshots: crosswind-still beacon-capture $(OUT)/orbit relay-window tideway-build skyferry-build
 	OUT="$(OUT)" bash tools/display-test.sh docs/orbit.png
 	OUT="$(OUT)" bash tools/display-test.sh --relay docs/relay.png
 	bash tools/tideway-capture.sh $(OUT)/tideway --still
@@ -31,6 +31,7 @@ screenshots: beacon-capture $(OUT)/orbit relay-window tideway-build skyferry-bui
 	bash tools/scene-capture.sh $(OUT)/skyferry skyferry 237 --still
 	cp $(OUT)/skyferry/skyferry.png docs/skyferry.png
 	cp $(OUT)/atelier/beacon.png docs/beacon.png
+	cp $(OUT)/atelier/crosswind.png docs/crosswind.png
 	python3 tests/screenshots.py
 
 $(OUT):
