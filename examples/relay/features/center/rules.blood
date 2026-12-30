@@ -1,0 +1,18 @@
+namespace center
+pub fn main() {}
+
+// Offset is the shortest distance from the center in ring units.
+@export("relay_precision")
+pub fn award(precision:i32, contact:i32, offset:i32) -> i32 {
+    if contact != 1 { precision }
+    else if offset == 0 { precision + 8 }
+    else if offset <= 2 { precision + 3 }
+    else { precision }
+}
+
+test "only clean contacts earn precision points" {
+    assert award(9,1,0) == 17
+    assert award(9,1,2) == 12
+    assert award(9,1,3) == 9
+    assert award(9,0,0) == 9
+}

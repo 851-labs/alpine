@@ -1,0 +1,14 @@
+namespace surge
+pub fn main() {}
+
+@export("relay_jackpot")
+pub fn full_bank(jackpot:i32, bank:i32, contact:i32, cash:i32) -> i32 {
+    if bank == 3 && contact == 1 && cash == 1 { jackpot + 25 }
+    else { jackpot }
+}
+
+test "only a full bank can trigger a surge" {
+    assert full_bank(0,3,1,1) == 25
+    assert full_bank(0,2,1,1) == 0
+    assert full_bank(0,3,-1,1) == 0
+}

@@ -1,0 +1,24 @@
+namespace vault
+pub fn main() {}
+
+// A hit either stores one cell or spends the existing bank. Red wipes it.
+@export("relay_bank")
+pub fn collect(bank:i32, contact:i32, cash:i32) -> i32 {
+    if contact < 0 || (contact == 1 && cash == 1) { 0 }
+    else if contact == 1 && bank < 3 { bank + 1 }
+    else { bank }
+}
+
+@export("relay_payout")
+pub fn redeem(payout:i32, bank:i32, contact:i32, cash:i32) -> i32 {
+    if contact == 1 && cash == 1 { payout + 5 * bank }
+    else { payout }
+}
+
+test "cash uses the bank before it is emptied" {
+    assert collect(3,1,0) == 3
+    assert collect(3,1,1) == 0
+    assert redeem(5,3,1,1) == 20
+    assert collect(2,-1,0) == 0
+    assert redeem(5,2,-1,1) == 5
+}

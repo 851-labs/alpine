@@ -1,0 +1,10 @@
+{
+  "owner": "rewards",
+  "outputs": {
+    "jackpot": {
+      "export": "relay_jackpot",
+      "reads": ["jackpot", "bank", "contact", "cash"],
+      "sum": "bonus"
+    }
+  }
+}

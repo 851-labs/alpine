@@ -1,0 +1,6 @@
+Package {
+    name: "center"
+    version: "0.1.0"
+    entry: "center.main"
+    ffi: Ffi { symbols: ["relay_*"] }
+}

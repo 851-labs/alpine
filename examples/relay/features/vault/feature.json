@@ -1,0 +1,15 @@
+{
+  "owner": "economy",
+  "outputs": {
+    "bank": {
+      "export": "relay_bank",
+      "reads": ["bank", "contact", "cash"],
+      "sum": "stored"
+    },
+    "payout": {
+      "export": "relay_payout",
+      "reads": ["payout", "bank", "contact", "cash"],
+      "sum": "bonus"
+    }
+  }
+}

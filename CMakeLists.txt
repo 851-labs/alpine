@@ -9,6 +9,7 @@ target_include_directories(alpine_core INTERFACE
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
     "$<INSTALL_INTERFACE:include>")
 include(cmake/AlpineBlood.cmake)
+include(cmake/AlpineFeatures.cmake)
 
 # Embedding must not add test targets or install rules to the parent.
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
@@ -20,6 +21,7 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     install(TARGETS alpine_core EXPORT AlpineTargets)
     install(EXPORT AlpineTargets NAMESPACE Alpine:: DESTINATION lib/cmake/Alpine)
     install(FILES cmake/AlpineConfig.cmake cmake/AlpineBlood.cmake tools/blood.sh
+            cmake/AlpineFeatures.cmake tools/features.py tools/feature_plan.py tools/feature_new.py
             DESTINATION lib/cmake/Alpine)
     install(DIRECTORY include/alpine DESTINATION include)
 endif()

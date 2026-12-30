@@ -1,0 +1,6 @@
+Package {
+    name: "vault"
+    version: "0.1.0"
+    entry: "vault.main"
+    ffi: Ffi { symbols: ["relay_*"] }
+}

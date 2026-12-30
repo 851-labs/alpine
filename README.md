@@ -2,6 +2,12 @@
 
 A small C++17 game engine with Blood gameplay rules. Run the same fixed-step simulation in a window, a prediction loop or a headless test.
 
+## Build a game with several contributors
+
+Run `make demo` to see three Blood packages come together, add a fourth without editing shared files, and catch a scoring regression at the exact tick it occurs. The demo uses CMake, Ninja, Python 3.8+, Bash, C++17 and Blood 0.0.25.
+
+[Orbit Relay](docs/features.md) is the playable version. Run `make relay-play` on Linux with X11 and press **R** to watch the regression recording or **Space** to play. Use `make plan` to inspect ownership without a build and `make relay` for the headless suite.
+
 ## Play Orbit
 
 Catch twenty incoming arcs with the gold satellite. Mint builds a combo. Red costs ten points. Press **Space** to launch or replay, **A/D** or the **arrow keys** to turn, and **Esc** to quit.

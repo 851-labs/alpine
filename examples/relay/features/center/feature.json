@@ -1,0 +1,10 @@
+{
+  "owner": "aim",
+  "outputs": {
+    "precision": {
+      "export": "relay_precision",
+      "reads": ["precision", "contact", "offset"],
+      "sum": "bonus"
+    }
+  }
+}

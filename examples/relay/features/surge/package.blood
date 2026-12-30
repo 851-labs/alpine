@@ -1,0 +1,6 @@
+Package {
+    name: "surge"
+    version: "0.1.0"
+    entry: "surge.main"
+    ffi: Ffi { symbols: ["relay_*"] }
+}

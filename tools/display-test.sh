@@ -5,7 +5,7 @@ TMPDIR=$(cd "$TMPDIR" && pwd)
 export TMPDIR
 trap 'rm -rf -- "$TMPDIR"' EXIT
 xvfb-run -a -s "-extension GLX -screen 0 800x720x24" bash -eu -c '
-    "${OUT:-build}/orbit" &
+    "${ORBIT_BINARY:-${OUT:-build}/orbit}" &
     pid=$!
     trap "kill $pid 2>/dev/null || true" EXIT
     id=$(timeout 5 xdotool search --sync --name "^Orbit$" | head -1)

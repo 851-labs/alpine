@@ -1,4 +1,15 @@
 #include "game.hpp"
+#ifdef ORBIT_RELAY
+#include "recording.hpp"
+#else
+namespace orbit {
+struct Session {
+    Game game;
+    struct Command { int turn; bool cash; };
+    void step(Command input) { game.step({input.turn}); }
+};
+}
+#endif
 #include "axis_rt.h"
 #include <alpine/x11.hpp>
 #include <algorithm>
@@ -36,9 +47,11 @@ void text(Surface& s, int left, int top, std::string str, int scale, unsigned co
     }
 }
 
-void paint(Surface& s, const Game& game, bool started) {
+void paint(Surface& s, const Session& session, bool started, [[maybe_unused]] bool demo) {
+    const auto& game=session.game;
     auto pulse=game.get<Pulse>();
     auto score=game.get<Score>();
+    auto points=std::int64_t(score.points);
     bool end=finished(game);
     s.rect(0,0,760,680,0x080f23);
     unsigned seed=42;
@@ -46,7 +59,18 @@ void paint(Surface& s, const Game& game, bool started) {
         seed=1664525*seed+1013904223;
         s.rect(seed%760,(seed>>16)%680,2,2,i%6?0x203054:0x516993);
     }
+#ifdef ORBIT_RELAY
+    auto totals=features::totals(session.rules);
+    text(s,32,32,"ORBIT / RELAY",3,white);
+    if (demo) text(s,348,36,"REPLAY",2,mint);
+    text(s,40,298,"BANK",2,gray);
+    for (int i=0;i<3;++i) s.rect(30+i*26,330,21,24,i<totals.stored?mint:0x263955);
+    text(s,654,298,"BONUS",2,gray);
+    text(s,650,330,"+"+std::to_string(totals.bonus),3,mint);
+    points += totals.bonus;
+#else
     text(s,32,32,"ORBIT / 01",3,white);
+#endif
     text(s,548,36,"PULSE "+std::to_string(std::min(20,pulse.wave+1))+" / 20",2,gray);
     for (int i=0;i<20;++i) s.rect(32+35*i,72,31,4,i<pulse.wave?mint:0x263955);
     for (int r : {100,140,180,218}) s.arc(x,y,r,0,1,1,0x233659);
@@ -75,43 +99,65 @@ void paint(Surface& s, const Game& game, bool started) {
         text(s,x-int(str.size())*3*size+size/2,y+offset,str,size,color);
     };
     label(end?"FINAL":"SCORE",-46,2,gray);
-    label(std::to_string(score.points),-18,5,white);
+    label(std::to_string(points),-18,5,white);
     label(end?std::to_string(score.hits)+"/20":"X"+std::to_string(score.combo),32,2,mint);
+#ifdef ORBIT_RELAY
+    if (!started || end) label("SPACE TO PLAY / R FOR DEMO",260,3,white);
+#else
     if (!started) label("SPACE TO LAUNCH",260,3,white);
     else if (end) label("SPACE TO REPLAY",260,3,white);
+#endif
     else if (pulse.wave && pulse.age<32)
         label(score.result>0?"CONTACT":score.result<0?"IMPACT":"MISS",260,3,score.result>0?mint:coral);
+#ifdef ORBIT_RELAY
+    text(s,36,644,"A / D STEER",2,gray);
+    text(s,218,644,"MINT BANKS / RED CLEARS",2,mint);
+    text(s,542,644,"HOLD W TO CASH",2,white);
+#else
     text(s,78,644,"A / D   STEER",2,gray);
     text(s,300,644,"CATCH MINT",2,mint);
     text(s,504,644,"AVOID RED",2,coral);
+#endif
 }
 
 int main() try {
     using Timer=std::chrono::steady_clock;
     Surface screen("Orbit",760,680);
-    Game game;
+    Session session;
     alpine::Clock<> clock;
-    bool started=false, held=false;
+    bool started=false, held=false, demo=false;
     auto last=Timer::now();
     while (screen.poll() && !screen.down(XK_Escape)) {
         auto now=Timer::now();
-        bool space=screen.down(XK_space);
-        if (space && !held && (!started || finished(game))) {
-            game=Game{};
+        bool watch=false;
+#ifdef ORBIT_RELAY
+        watch=screen.down(XK_r);
+#endif
+        bool launch=screen.down(XK_space) || watch;
+        if (launch && !held && (!started || finished(session.game))) {
+            demo=watch;
+            session=Session{};
             started=true;
             clock={};
             last=now;
         }
-        held=space;
+        held=launch;
         int right=screen.down(XK_d)||screen.down(XK_Right);
         int left=screen.down(XK_a)||screen.down(XK_Left);
         auto steps=clock.advance(now-last);
         last=now;
         int turn=alpine_axis_turn(right-left, 0);
         if (axis_rt_last_trap_code()) throw std::runtime_error(axis_rt_last_trap_msg());
-        for (unsigned i=0; started && !finished(game) && i<steps; ++i)
-            game.step({turn});
-        paint(screen,game,started);
+        for (unsigned i=0; started && !finished(session.game) && i<steps; ++i) {
+#ifdef ORBIT_RELAY
+            if (demo) {
+                session.step(recorded(session.tick()));
+                continue;
+            }
+#endif
+            session.step({turn, screen.down(XK_w)});
+        }
+        paint(screen,session,started,demo);
         screen.present();
         std::this_thread::sleep_until(now+std::chrono::milliseconds(16));
     }
