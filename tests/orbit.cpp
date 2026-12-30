@@ -1,9 +1,22 @@
 #include "game.hpp"
+#include "axis_rt.h"
+#include <alpine/history.hpp>
 #include <cassert>
 #include <cstdio>
 
 int main() {
     using namespace orbit;
+    alpine::History<Game> predicted(100);
+    for (int i=0; i<100; ++i) {
+        int turn = alpine_axis_turn(i<13 ? 32000 : 0, 4000);
+        assert(!axis_rt_last_trap_code());
+        predicted.step({turn});
+    }
+    assert(predicted.current().get<Score>().hits == 0);
+    assert(predicted.correct(98, {1}));
+    assert(predicted.current().get<Score>().points == 10);
+    assert(predicted.current().tick() == 100);
+
     Game game;
     while (!finished(game)) {
         auto& pulse = game.get<Pulse>();

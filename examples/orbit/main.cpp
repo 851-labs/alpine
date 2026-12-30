@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "axis_rt.h"
 #include <alpine/x11.hpp>
 #include <algorithm>
 #include <cmath>
@@ -106,8 +107,10 @@ int main() try {
         int left=screen.down(XK_a)||screen.down(XK_Left);
         auto steps=clock.advance(now-last);
         last=now;
+        int turn=alpine_axis_turn(right-left, 0);
+        if (axis_rt_last_trap_code()) throw std::runtime_error(axis_rt_last_trap_msg());
         for (unsigned i=0; started && !finished(game) && i<steps; ++i)
-            game.step({right-left});
+            game.step({turn});
         paint(screen,game,started);
         screen.present();
         std::this_thread::sleep_until(now+std::chrono::milliseconds(16));

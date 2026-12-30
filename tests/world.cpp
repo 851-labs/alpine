@@ -1,4 +1,5 @@
 #include <alpine/world.hpp>
+#include <alpine/history.hpp>
 #include <cassert>
 #include <stdexcept>
 
@@ -35,4 +36,18 @@ int main() {
     a = checkpoint;
     a.step(4);
     assert(a.get<Position>().x == 9);
+
+    alpine::History<decltype(a)> history(2, a);
+    for (int step : {1,2,3}) history.step(step);
+    assert(history.oldest() == 4);
+    assert(!history.correct(3, 5) && !history.correct(6, 5));
+    try { history.correct(4, 0); assert(false); } catch (const std::logic_error&) {}
+    assert(history.current().get<Position>().x == 15);
+    assert(history.correct(4, 7));
+    assert(history.current().get<Trail>().x == 17);
+    assert(history.correct(5, 1));
+    assert(history.current().get<Position>().x == 18);
+    alpine::History<decltype(a)> live(0);
+    live.step(1);
+    assert(live.oldest() == 1 && !live.correct(0, 2));
 }

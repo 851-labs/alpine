@@ -21,6 +21,7 @@ class World {
     std::tuple<Systems...> state_{};
     std::uint64_t tick_ = 0;
 public:
+    using input_type = Input;
     std::uint64_t tick() const noexcept { return tick_; }
 
     template<class System>

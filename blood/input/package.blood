@@ -1,0 +1,6 @@
+Package {
+    name: "axis"
+    version: "0.1.0"
+    entry: "axis.main"
+    ffi: Ffi { symbols: ["alpine_axis_*"] }
+}

@@ -41,10 +41,26 @@ using Simulation = alpine::World<Command, Distance>;
 - Each system owns one value and returns its replacement. All systems see the same pre-step world through const references. Duplicate types fail compilation. Keep values self-contained and moves nonthrowing. A throwing rule leaves the previous tick intact. Keep I/O and external mutations outside the step.
 - Copy the world for an in-memory checkpoint. Reassign it and replay recorded commands to resimulate. Use explicit field codecs for storage or network exchange. Tuple memory layout is private.
 - For local presentation, `alpine::Clock<60,8>::advance` accepts elapsed nanoseconds and returns at most eight steps, dropping excess whole ticks. Use the host's exact tick sequence for authoritative play. The optional X11 surface lives in its own header.
-- Build a Blood package with `bash tools/blood.sh PACKAGE OUTPUT UNIQUE_PREFIX`. Include the generated `rules.h` and link the matching `rules.a`. Use a separate output directory, runtime prefix and unique export names per package. Rebuild both together when signatures change. See [Orbit's adapters](examples/orbit/game.hpp) for trap handling and cross-system reads.
+- Build a Blood package with `bash tools/blood.sh PACKAGE OUTPUT UNIQUE_PREFIX`. Include the generated `UNIQUE_PREFIX.h` and link the matching `UNIQUE_PREFIX.a`. Choose a distinct lowercase prefix and unique export names per package. Rebuild both together when signatures change. See [Orbit's adapters](examples/orbit/game.hpp) for trap handling and cross-system reads.
 
 ## Work in parallel
 
 Own a rule and its tests together in one Blood file. Orbit separates [steering](examples/orbit/rules/pilot.blood), [pulse timing and contacts](examples/orbit/rules/pulse.blood) and [scoring](examples/orbit/rules/score.blood). New files in the package are discovered automatically. Agree on exported signatures before splitting work. Keep host wiring in the composition unit and presentation in the window client. Run `make rules` during edits and `make test` before merging.
 
 This is an early source interface. Pin a revision in downstream builds. No public license has been selected.
+
+## Late commands
+
+Include `<alpine/history.hpp>` for bounded rollback. The host owns command ordering, network transport and rules version checks. A command labeled `t` advances snapshot `t` to `t + 1`.
+
+```cpp
+alpine::History<Simulation> predicted(120);
+predicted.step({2});
+predicted.step({3});
+bool applied = predicted.correct(0, {4});
+int meters = predicted.current().get<Distance>().meters; // 7
+```
+
+Corrections outside `[oldest(), current().tick())` return false. Request a fresh authoritative snapshot for expired commands. Corrections copy the retained window and replay the affected suffix. Keep snapshots small and keep presentation effects out of replay. If a rule throws, existing history stays intact.
+
+The [integration test](tests/orbit.cpp) links two independent Blood packages in one executable. The [input package](blood/input/axis.blood) converts a signed axis to a turn command. Orbit consumes the commands and replays a late correction across the first scoring boundary. Both packages have separate generated headers and runtime trap accessors. The sample runs on one thread.
