@@ -21,6 +21,8 @@ The optional `make display-test` uses Xvfb, xauth, xdotool, xwd and timeout. To 
 
 ## Embed a simulation
 
+See [Pin Alpine in a native host](docs/embedding.md) for CMake, installed SDKs, Blood targets and concurrent builds.
+
 Add `include/` to the host's include path. The simulation is header-only.
 
 ```cpp

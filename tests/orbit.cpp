@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "game.hpp"
 #include "axis_rt.h"
 #include <alpine/history.hpp>

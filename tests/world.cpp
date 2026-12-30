@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <alpine/world.hpp>
 #include <alpine/history.hpp>
 #include <cassert>
