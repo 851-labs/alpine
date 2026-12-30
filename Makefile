@@ -8,10 +8,11 @@ game = $(OUT)/axis_rt.h $(OUT)/axis_rt.a examples/orbit/game.hpp include/alpine/
 .PHONY: test core rules play display-test screenshot-test screenshots
 test: core rules $(OUT)/replay
 	$(OUT)/replay
-core: $(OUT)/world $(OUT)/capsule $(OUT)/collision $(OUT)/raster
+core: $(OUT)/world $(OUT)/character $(OUT)/capsule $(OUT)/collision $(OUT)/raster
 	$(OUT)/world
 	$(OUT)/collision
 	$(OUT)/capsule
+	$(OUT)/character
 	$(OUT)/raster
 rules:
 	bash tools/blood.sh blood/input $(OUT) axis_rt test
@@ -32,6 +33,8 @@ screenshots: $(OUT)/orbit relay-window tideway-build
 $(OUT):
 	mkdir -p $@
 $(OUT)/raster: tests/raster.cpp include/alpine/raster.hpp include/alpine/space.hpp | $(OUT)
+	$(compile) $< -o $@
+$(OUT)/character: tests/character.cpp include/alpine/character.hpp include/alpine/terrain.hpp include/alpine/history.hpp include/alpine/collision.hpp include/alpine/space.hpp | $(OUT)
 	$(compile) $< -o $@
 $(OUT)/capsule: tests/capsule.cpp include/alpine/collision.hpp include/alpine/space.hpp | $(OUT)
 	$(compile) $< -o $@

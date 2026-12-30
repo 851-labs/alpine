@@ -107,3 +107,7 @@ bool stood = alpine::try_height(solids, actor, 1.8);
 ```
 
 From a valid pose, `try_height` keeps the feet fixed and checks the upper cap's entire path. A ceiling blocks expansion without changing the pose. A requested height below the diameter is invalid. Read `actor.feet()` for the animation origin. For pure queries, use `sweep_capsule(solids, actor.position, actor.radius, actor.half_segment, displacement, mask)`. The axis is fixed to world Y. The host owns stairs, stance policy, input and gravity.
+
+### Slopes and moving platforms
+
+[Character movement](docs/character.md) combines upright capsules, finite sloped ground and translating boxes. Feed the same platform start pose and displacement to all actors at a given simulation tick. Run `make core` to exercise a full ramp, ferry, jump and rollback sequence.
