@@ -2,6 +2,12 @@
 
 A small C++17 game engine with Blood gameplay rules. Run the same fixed-step simulation in a window, a prediction loop or a headless test.
 
+## Ride Skyferry
+
+Guide a courier up a ramp, ride the lift and jump across to the delivery dock. Run `make skyferry` for the headless tests or `make skyferry-play` on Linux with X11. Read [the movement contract](docs/character.md) to integrate slopes, platforms and prediction into a host.
+
+![Skyferry character on the moving lift](docs/skyferry.png)
+
 ## Play Tideway in 3D
 
 Roll through four gates on a coastal causeway. [Tideway](docs/tideway.md) connects Blood-authored controls and level geometry to reusable sphere collision, a chase camera and a CPU renderer. Run `make tideway` for the headless regression or `make tideway-play` for the X11 window. Use **WASD** to steer, **Space** to jump and **R** to watch the test run.
@@ -29,7 +35,7 @@ make test      # includes a complete headless run through the compiled ABI
 make play
 ```
 
-Run `make screenshot-test` with Python 3 and FFmpeg to check that all three documentation PNGs use RGB24 and decode to fully opaque, nonblank frames. The optional `make display-test` also exercises a fresh Orbit capture using Xvfb, xauth, xdotool, xwd and timeout. Run `make screenshots` to regenerate the images from Orbit, Relay and Tideway. This builds the Relay window with CMake and Ninja.
+Run `make screenshot-test` with Python 3 and FFmpeg to check that the documentation PNGs use RGB24 and decode to fully opaque, nonblank frames. The optional `make display-test` also exercises a fresh Orbit capture using Xvfb, xauth, xdotool, xwd and timeout. Run `make screenshots` to regenerate the images from Orbit, Relay, Tideway and Skyferry. This builds the Relay window with CMake and Ninja.
 
 ## Embed a simulation
 

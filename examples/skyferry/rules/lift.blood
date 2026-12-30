@@ -1,0 +1,38 @@
+namespace skyferry
+pub fn main() {}
+
+// Integer phase in 120ths of a trip. Hold at each dock for boarding.
+@export("ferry_phase")
+pub fn phase(tick:i32) -> i32 {
+    let t = tick % 540
+    if t < 180 { 0 }
+    else if t < 300 { t - 180 }
+    else if t < 420 { 120 }
+    else { 540 - t }
+}
+
+@export("ferry_jump")
+pub fn takeoff(button:i32, held:i32) -> i32 {
+    if button == 1 && held == 0 { 6500 } else { 0 }
+}
+
+@export("ferry_finish")
+pub fn delivered(on_dock:i32, x_mm:i32) -> i32 {
+    if on_dock == 1 && x_mm >= 21500 { 1 } else { 0 }
+}
+
+test "phase is continuous at both docks" {
+    assert phase(180) == 0
+    assert phase(181) == 1
+    assert phase(300) == 120
+    assert phase(420) == 120
+    assert phase(539) == 1
+    assert phase(540) == 0
+}
+
+test "require a fresh jump and a grounded delivery" {
+    assert takeoff(1,1) == 0
+    assert takeoff(1,0) == 6500
+    assert delivered(0,22000) == 0
+    assert delivered(1,21500) == 1
+}

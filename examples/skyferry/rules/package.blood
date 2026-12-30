@@ -1,0 +1,6 @@
+Package {
+    name: "skyferry"
+    version: "0.1.0"
+    entry: "skyferry.main"
+    ffi: Ffi { symbols: ["ferry_*"] }
+}

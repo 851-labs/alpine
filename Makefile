@@ -23,11 +23,13 @@ display-test: $(OUT)/orbit screenshot-test
 	OUT="$(OUT)" bash tools/display-test.sh
 screenshot-test:
 	python3 tests/screenshots.py
-screenshots: $(OUT)/orbit relay-window tideway-build
+screenshots: $(OUT)/orbit relay-window tideway-build skyferry-build
 	OUT="$(OUT)" bash tools/display-test.sh docs/orbit.png
 	OUT="$(OUT)" bash tools/display-test.sh --relay docs/relay.png
 	bash tools/tideway-capture.sh $(OUT)/tideway --still
 	cp $(OUT)/tideway/tideway.png docs/tideway.png
+	bash tools/scene-capture.sh $(OUT)/skyferry skyferry 237 --still
+	cp $(OUT)/skyferry/skyferry.png docs/skyferry.png
 	python3 tests/screenshots.py
 
 $(OUT):
@@ -68,17 +70,6 @@ demo:
 	python3 tests/feature_tools.py
 	python3 tests/team_demo.py
 
-.PHONY: tideway tideway-build tideway-play tideway-display-test tideway-capture
-tideway-build:
-	cmake -G Ninja -S examples/tideway -B $(OUT)/tideway -DCMAKE_BUILD_TYPE=Release $(window)
-	cmake --build $(OUT)/tideway --parallel 2
-tideway: tideway-build
-	bash tools/blood.sh examples/tideway/rules $(OUT)/tideway tide_rt test
-	ctest --test-dir $(OUT)/tideway --output-on-failure -V
-tideway-play tideway-display-test: window = -DTIDEWAY_WINDOW=ON
-tideway-play: tideway-build
-	$(OUT)/tideway/tideway
-tideway-display-test: tideway-build
-	bash tests/tideway_display.sh $(OUT)/tideway/tideway
-tideway-capture: tideway-build
-	bash tools/tideway-capture.sh $(OUT)/tideway
+# Scene targets are owned by their example directories.
+include tools/scene.mk
+include $(wildcard examples/*/scene.mk)

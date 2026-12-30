@@ -12,7 +12,7 @@ target_link_libraries(tideway PRIVATE Alpine::Core tide_rt)
 option(TIDEWAY_WINDOW "Enable X11 controls and presentation" OFF)
 if(TIDEWAY_WINDOW)
     find_package(X11 REQUIRED)
-    target_compile_definitions(tideway PRIVATE TIDEWAY_WINDOW)
+    target_compile_definitions(tideway PRIVATE SAMPLE_WINDOW)
     target_link_libraries(tideway PRIVATE X11::X11)
 endif()
 

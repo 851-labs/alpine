@@ -29,3 +29,24 @@ auto motion = alpine::walk(scene,actor,drive,1./60);
 Ground triangles are finite upward-facing patches. The lower cap sweeps against faces, edges and vertices. Either winding works. Reconstruct a triangle when its vertices change. Use nondegenerate triangles with nonzero horizontal area. Supply boxes for walls, ceilings and ramp undersides. Platforms are axis-aligned boxes that translate linearly within one tick. Split rotations and nonlinear motion into a different host collision model. Geometry lists are scanned linearly. Cull large worlds to a conservatively bounded, stably ordered set of candidates.
 
 The [executable crossing](../tests/character.cpp) walks up a two-triangle slope, boards a translating lift, jumps at command 282 and lands on shore. The predicted character misses the jump. At command 335, `History::correct` replaces the old command and resimulates the platform timeline. The test compares position, velocity, inherited velocity and support ID through tick 355. Run `make core` without Blood, a display or game assets.
+
+## Play the crossing
+
+[Skyferry](../examples/skyferry) puts a controllable courier on the same route. Blood sets the ferry's phase, jump impulse and delivery condition. The cycle includes boarding, ascent, dwell and return. The C++ host samples endpoints on consecutive ticks and gives the resulting displacement to `walk`. The renderer reads the committed pose.
+
+```sh
+make skyferry                 # Blood tests, crossing and rollback
+make skyferry-play            # optional X11 window
+make skyferry-display-test    # keyboard test and pixel comparison
+make skyferry-capture         # PNG and MP4 under build/skyferry
+```
+
+Use GNU Make, CMake 3.20+, Ninja, C++17 and Blood 0.0.25. Use local storage with private permissions for `TMPDIR`. For the window, display test and capture use the [same dependencies as Tideway](tideway.md).
+
+Move right with **D** to board. Release near the middle of the ferry. When the prompt changes to **JUMP**, hold **D** and press **Space**. Cross the finish stripe on foot. **A** moves left, **W/S** steer in depth, **Enter** restarts, **R** watches the recording and **Esc** exits.
+
+The playable recording stops on delivery at tick 348. The independent core fixture runs 355 ticks to check stability after landing. In the sample, a second test waits aboard for two full ferry cycles. To consume a pinned installation, configure `examples/skyferry` with `-DSKYFERRY_USE_SDK=ON` and `-DCMAKE_PREFIX_PATH` pointing at the SDK prefix.
+
+## Adding another scene
+
+Keep the game, tests and CMake configuration together under a new `examples/<name>/` directory. A local [scene.mk](../examples/skyferry/scene.mk) registers the build, play, replay and capture targets automatically. Each contributor can use a separate `OUT=build/<job>`. The [shared sample player](../examples/common/player.hpp) supplies fixed stepping, X11 input, the recording path and 960×540 RGB24 output. The [app adapter](../examples/skyferry/main.cpp) binds input and rendering. A new scene needs no edits to another scene's sources.
