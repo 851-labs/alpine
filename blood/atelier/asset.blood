@@ -3,7 +3,7 @@ namespace atelier
 @derive(std.Json)
 pub struct Paint { name:str, rgb:V, glow:f64=0.0 }
 @derive(std.Json)
-pub struct Joint { name:str, parent:str="", at:V=V{} }
+pub struct Joint { name:str, parent:str="", at:V=V{}, rest:V=V{} }
 @derive(std.Json, Copy)
 pub struct Key { tick:u64, turn:V=V{}, offset:V=V{} }
 @derive(std.Json)
@@ -14,8 +14,10 @@ pub struct Grip { tick:u64, socket:str }
 pub struct Mount { name:str, grips:Vec<Grip> }
 @derive(std.Json, Copy)
 pub struct Ring { y:f64, x:f64, z:f64, blend:f64=0.0 }
-@derive(std.Json, Copy)
-pub struct Vertex { p:V, blend:f64=0.0 }
+@derive(std.Json)
+pub struct Weight { bone:str, amount:f64 }
+@derive(std.Json)
+pub struct Vertex { p:V, blend:f64=0.0, weights:Vec<Weight> = [] }
 @derive(std.Json)
 pub struct Mesh {
     name:str, material:str, joint:str
@@ -27,6 +29,7 @@ pub struct Mesh {
 pub struct Asset {
     version:u64=1
     fits:Vec<Fit> = []
+    probes:Vec<Probe> = []
     paints:Vec<Paint> = []
     joints:Vec<Joint> = []
     tracks:Vec<Track> = []
@@ -43,7 +46,7 @@ pub fn need(ok:bool, reason:str) fails { Issue } {
 pub fn asset_part(path:str) -> Asset needs { std.sys.Fs } fails { Issue, std.sys.IoError, std.Malformed } {
     let raw=std.sys.Fs.read_text(path)?
     let part=std.json.decode<Asset>(raw) catch { _ => fail .Invalid("invalid asset JSON in $path") }
-    need(part.version==1,"unsupported asset version in $path")?
+    need(part.version==1 || part.version==2,"unsupported asset version in $path")?
     part
 }
 
@@ -84,6 +87,11 @@ pub fn assemble(roots:[str]) -> Asset needs { std.sys.Fs } fails { Issue, std.sy
             .None => fail .Invalid("missing part $name")
         }
         let item=asset_part(path)?
+        a.version=std.num.max(a.version,item.version)
+        for p in item.probes {
+            claim(mut owners,"probe",p.name,name)?
+            a.probes.push(p.clone())
+        }
         for f in item.fits {
             claim(mut owners,"fit",f.name,name)?
             a.fits.push(f.clone())
@@ -134,10 +142,18 @@ pub fn Asset.paint(a:Asset,name:str) -> u64 fails { Issue } {
 pub fn Asset.validate(a:Asset) fails { Issue } {
     let owners=Map.new<str,str>()
     for p in a.paints { claim(mut owners,"paint",p.name,"asset")? }
-    for j in a.joints { claim(mut owners,"joint",j.name,"asset")? }
+    for j in a.joints {
+        claim(mut owners,"joint",j.name,"asset")?
+        need(a.version>=2 || j.rest.length()==0.0,"rotated bind needs version 2: ${j.name}")?
+    }
     for t in a.tracks { claim(mut owners,"track",t.joint,"asset")? }
     for m in a.mounts { claim(mut owners,"joint",m.name,"asset")? }
     for m in a.meshes { claim(mut owners,"mesh",m.name,"asset")? }
+    for p in a.probes {
+        claim(mut owners,"probe",p.name,"asset")?
+        need(a.version>=2,"mesh probes need version 2")?
+        a.validate_probe(p)?
+    }
     for f in a.fits {
         claim(mut owners,"fit",f.name,"asset")?
         a.mesh_index(f.a)?
@@ -176,6 +192,7 @@ pub fn Asset.validate(a:Asset) fails { Issue } {
         need(mesh.sides>=3 && mesh.sides<=64,"expected 3..64 sides: ${mesh.name}")?
         if mesh.kind=="triangles" {
             mesh.validate_triangles()?
+            a.validate_weights(mesh)?
         } else if mesh.kind=="loft" {
             need(mesh.rings.len()>1,"loft needs rings: ${mesh.name}")?
             for r in mesh.rings {

@@ -2,6 +2,12 @@
 
 Alpine is building one fully headless game engine and 3D creation platform in Blood. The goal is to let independent contributors model, rig, animate, simulate, render, playtest and ship a game from reproducible commands. Every feature should be inspectable through data and, where visible, a real rendered frame.
 
+## Check a skinned character in motion
+
+Run `make -j2 piper` to build a fox scout, reproduce two real intersections in an earlier rig, and test the revised model across 97 poses. The [deformation contract](docs/piper.md) covers four weights per vertex, rotated bind frames, triangle separation, seam continuity, stretch and motion. `make piper-capture` renders the clip.
+
+![Piper wearing a luminous band around a flexible tail](docs/piper.png)
+
 ## Fly Crosswind
 
 Run `make crosswind` to build and test a four-file headless game bundle. Edit a steering tape, fly through three hoops and land on the dock. The [Blood player](docs/crosswind.md) reports each crossing, the first miss and the landing result. `make crosswind-capture` renders a movie of the same run.
@@ -55,7 +61,7 @@ make test      # includes a complete headless run through the compiled ABI
 make play
 ```
 
-Run `make screenshot-test` with Python 3 and FFmpeg to check that the documentation PNGs use RGB24 and decode to fully opaque, nonblank frames. The optional `make display-test` also exercises a fresh Orbit capture using Xvfb, xauth, xdotool, xwd and timeout. Run `make screenshots` to regenerate the images from Orbit, Relay, Tideway, Skyferry, Beacon and Crosswind. This builds the Relay window with CMake and Ninja.
+Run `make screenshot-test` with Python 3 and FFmpeg to check that the documentation PNGs use RGB24 and decode to fully opaque, nonblank frames. The optional `make display-test` also exercises a fresh Orbit capture using Xvfb, xauth, xdotool, xwd and timeout. Run `make screenshots` to regenerate the images from Orbit, Relay, Tideway, Skyferry, Beacon, Crosswind and Piper. This builds the Relay window with CMake and Ninja.
 
 ## Embed a simulation
 

@@ -1,0 +1,18 @@
+{
+  "version":2,
+  "joints":[
+    {"name":"stand"},
+    {"name":"root","parent":"stand","at":{"x":-0.35}},
+    {"name":"waist","parent":"root","at":{"y":0.72}},
+    {"name":"chest","parent":"waist","at":{"y":0.26}},
+    {"name":"head","parent":"chest","at":{"y":0.74}},
+    {"name":"ear.R","parent":"head","at":{"x":0.31,"y":0.23},"rest":{"z":-16}},
+    {"name":"ear.L","parent":"head","at":{"x":-0.31,"y":0.23},"rest":{"z":16}},
+    {"name":"arm.R","parent":"chest","at":{"x":0.325,"y":0.205}},
+    {"name":"arm.L","parent":"chest","at":{"x":-0.325,"y":0.205}},
+    {"name":"tail.0","parent":"waist","at":{"x":0.09,"y":-0.1,"z":-0.195}},
+    {"name":"tail.1","parent":"tail.0","at":{"x":0.42}},
+    {"name":"tail.2","parent":"tail.1","at":{"x":0.38,"y":0.08}},
+    {"name":"tail.3","parent":"tail.2","at":{"x":0.32,"y":0.22}}
+  ]
+}

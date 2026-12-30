@@ -1,0 +1,30 @@
+{
+  "meshes":[
+    {"name":"leg.R","joint":"root","material":"coffee","kind":"oval","offset":{"x":0.163,"y":0.412,"z":0},"size":{"x":0.128,"y":0.315,"z":0.146}},
+    {"name":"boot.R","joint":"root","material":"ink","kind":"oval","offset":{"x":0.167,"y":0.153,"z":0.04},"size":{"x":0.158,"y":0.153,"z":0.206}},
+    {"name":"boot.top.R","joint":"root","material":"lagoon","kind":"oval","offset":{"x":0.167,"y":0.284,"z":0},"size":{"x":0.153,"y":0.084,"z":0.16}},
+    {"name":"coat.R","joint":"arm.R","material":"sea","kind":"oval","offset":{"x":0,"y":-0.131,"z":0},"size":{"x":0.115,"y":0.235,"z":0.14}},
+    {"name":"cuff.R","joint":"arm.R","material":"lemon","kind":"oval","offset":{"x":0,"y":-0.311,"z":0},"size":{"x":0.118,"y":0.061,"z":0.126}},
+    {"name":"paw.R","joint":"arm.R","material":"coffee","kind":"oval","offset":{"x":0,"y":-0.443,"z":0.015},"size":{"x":0.111,"y":0.147,"z":0.113}},
+    {"name":"thumb.R","joint":"arm.R","material":"coffee","kind":"oval","offset":{"x":-0.045,"y":-0.418,"z":0.095},"size":{"x":0.061,"y":0.069,"z":0.066}},
+    {"name":"leg.L","joint":"root","material":"coffee","kind":"oval","offset":{"x":-0.163,"y":0.412,"z":0},"size":{"x":0.128,"y":0.315,"z":0.146}},
+    {"name":"boot.L","joint":"root","material":"ink","kind":"oval","offset":{"x":-0.167,"y":0.153,"z":0.04},"size":{"x":0.158,"y":0.153,"z":0.206}},
+    {"name":"boot.top.L","joint":"root","material":"lagoon","kind":"oval","offset":{"x":-0.167,"y":0.284,"z":0},"size":{"x":0.153,"y":0.084,"z":0.16}},
+    {"name":"coat.L","joint":"arm.L","material":"sea","kind":"oval","offset":{"x":0,"y":-0.131,"z":0},"size":{"x":0.115,"y":0.235,"z":0.14}},
+    {"name":"cuff.L","joint":"arm.L","material":"lemon","kind":"oval","offset":{"x":0,"y":-0.311,"z":0},"size":{"x":0.118,"y":0.061,"z":0.126}},
+    {"name":"paw.L","joint":"arm.L","material":"coffee","kind":"oval","offset":{"x":0,"y":-0.443,"z":0.015},"size":{"x":0.111,"y":0.147,"z":0.113}},
+    {"name":"thumb.L","joint":"arm.L","material":"coffee","kind":"oval","offset":{"x":0.045,"y":-0.418,"z":0.095},"size":{"x":0.061,"y":0.069,"z":0.066}},
+    {"name":"jacket","joint":"chest","material":"sea","kind":"oval","offset":{"x":0,"y":-0.028,"z":0},"size":{"x":0.382,"y":0.458,"z":0.262}},
+    {"name":"zip","joint":"chest","material":"lagoon","kind":"box","offset":{"x":0,"y":0.03,"z":0.216},"size":{"x":0.024,"y":0.27,"z":0.05}},
+    {"name":"hip","joint":"waist","material":"lagoon","kind":"oval","offset":{"x":0,"y":-0.04,"z":0},"size":{"x":0.352,"y":0.16,"z":0.266}},
+    {"name":"strap","joint":"waist","material":"coffee","kind":"oval","offset":{"x":0,"y":0.052,"z":0},"size":{"x":0.382,"y":0.078,"z":0.286}},
+    {"name":"clasp","joint":"waist","material":"lemon","kind":"box","offset":{"x":0,"y":0.05,"z":0.28},"size":{"x":0.077,"y":0.059,"z":0.028}},
+    {"name":"collar","joint":"chest","material":"citrus","kind":"oval","offset":{"x":0,"y":0.33,"z":0},"size":{"x":0.379,"y":0.119,"z":0.321}},
+    {"name":"collar.top","joint":"chest","material":"lemon","kind":"oval","offset":{"x":0,"y":0.386,"z":0},"size":{"x":0.391,"y":0.103,"z":0.313}},
+    {"name":"medallion","joint":"chest","material":"lemon","kind":"oval","offset":{"x":-0.16,"y":0.13,"z":0.237},"size":{"x":0.073,"y":0.073,"z":0.032}},
+    {"name":"badge","joint":"chest","material":"lagoon","kind":"oval","offset":{"x":-0.16,"y":0.13,"z":0.263},"size":{"x":0.045,"y":0.045,"z":0.018}},
+    {"name":"stand","material":"ink","joint":"stand","kind":"loft","rings":[{"y":-0.169,"x":0.983,"z":0.983},{"y":0,"x":0.983,"z":0.983}],"sides":48},
+    {"name":"stand.inlay","material":"glow","joint":"stand","kind":"loft","rings":[{"y":-0.091,"x":0.991,"z":0.991},{"y":-0.071,"x":0.991,"z":0.991}],"sides":48},
+    {"name":"stand.deck","material":"lagoon","joint":"stand","kind":"loft","rings":[{"y":-0.02,"x":0.94,"z":0.94},{"y":0.001,"x":0.94,"z":0.94}],"sides":48}
+  ]
+}

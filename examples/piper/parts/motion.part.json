@@ -1,0 +1,14 @@
+{
+  "tracks":[
+    {"joint":"head","keys":[{"tick":0,"turn":{"y":-12}},{"tick":26,"turn":{"x":8,"y":26,"z":-9}},{"tick":49,"turn":{"y":34,"x":-6}},{"tick":75,"turn":{"y":-22,"z":8}},{"tick":96,"turn":{"y":-12}}]},
+    {"joint":"ear.L","keys":[{"tick":0},{"tick":19},{"tick":24,"turn":{"z":22}},{"tick":31},{"tick":60},{"tick":66,"turn":{"z":18}},{"tick":73},{"tick":96}]},
+    {"joint":"ear.R","keys":[{"tick":0},{"tick":36},{"tick":41,"turn":{"z":-24}},{"tick":47},{"tick":96}]},
+    {"joint":"chest","keys":[{"tick":0},{"tick":25,"turn":{"z":-4},"offset":{"y":-0.046}},{"tick":55,"turn":{"z":3},"offset":{"y":0.028}},{"tick":76,"offset":{"y":-0.023}},{"tick":96}]},
+    {"joint":"arm.R","keys":[{"tick":0,"turn":{"x":-12,"z":14}},{"tick":24,"turn":{"x":-30,"z":36}},{"tick":44,"turn":{"x":-8,"z":20}},{"tick":76,"turn":{"z":10}},{"tick":96,"turn":{"x":-12,"z":14}}]},
+    {"joint":"arm.L","keys":[{"tick":0,"turn":{"z":-18}},{"tick":48,"turn":{"x":-4,"z":-13}},{"tick":65,"turn":{"x":-32,"z":-103}},{"tick":70,"turn":{"x":-32,"z":-86}},{"tick":77,"turn":{"x":-32,"z":-105}},{"tick":96,"turn":{"z":-18}}]},
+    {"joint":"tail.0","keys":[{"tick":0,"turn":{"z":7}},{"tick":23,"turn":{"z":-8,"y":9}},{"tick":50,"turn":{"z":15,"y":9}},{"tick":77,"turn":{"z":-7,"y":12}},{"tick":96,"turn":{"z":7}}]},
+    {"joint":"tail.1","keys":[{"tick":0,"turn":{"z":9}},{"tick":27,"turn":{"z":-9}},{"tick":53,"turn":{"z":14}},{"tick":79,"turn":{"z":-6}},{"tick":96,"turn":{"z":9}}]},
+    {"joint":"tail.2","keys":[{"tick":0,"turn":{"z":6}},{"tick":33,"turn":{"y":12,"z":-8}},{"tick":56,"turn":{"z":26,"y":-12}},{"tick":82,"turn":{"z":-8}},{"tick":96,"turn":{"z":6}}]},
+    {"joint":"tail.3","keys":[{"tick":0,"turn":{"z":-9}},{"tick":37,"turn":{"z":-23}},{"tick":60,"turn":{"z":28}},{"tick":85,"turn":{"z":-20}},{"tick":96,"turn":{"z":-9}}]}
+  ]
+}

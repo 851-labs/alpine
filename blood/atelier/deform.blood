@@ -1,0 +1,105 @@
+namespace atelier
+
+// Bind transforms are rigid. Invert with the transpose of the rotation.
+// The sampled frame can include a uniformly scaled world instance.
+pub fn Pose.unrotate(rest:Pose,p:V) -> V {
+    v(rest.x.dot(p),rest.y.dot(p),rest.z.dot(p))
+}
+pub fn Pose.relative(rest:Pose,other:Pose) -> Pose {
+    Pose{p:rest.unrotate(other.p.sub(rest.p)),x:rest.unrotate(other.x),
+         y:rest.unrotate(other.y),z:rest.unrotate(other.z)}
+}
+
+pub fn Mesh.weighted(m:Mesh) -> bool {
+    m.vertices.len()>0 && m.vertices[0].weights.len()>0
+}
+pub fn Asset.validate_weights(a:Asset,m:Mesh) fails { Issue } {
+    let weighted=m.weighted()
+    if weighted {
+        need(a.version>=2,"explicit weights need version 2: ${m.name}")?
+        need(m.second.is_empty(),"cannot combine explicit and legacy weights: ${m.name}")?
+        a.bone(m.joint)?
+    }
+    for i in 0..m.vertices.len() {
+        let vertex=m.vertices[i]
+        let n=vertex.weights.len()
+        if n==0 && !weighted { continue }
+        need(weighted && n>=1 && n<=4 && vertex.blend==0.0,"expected 1..4 weights at ${m.name} vertex $i")?
+        let sum=0.0
+        for j in 0..n {
+            let w=vertex.weights[j]
+            a.bone(w.bone)?
+            need(w.amount>0.0 && w.amount<=1.0,"invalid weight at ${m.name} vertex $i")?
+            for k in 0..j {
+                need(w.bone!=vertex.weights[k].bone,"duplicate bone ${w.bone} at ${m.name} vertex $i")?
+            }
+            sum=sum+w.amount
+        }
+        need((sum-1.0).abs()<=0.000001,"weight sum $sum at ${m.name} vertex $i")?
+    }
+}
+
+@derive(Copy)
+pub struct Influence { joint:u64, point:V, amount:f64 }
+pub struct Binding { influences:Vec<Influence> = [], ends:Vec<u64> = [] }
+
+// Resolve names and transform rest points only once for repeated sampling.
+// Call after Asset.validate, with the same joint order as the pose sampler.
+pub fn Asset.bind_mesh(a:Asset,m:Mesh,bind:[Pose]) -> Binding fails { Issue } {
+    need(m.kind=="triangles","expected indexed mesh: ${m.name}")?
+    let result=Binding{}
+    let primary=a.anchor(m.joint)?
+    let second=if m.second.is_empty() { primary } else { a.bone(m.second)? }
+    for vertex in m.vertices {
+        let p=m.offset.add(vertex.p)
+        let world=bind[primary].point(p)
+        if vertex.weights.is_empty() {
+            result.influences.push(Influence{joint:primary,point:p,amount:1.0-vertex.blend})
+            if vertex.blend>0.0 {
+                result.influences.push(Influence{joint:second,point:bind[second].unrotate(world.sub(bind[second].p)),amount:vertex.blend})
+            }
+        } else {
+            let total=0.0
+            for w in vertex.weights { total=total+w.amount }
+            for w in vertex.weights {
+                let index=a.bone(w.bone)?
+                let point=bind[index].unrotate(world.sub(bind[index].p))
+                result.influences.push(Influence{joint:index,point,amount:w.amount/total})
+            }
+        }
+        result.ends.push(result.influences.len())
+    }
+    result
+}
+pub fn Binding.points(b:Binding,frame:[Pose]) -> Vec<V> {
+    let out=Vec.with_capacity<V>(b.ends.len())
+    let start:u64=0
+    for end in b.ends {
+        let p=V{}
+        for i in start..end {
+            let w=b.influences[i]
+            p=p.add(frame[w.joint].point(w.point).scale(w.amount))
+        }
+        out.push(p)
+        start=end
+    }
+    out
+}
+
+test "rotated bind frames and all four weights contribute to one rest point" {
+    let a=Asset{version:2,joints:[Joint{name:"a",rest:V{z:90.0}},Joint{name:"b",at:V{x:2.0}},
+        Joint{name:"c",rest:V{x:60.0}},Joint{name:"d",at:V{y:-1.0},rest:V{y:30.0}}]}
+    let m=Mesh{name:"cloth",kind:"triangles",joint:"a",material:"test",offset:V{x:0.5},
+        vertices:[Vertex{p:V{x:0.5},weights:[Weight{bone:"a",amount:0.1},Weight{bone:"b",amount:0.2},
+            Weight{bone:"c",amount:0.3},Weight{bone:"d",amount:0.4}]}]}
+    a.validate_weights(m)?
+    let rest=a.pose(0,true)?
+    let skin=a.bind_mesh(m,rest)?
+    assert skin.points(rest)[0].sub(V{y:1.0}).length()<0.0000001
+    let frame=rest.clone()
+    frame[0].p.x=1.0
+    frame[1].p.x=4.0
+    frame[2].p.z=1.0
+    frame[3].p.y=1.0
+    assert skin.points(frame)[0].sub(v(0.5,1.8,0.3)).length()<0.0000001
+}

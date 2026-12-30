@@ -1,0 +1,5 @@
+Package {
+    name: "band"
+    entry: "band.main"
+    deps: [Dep { name: "atelier" }]
+}

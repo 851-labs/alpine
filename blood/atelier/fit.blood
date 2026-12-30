@@ -18,7 +18,7 @@ pub fn Asset.mesh_index(a:Asset,name:str) -> u64 fails { Issue } {
     }
     fail .Invalid("missing mesh: $name")
 }
-priv fn Bounds.extend(mut b:Bounds,v:V) {
+pub fn Bounds.extend(mut b:Bounds,v:V) {
     b.low.x=std.num.min(b.low.x,v.x)
     b.low.y=std.num.min(b.low.y,v.y)
     b.low.z=std.num.min(b.low.z,v.z)

@@ -43,7 +43,8 @@ pub fn Asset.pose(a:Asset,tick:u64,rest:bool) -> Vec<Pose> fails { Issue } {
                     if track.joint==j.name { k=track.sample(tick) }
                 }
             }
-            poses[i]=parent.child(j.at.add(k.offset),k.turn)
+            let pivot=parent.child(j.at.add(k.offset),j.rest)
+            poses[i]=pivot.child(V{},k.turn)
             ready[i]=true
             count=count+1
         }

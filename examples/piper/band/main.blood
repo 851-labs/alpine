@@ -1,0 +1,32 @@
+namespace band
+
+// Revolve a beveled annulus. The opening is real geometry, including the
+// inner wall, so a fit test can tell passage through the hole from clipping.
+priv fn ring(name:str,material:str,outer:f64,inner:f64,width:f64) -> atelier.Mesh {
+    let m=atelier.Mesh{name:name.clone(),material:material.clone(),joint:"loop",kind:"triangles"}
+    let n:u64=20
+    let radius=[inner,outer-0.009,outer,outer,outer-0.009,inner]
+    let x=[-width,-width,0.009-width,width-0.009,width,width]
+    for i in 0..6 {
+        for j in 0..n {
+            let t=6.283185307179586*j.to_f64()/n.to_f64()
+            m.vertices.push(atelier.Vertex{p:atelier.v(x[i],radius[i]*t.cos(),radius[i]*t.sin())})
+            let a=i*n+j
+            let b=i*n+(j+1)%n
+            let c=((i+1)%6)*n+j
+            let d=((i+1)%6)*n+(j+1)%n
+            for index in [a,b,c,c,b,d] { m.indices.push(index) }
+        }
+    }
+    m
+}
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args=std.os.args()
+        assert args.len()==1
+        let a=atelier.Asset{version:2}
+        a.meshes.push(ring("brace","lagoon",0.303,0.267,0.081))
+        a.meshes.push(ring("beacon","glow",0.31,0.302,0.025))
+        std.sys.write_text(args[0],std.json.encode(a))?
+    }
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "tail"
+    entry: "tail.main"
+    deps: [Dep { name: "atelier" }]
+}

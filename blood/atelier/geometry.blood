@@ -4,14 +4,12 @@ namespace atelier
 pub struct Triangle { a:V, b:V, c:V, color:V }
 @derive(Copy)
 pub struct Skin {
-    first:Pose, second:Pose, bindDelta:V
+    first:Pose, second:Pose, bindDelta:V, basis:Pose=identity()
 }
 pub fn Skin.point(s:Skin,local:V,weight:f64) -> V {
-    // Bind joints differ only by translation. Each influence transforms
-    // the same rest-space vertex from its own local coordinates.
     let p=s.first.point(local)
     if weight==0.0 { return p }
-    p.mix(s.second.point(local.add(s.bindDelta)),weight)
+    p.mix(s.second.point(s.basis.rotate(local).add(s.bindDelta)),weight)
 }
 
 priv fn face(mut out:Vec<Triangle>, a:V,b:V,c:V,paint:Paint) {
@@ -37,14 +35,12 @@ priv fn Mesh.row(m:Mesh,index:u64) -> Ring {
 
 pub fn Mesh.emit(m:Mesh, skin:Skin, paint:Paint, mut triangles:Vec<Triangle>) {
     if m.kind=="triangles" {
+        assert !m.weighted()
         let points:Vec<V> = []
         for vertex in m.vertices {
             points.push(skin.point(m.offset.add(vertex.p),vertex.blend))
         }
-        for i in 0..(m.indices.len()/3) {
-            let k=i*3
-            face(mut triangles,points[m.indices[k]],points[m.indices[k+1]],points[m.indices[k+2]],paint)
-        }
+        m.faces(points,paint,mut triangles)
         return
     }
     let count:u64=if m.kind=="loft" { m.rings.len() } else if m.kind=="box" { 2 } else { 13 }
@@ -76,6 +72,13 @@ pub fn Mesh.emit(m:Mesh, skin:Skin, paint:Paint, mut triangles:Vec<Triangle>) {
     }
 }
 
+priv fn Mesh.faces(m:Mesh,points:[V],paint:Paint,mut triangles:Vec<Triangle>) {
+    for i in 0..(m.indices.len()/3) {
+        let k=i*3
+        face(mut triangles,points[m.indices[k]],points[m.indices[k+1]],points[m.indices[k+2]],paint)
+    }
+}
+
 pub fn Mesh.validate_triangles(m:Mesh) fails { Issue } {
     need(m.indices.len()>0 && m.indices.len()%3==0,"incomplete triangle list: ${m.name}")?
     for vtx in m.vertices {
@@ -101,9 +104,15 @@ test "blended elbow preserves the common bind point" {
 }
 
 pub fn Asset.emit_mesh(a:Asset,m:Mesh,bind:[Pose],frame:[Pose],mut out:Vec<Triangle>) fails { Issue } {
+    if m.weighted() {
+        let binding=a.bind_mesh(m,bind)?
+        m.faces(binding.points(frame),a.paints[a.paint(m.material)?],mut out)
+        return
+    }
     let first=a.anchor(m.joint)?
     let second=if m.second.is_empty() { first } else { a.bone(m.second)? }
-    let skin=Skin { first:frame[first],second:frame[second],bindDelta:bind[first].p.sub(bind[second].p) }
+    let relative=bind[second].relative(bind[first])
+    let skin=Skin { first:frame[first],second:frame[second],bindDelta:relative.p,basis:relative }
     m.emit(skin,a.paints[a.paint(m.material)?],mut out)
 }
 

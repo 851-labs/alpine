@@ -1,0 +1,6 @@
+{
+  "version":2,
+  "joints":[
+    {"name":"loop","parent":"tail.2","at":{"x":0.04,"y":0.052},"rest":{"z":27}}
+  ]
+}

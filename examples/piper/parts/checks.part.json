@@ -1,0 +1,13 @@
+{
+  "version":2,
+  "probes":[
+    {"name":"inner.wall","kind":"clearance","mesh":"brush","other":"brace","limit":0.01,"first":0,"last":96},
+    {"name":"fur.seam","kind":"seam","mesh":"brush","other":"tip","start":238,"other_start":0,"length":14,"limit":0.000001,"first":0,"last":96},
+    {"name":"tip.speed","kind":"step","mesh":"tip","limit":0.11,"first":0,"last":96},
+    {"name":"brush.strain","kind":"stretch","mesh":"brush","limit":0.35,"first":0,"last":96},
+    {"name":"brush.collapse","kind":"area","mesh":"brush","limit":0.65,"first":0,"last":96},
+    {"name":"brace.tip","kind":"clearance","mesh":"tip","other":"brace","limit":0.01,"first":0,"last":96},
+    {"name":"cuff.clearance","kind":"clearance","mesh":"brace","other":"paw.R","limit":0.005,"first":0,"last":96},
+    {"name":"cheek.clearance","kind":"clearance","mesh":"tip","other":"skull","limit":0.01,"first":0,"last":96}
+  ]
+}

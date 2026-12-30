@@ -1,0 +1,186 @@
+namespace atelier
+
+@derive(std.Json)
+pub struct Probe {
+    name:str, kind:str, mesh:str, other:str=""
+    first:u64, last:u64, limit:f64
+    start:u64=0, other_start:u64=0, length:u64=0
+}
+@derive(std.Json,Copy)
+pub struct Reading {
+    value:f64, element:u64, partner:u64=0, point:V, near:V
+}
+@derive(std.Json)
+pub struct Finding {
+    name:str, mesh:str, other:str, kind:str, limit:f64, samples:u64
+    worst:Reading, tick:u64, pass:bool
+}
+@derive(std.Json)
+pub struct Scan { frames:u64, pass:bool, results:Vec<Finding> }
+
+priv fn Probe.surface(p:Probe) -> bool { p.kind=="clearance" || p.kind=="contact" }
+priv fn Probe.lower(p:Probe) -> bool { p.kind=="clearance" || p.kind=="area" }
+
+pub fn Asset.validate_probe(a:Asset,p:Probe) fails { Issue } {
+    let left=a.meshes[a.mesh_index(p.mesh)?]
+    need(p.first<=p.last && p.limit>=0.0,"invalid probe range or limit: ${p.name}")?
+    if p.surface() {
+        a.mesh_index(p.other)?
+        need(p.mesh!=p.other,"surface probe needs two meshes: ${p.name}")?
+        return
+    }
+    need(left.kind=="triangles","expected indexed mesh for ${p.name}")?
+    if p.kind=="seam" {
+        let right=a.meshes[a.mesh_index(p.other)?]
+        need(right.kind=="triangles" && p.length>0 && p.start<=left.vertices.len() &&
+             p.length<=left.vertices.len()-p.start && p.other_start<=right.vertices.len() &&
+             p.length<=right.vertices.len()-p.other_start,"invalid seam range: ${p.name}")?
+        return
+    }
+    need(p.other.is_empty() && (p.kind=="step" || p.kind=="stretch" || p.kind=="area"),
+        "unknown or invalid probe: ${p.name}")?
+    if p.kind=="step" { need(p.last>p.first,"step needs two frames: ${p.name}")? }
+}
+
+priv struct Shape { points:Vec<V> = [], faces:Vec<Face> = [] }
+priv struct Job { mesh:u64, other:u64 }
+priv struct Plan { used:bool=false, surface:bool=false, binding:Binding=Binding{} }
+
+priv fn Asset.sample_mesh(a:Asset,i:u64,plan:Plan,bind:[Pose],frame:[Pose]) -> Shape fails { Issue } {
+    let result=Shape{}
+    if !plan.used { return result }
+    let m=a.meshes[i]
+    if m.kind=="triangles" {
+        result.points=plan.binding.points(frame)
+        if plan.surface {
+            for j in 0..(m.indices.len()/3) {
+                let k=j*3
+                let tri=Triangle{a:result.points[m.indices[k]],b:result.points[m.indices[k+1]],
+                    c:result.points[m.indices[k+2]],color:V{}}
+                result.faces.push(bounded(tri))
+            }
+        }
+    } else {
+        let tris:Vec<Triangle> = []
+        a.emit_mesh(m,bind,frame,mut tris)?
+        for t in tris { result.faces.push(bounded(t)) }
+    }
+    if plan.surface { need(result.faces.len()>0,"empty surface: ${m.name}")? }
+    result
+}
+
+priv fn nearest(a:[Face],b:[Face]) -> Reading {
+    let best=distance(a[0].tri,b[0].tri)
+    let left:u64=0
+    let right:u64=0
+    for i in 0..a.len() {
+        if best.squared==0.0 { break }
+        for j in 0..b.len() {
+            if a[i].lower_squared(b[j])>=best.squared { continue }
+            let w=distance(a[i].tri,b[j].tri)
+            if w.squared<best.squared {
+                best=w
+                left=i
+                right=j
+            }
+        }
+    }
+    Reading{value:best.squared.sqrt(),element:left,partner:right,point:best.left,near:best.right}
+}
+
+priv fn offsets(a:[V],b:[V],start:u64,other:u64,count:u64) -> Reading {
+    let best=Reading{value:-1.0,element:0,point:V{},near:V{}}
+    for i in 0..count {
+        let point=a[start+i]
+        let near=b[other+i]
+        let d=point.sub(near).length()
+        if d>best.value { best=Reading{value:d,element:start+i,partner:other+i,point,near} }
+    }
+    best
+}
+
+priv fn deformation(m:Mesh,points:[V],area:bool) -> Reading {
+    let best=Reading{value:-1.0,element:0,point:V{},near:V{}}
+    for i in 0..(m.indices.len()/3) {
+        if area {
+            let x=m.indices[i*3]
+            let y=m.indices[i*3+1]
+            let z=m.indices[i*3+2]
+            let ref_a=m.vertices[y].p.sub(m.vertices[x].p)
+            let ref_b=m.vertices[z].p.sub(m.vertices[x].p)
+            let ratio=points[y].sub(points[x]).cross(points[z].sub(points[x])).length()/ref_a.cross(ref_b).length()
+            if i==0 || ratio<best.value {
+                best=Reading{value:ratio,element:i,point:points[x],near:points[y]}
+            }
+        } else {
+            for j in 0..3 {
+                let x=m.indices[3*i+j]
+                let y=m.indices[3*i+(j+1)%3]
+                let ratio=points[x].sub(points[y]).length()/m.vertices[x].p.sub(m.vertices[y].p).length()
+                let error=(ratio-1.0).abs()
+                if error>best.value { best=Reading{value:error,element:x,partner:y,point:points[x],near:points[y]} }
+            }
+        }
+    }
+    best
+}
+
+// Compile joint and mesh references before the frame loop. Reuse each posed
+// mesh across all checks at that tick. Only two poses are resident at once.
+pub fn Asset.measure(a:Asset,bind:[Pose],count:u64) -> Scan fails { Issue } {
+    need(count>0 && !a.probes.is_empty(),"measure needs a clip and probes")?
+    let plans:Vec<Plan> = []
+    let jobs:Vec<Job> = []
+    let results:Vec<Finding> = []
+    for m in a.meshes { plans.push(Plan{}) }
+    for p in a.probes {
+        need(p.last<count,"probe ${p.name} extends beyond clip")?
+        let mesh=a.mesh_index(p.mesh)?
+        let other=if p.other.is_empty() { mesh } else { a.mesh_index(p.other)? }
+        for index in [mesh,other] {
+            plans[index].used=true
+            if p.surface() { plans[index].surface=true }
+        }
+        jobs.push(Job{mesh,other})
+        results.push(Finding{name:p.name.clone(),kind:p.kind.clone(),mesh:p.mesh.clone(),other:p.other.clone(),
+            limit:p.limit,samples:0,tick:0,pass:true,worst:Reading{value:0.0,element:0,point:V{},near:V{}}})
+    }
+    for i in 0..plans.len() {
+        if plans[i].used && a.meshes[i].kind=="triangles" { plans[i].binding=a.bind_mesh(a.meshes[i],bind)? }
+    }
+    let previous:Vec<Shape> = []
+    let pass=true
+    for tick in 0..count {
+        let frame=a.pose(tick,false)?
+        let current:Vec<Shape> = []
+        for i in 0..plans.len() { current.push(a.sample_mesh(i,plans[i],bind,frame)?) }
+        for i in 0..jobs.len() {
+            let p=a.probes[i]
+            if tick<p.first || tick>p.last || (p.kind=="step" && tick==p.first) { continue }
+            let j=jobs[i]
+            let points=current[j.mesh].points
+            let r=if p.surface() { nearest(current[j.mesh].faces,current[j.other].faces) }
+                else if p.kind=="step" { offsets(points,previous[j.mesh].points,0,0,points.len()) }
+                else if p.kind=="seam" { offsets(points,current[j.other].points,p.start,p.other_start,p.length) }
+                else { deformation(a.meshes[j.mesh],points,p.kind=="area") }
+            let worse=if p.lower() { r.value<results[i].worst.value } else { r.value>results[i].worst.value }
+            if results[i].samples==0 || worse {
+                results[i].worst=r
+                results[i].tick=tick
+            }
+            results[i].samples=results[i].samples+1
+            let ok=if p.lower() { r.value>=p.limit } else { r.value<=p.limit }
+            if !ok {
+                results[i].pass=false
+                pass=false
+            }
+        }
+        previous=move current
+    }
+    Scan{frames:count,pass,results:move results}
+}
+pub fn Scan.enforce(s:Scan) fails { Issue } {
+    for f in s.results {
+        need(f.pass,"probe ${f.name} failed on ${f.mesh} at tick ${f.tick}, element ${f.worst.element}: ${f.worst.value} (limit ${f.limit})")?
+    }
+}

@@ -24,7 +24,7 @@ priv fn report(a:Asset,frame:[Pose],tick:u64,count:u64,gap:f64) -> Report {
         gear.push(GearInfo{name:m.name.clone(),socket:m.grips[m.active(tick)].socket.clone(),
             position:frame[a.joints.len()+i].p})
     }
-    for mesh in a.meshes { if !mesh.second.is_empty() { skinned=skinned+1 } }
+    for mesh in a.meshes { if mesh.weighted() || !mesh.second.is_empty() { skinned=skinned+1 } }
     Report {tick,triangles:count,meshes:a.meshes.len(),skinned,tracks:a.tracks.len(),
         materials:a.paints.len(),joints:move joints,gear:move gear,worst_handoff_gap:gap}
 }
@@ -47,7 +47,7 @@ priv fn camera(args:[str],angle:f64) -> Lens fails { Issue } {
 }
 
 pub fn execute(args:[str]) needs { std.sys.Fs, std.sys.Stdio } fails { Issue, std.sys.IoError, std.Malformed } {
-    need(args.len()>=2,"atelier compose OUT.json DIR... | preview SOURCE OUT.ppm TICK YAW [DISTANCE] | inspect SOURCE TICK | bake SOURCE OUT.json | film SOURCE COUNT | audit SOURCE COUNT")?
+    need(args.len()>=2,"atelier compose OUT.json DIR... | preview SOURCE OUT.ppm TICK YAW [DISTANCE] | inspect SOURCE TICK | bake SOURCE OUT.json | film SOURCE COUNT | audit SOURCE COUNT | measure SOURCE COUNT")?
     let op=args[0]
     let path=args[1]
     let a=if op=="compose" { assemble(args[2..])? }
@@ -66,9 +66,19 @@ pub fn execute(args:[str]) needs { std.sys.Fs, std.sys.Stdio } fails { Issue, st
         std.sys.write_text(args[2],std.json.encode(a))?
         return
     }
+    if op=="measure" {
+        need(args.len()==3,"measure SOURCE COUNT")?
+        let data=a.measure(bind,number(args[2])?)?
+        std.sys.Stdio.write_out(std.json.encode(data))?
+        std.sys.Stdio.write_out("\n")?
+        data.enforce()?
+        return
+    }
     if op=="audit" {
         need(args.len()==3,"audit SOURCE COUNT")?
-        let results=a.audit(bind,number(args[2])?)?
+        let count=number(args[2])?
+        let results=a.audit(bind,count)?
+        if !a.probes.is_empty() { a.measure(bind,count)?.enforce()? }
         std.sys.Stdio.write_out(std.json.encode(results))?
         std.sys.Stdio.write_out("\n")?
         return

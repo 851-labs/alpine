@@ -1,0 +1,176 @@
+namespace proof
+
+priv fn invalid(a:atelier.Asset,expected:str) -> bool {
+    a.validate() catch {
+        atelier.Issue.Invalid {reason} => return reason.contains(expected)
+    }
+    false
+}
+
+priv fn metric(s:atelier.Scan,name:str) -> atelier.Finding fails { atelier.Issue } {
+    for f in s.results { if f.name==name { return f.clone() } }
+    fail atelier.Issue.Invalid("missing probe: $name")
+}
+
+priv fn reject_bad_weights(source:atelier.Asset) fails { atelier.Issue } {
+    let a=source.clone()
+    let i=a.mesh_index("brush")?
+    let v=a.meshes[i].vertices[40].clone()
+    assert v.weights.len()==4
+    a.meshes[i].vertices[40].weights[0].amount=0.0
+    assert invalid(a,"invalid weight")
+    a.meshes[i].vertices[40]=v.clone()
+    a.meshes[i].vertices[40].weights[0].amount=0.04
+    assert invalid(a,"weight sum")
+    a.meshes[i].vertices[40]=v.clone()
+    a.meshes[i].vertices[40].weights[0].bone="tail.1"
+    assert invalid(a,"duplicate bone")
+    a.meshes[i].vertices[40].weights[0].bone="absent"
+    assert invalid(a,"missing joint")
+    a.meshes[i].vertices[40].weights.push(atelier.Weight{bone:"root",amount:0.2})
+    assert invalid(a,"1..4 weights")
+}
+
+// Reconstruct the initial animation in memory. This used an unsupported tail
+// inside the loop, and curled the white tip straight through the skull.
+priv fn regress(source:atelier.Asset,loose:atelier.Asset) -> atelier.Scan fails { atelier.Issue } {
+    let a=source.clone()
+    for m in loose.meshes {
+        let i=a.mesh_index(m.name)?
+        a.meshes[i]=m.clone()
+    }
+    for i in 0..a.tracks.len() {
+        if a.tracks[i].joint=="tail.0" { a.tracks[i].keys[2].turn=atelier.V{z:24.0,y:-8.0} }
+        if a.tracks[i].joint=="tail.1" { a.tracks[i].keys[2].turn=atelier.V{z:21.0} }
+    }
+    a.validate()?
+    let old=a.measure(a.pose(0,true)?,97)?
+    let band=metric(old,"inner.wall")?
+    let head=metric(old,"cheek.clearance")?
+    assert !old.pass && !band.pass && band.tick==29 && band.worst.value==0.0
+    assert !head.pass && head.tick==49 && head.worst.value==0.0
+    old
+}
+
+priv fn catch_motion(source:atelier.Asset) fails { atelier.Issue } {
+    let a=source.clone()
+    let i=a.mesh_index("tip")?
+    a.meshes[i].offset.z=0.012
+    a.tracks.push(atelier.Track{joint:"waist",keys:[atelier.Key{tick:0},
+        atelier.Key{tick:26},atelier.Key{tick:27,offset:atelier.V{x:0.5}}]})
+    let tests:Vec<atelier.Probe> = []
+    for p in a.probes {
+        if p.kind=="step" || p.kind=="seam" { tests.push(p.clone()) }
+    }
+    a.probes=move tests
+    a.validate()?
+    let scan=a.measure(a.pose(0,true)?,97)?
+    assert !metric(scan,"fur.seam")?.pass
+    let step=metric(scan,"tip.speed")?
+    assert !step.pass && step.tick==27
+}
+
+priv fn cli(tool:str,args:Vec<str>) needs { std.sys.Process } fails { std.sys.IoError,atelier.Issue } {
+    let cmd=std.sys.command(tool)
+    cmd.args=args.clone()
+    cmd.timeout_ns=10000000000
+    let out=std.sys.Process.run_status(cmd)?
+    atelier.need(out.status==std.sys.Exit.Code(0),out.stderr)?
+}
+
+@derive(std.Json)
+pub struct Benchmark {
+    poses:u64, probes:u64, four_weight_vertices:u64, scan_us:Vec<u64>, edit_us:Vec<u64>
+    median_scan_us:u64, median_edit_us:u64, old_band_hit:u64, old_head_hit:u64
+    min_clearance:f64, seam_gap:f64, max_step:f64, max_strain:f64, min_area_ratio:f64
+}
+
+priv fn bench(args:[str]) -> Benchmark needs { std.sys.Process,std.sys.Fs }
+    fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    let tool=args[0]
+    let input=args[1]
+    let body=args[2]
+    let gear=args[3]
+    let scratch=args[4]
+    let model=atelier.asset_part(input)?
+    model.validate()?
+    let bind=model.pose(0,true)?
+    let count:u64=0
+    for m in model.meshes {
+        for v in m.vertices { if v.weights.len()==4 { count=count+1 } }
+    }
+    assert count==336
+    reject_bad_weights(model)?
+    catch_motion(model)?
+    let previous=regress(model,atelier.asset_part(std.path.join(scratch,"loose.json"))?)?
+    let scans:Vec<u64> = []
+    let reference=model.measure(bind,97)?
+    reference.enforce()?
+    let report=std.json.encode(reference)
+    for i in 0..5 {
+        let start=std.perf.now_ns()
+        let s=model.measure(bind,97)?
+        scans.push((std.perf.now_ns()-start)/1000)
+        assert report==std.json.encode(s)
+    }
+
+    let local=std.path.join(scratch,"parts")
+    std.sys.Fs.create_dir_mode(local,448)?
+    for f in std.sys.Fs.list("examples/piper/parts")? {
+        if f.name.ends_with(".part.json") {
+            std.sys.Fs.write(std.path.join(local,f.name),std.sys.Fs.read(std.path.join("examples/piper/parts",f.name))?)?
+        }
+    }
+    let source=std.path.join(local,"gear.part.json")
+    let original=std.sys.Fs.read_text(source)?
+    let changed=original.replace("0.052","0.056")
+    let composed=std.path.join(scratch,"edit.json")
+    let image=std.path.join(scratch,"preview.ppm")
+    let base=std.sys.Fs.stat(input)?
+    let fur=std.path.join(body,"brush.part.json")
+    let tail=std.sys.Fs.stat(fur)?
+    let edits:Vec<u64> = []
+    let standard:Vec<u8> = []
+    let alternate:Vec<u8> = []
+    for i in 0..7 {
+        let flip=i%2==1
+        let start=std.perf.now_ns()
+        std.sys.write_text(source,if flip { changed } else { original })?
+        cli(tool,["compose",composed.clone(),local.clone(),body.clone(),gear.clone()])?
+        cli(tool,["preview",composed.clone(),image.clone(),"44","12","8.25"])?
+        edits.push((std.perf.now_ns()-start)/1000)
+        let frame=std.sys.Fs.read(image)?
+        if i==0 { standard=frame.clone() }
+        if i==1 { alternate=frame.clone() }
+        assert (frame==standard)!=flip && (frame==alternate)==flip
+    }
+    assert base==std.sys.Fs.stat(input)? && tail==std.sys.Fs.stat(fur)?
+    assert std.sys.Fs.read(composed)?==std.sys.Fs.read(input)?
+    let ordered=scans.clone()
+    ordered.sort()
+    let sorted=edits.clone()
+    sorted.sort()
+    Benchmark{poses:97,probes:reference.results.len(),four_weight_vertices:count,
+        scan_us:move scans,edit_us:move edits,median_scan_us:ordered[2],median_edit_us:sorted[3],
+        old_band_hit:metric(previous,"inner.wall")?.tick,old_head_hit:metric(previous,"cheek.clearance")?.tick,
+        min_clearance:metric(reference,"inner.wall")?.worst.value,seam_gap:metric(reference,"fur.seam")?.worst.value,
+        max_step:metric(reference,"tip.speed")?.worst.value,max_strain:metric(reference,"brush.strain")?.worst.value,
+        min_area_ratio:metric(reference,"brush.collapse")?.worst.value}
+}
+
+pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    provide { std.sys.Host } {
+        let args=std.os.args()
+        assert args.len()==5
+        let result=bench(args) catch {
+            atelier.Issue.Invalid {reason} => {
+                std.sys.Stdio.eprintln(reason)
+                std.sys.Process.exit(1)
+                return
+            }
+            _ => ?
+        }
+        std.sys.Stdio.write_out(std.json.encode(result))?
+        std.sys.Stdio.write_out("\n")?
+    }
+}

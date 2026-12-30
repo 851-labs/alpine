@@ -1,0 +1,108 @@
+namespace atelier
+
+// Closest witnesses on two closed triangle *surfaces*. The minimum is a
+// piercing, a vertex/face feature, or a pair of interior edge points.
+@derive(Copy)
+pub struct Witness { left:V, right:V, squared:f64 }
+
+priv fn witness(a:V,b:V) -> Witness {
+    let d=a.sub(b)
+    Witness{left:a,right:b,squared:d.dot(d)}
+}
+
+priv fn segment(p:V,a:V,b:V) -> V {
+    let d=b.sub(a)
+    let n=d.dot(d)
+    if n==0.0 { return a }
+    a.add(d.scale(std.num.clamp(p.sub(a).dot(d)/n,0.0,1.0)))
+}
+priv fn inside(t:Triangle,p:V,n:V) -> bool {
+    t.b.sub(t.a).cross(p.sub(t.a)).dot(n)>=0.0 &&
+    t.c.sub(t.b).cross(p.sub(t.b)).dot(n)>=0.0 &&
+    t.a.sub(t.c).cross(p.sub(t.c)).dot(n)>=0.0
+}
+priv fn closest(t:Triangle,p:V,n:V) -> V {
+    let nn=n.dot(n)
+    if nn>0.0 && inside(t,p,n) { return p.sub(n.scale(n.dot(p.sub(t.a))/nn)) }
+    let best=witness(p,segment(p,t.a,t.b))
+    let bc=witness(p,segment(p,t.b,t.c))
+    let ca=witness(p,segment(p,t.c,t.a))
+    if bc.squared<best.squared { best=bc }
+    if ca.squared<best.squared { best=ca }
+    best.right
+}
+priv fn pierce(t:Triangle,n:V,a:V,b:V) -> Option<V> {
+    let u=n.dot(a.sub(t.a))
+    let v=n.dot(b.sub(t.a))
+    if (u>0.0 && v>0.0) || (u<0.0 && v<0.0) || u==v { return .None }
+    let p=a.mix(b,u/(u-v))
+    if inside(t,p,n) { return .Some(p) }
+    .None
+}
+
+pub fn distance(a:Triangle,b:Triangle) -> Witness {
+    let left=[a.a,a.b,a.c,a.a]
+    let right=[b.a,b.b,b.c,b.a]
+    let na=a.b.sub(a.a).cross(a.c.sub(a.a))
+    let nb=b.b.sub(b.a).cross(b.c.sub(b.a))
+    let best=witness(a.a,b.a)
+    for i in 0..3 {
+        if pierce(b,nb,left[i],left[i+1]) is .Some(p) { return witness(p,p) }
+        if pierce(a,na,right[i],right[i+1]) is .Some(p) { return witness(p,p) }
+        let l=witness(left[i],closest(b,left[i],nb))
+        let r=witness(closest(a,right[i],na),right[i])
+        if l.squared<best.squared { best=l }
+        if r.squared<best.squared { best=r }
+        let u=left[i+1].sub(left[i])
+        for j in 0..3 {
+            let v=right[j+1].sub(right[j])
+            let normal=u.cross(v)
+            let d=normal.dot(normal)
+            // Parallel edge minima are also endpoint-to-edge minima.
+            if d==0.0 { continue }
+            let delta=right[j].sub(left[i])
+            let s=delta.cross(v).dot(normal)/d
+            let t=delta.cross(u).dot(normal)/d
+            if s<0.0 || s>1.0 || t<0.0 || t>1.0 { continue }
+            let edge=witness(left[i].add(u.scale(s)),right[j].add(v.scale(t)))
+            if edge.squared<best.squared { best=edge }
+        }
+    }
+    best
+}
+
+@derive(Copy)
+pub struct Face { tri:Triangle, low:V, high:V }
+pub fn bounded(tri:Triangle) -> Face {
+    let box=Bounds{low:tri.a,high:tri.a}
+    box.extend(tri.b)
+    box.extend(tri.c)
+    Face{tri,low:box.low,high:box.high}
+}
+priv fn separation(a:f64,b:f64) -> f64 { std.num.max(0.0,std.num.max(a,b)) }
+pub fn Face.lower_squared(a:Face,b:Face) -> f64 {
+    let d=a.low.sub(b.high)
+    let e=b.low.sub(a.high)
+    let x=separation(d.x,e.x)
+    let y=separation(d.y,e.y)
+    let z=separation(d.z,e.z)
+    x*x+y*y+z*z
+}
+
+test "triangle witnesses include crossings with no common vertex" {
+    let flat=Triangle{a:V{},b:V{x:2.0},c:V{y:2.0},color:V{}}
+    let piercing=Triangle{a:v(0.5,0.5,-1.0),b:v(0.5,0.5,1.0),c:v(3.0,3.0,1.0),color:V{}}
+    assert distance(flat,piercing).squared==0.0
+    let across=Triangle{a:v(0.4,-1.0,0.5),b:v(0.4,2.0,0.5),c:v(0.6,2.0,0.5),color:V{}}
+    assert (distance(flat,across).squared-0.25).abs()<0.000000001
+    let planar=Triangle{a:v(0.4,-1.0,0.0),b:v(0.4,2.0,0.0),c:v(0.6,2.0,0.0),color:V{}}
+    assert distance(flat,planar).squared<0.000000001
+}
+
+test "overlapping bounds can hide separated surfaces" {
+    let a=Triangle{a:V{},b:V{x:2.0},c:V{y:2.0},color:V{}}
+    let b=Triangle{a:v(2.0,2.0,0.0),b:v(2.0,1.0,0.0),c:v(1.0,2.0,0.0),color:V{}}
+    assert bounded(a).lower_squared(bounded(b))==0.0
+    assert (distance(a,b).squared-0.5).abs()<0.000000001
+    assert distance(b,a).squared==distance(a,b).squared
+}
