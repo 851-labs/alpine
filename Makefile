@@ -8,9 +8,10 @@ game = $(OUT)/axis_rt.h $(OUT)/axis_rt.a examples/orbit/game.hpp include/alpine/
 .PHONY: test core rules play display-test screenshot-test screenshots
 test: core rules $(OUT)/replay
 	$(OUT)/replay
-core: $(OUT)/world $(OUT)/collision
+core: $(OUT)/world $(OUT)/collision $(OUT)/raster
 	$(OUT)/world
 	$(OUT)/collision
+	$(OUT)/raster
 rules:
 	bash tools/blood.sh blood/input $(OUT) axis_rt test
 	$(blood) test
@@ -20,13 +21,17 @@ display-test: $(OUT)/orbit screenshot-test
 	OUT="$(OUT)" bash tools/display-test.sh
 screenshot-test:
 	python3 tests/screenshots.py
-screenshots: $(OUT)/orbit relay-window
+screenshots: $(OUT)/orbit relay-window tideway-build
 	OUT="$(OUT)" bash tools/display-test.sh docs/orbit.png
 	OUT="$(OUT)" bash tools/display-test.sh --relay docs/relay.png
+	bash tools/tideway-capture.sh $(OUT)/tideway --still
+	cp $(OUT)/tideway/tideway.png docs/tideway.png
 	python3 tests/screenshots.py
 
 $(OUT):
 	mkdir -p $@
+$(OUT)/raster: tests/raster.cpp include/alpine/raster.hpp include/alpine/space.hpp | $(OUT)
+	$(compile) $< -o $@
 $(OUT)/collision: tests/collision.cpp include/alpine/collision.hpp include/alpine/space.hpp | $(OUT)
 	$(compile) $< -o $@
 $(OUT)/world: tests/world.cpp include/alpine/world.hpp include/alpine/history.hpp | $(OUT)
@@ -35,7 +40,7 @@ $(OUT)/orbit_rt.h $(OUT)/orbit_rt.a &: $(wildcard $(rules)/*.blood) $(rules) too
 	$(blood)
 $(OUT)/replay: tests/orbit.cpp include/alpine/history.hpp $(game)
 	$(compile) $< $(OUT)/orbit_rt.a $(OUT)/axis_rt.a -o $@
-$(OUT)/orbit: examples/orbit/main.cpp include/alpine/x11.hpp $(game)
+$(OUT)/orbit: examples/orbit/main.cpp examples/common/font.hpp include/alpine/x11.hpp $(game)
 	$(compile) $< $(OUT)/orbit_rt.a $(OUT)/axis_rt.a -lX11 -o $@
 $(OUT)/axis_rt.h $(OUT)/axis_rt.a &: $(wildcard blood/input/*.blood) blood/input tools/blood.sh | $(OUT)
 	bash tools/blood.sh blood/input $(OUT) axis_rt
@@ -56,3 +61,18 @@ relay-play: relay-window
 demo:
 	python3 tests/feature_tools.py
 	python3 tests/team_demo.py
+
+.PHONY: tideway tideway-build tideway-play tideway-display-test tideway-capture
+tideway-build:
+	cmake -G Ninja -S examples/tideway -B $(OUT)/tideway -DCMAKE_BUILD_TYPE=Release $(window)
+	cmake --build $(OUT)/tideway --parallel 2
+tideway: tideway-build
+	bash tools/blood.sh examples/tideway/rules $(OUT)/tideway tide_rt test
+	ctest --test-dir $(OUT)/tideway --output-on-failure -V
+tideway-play tideway-display-test: window = -DTIDEWAY_WINDOW=ON
+tideway-play: tideway-build
+	$(OUT)/tideway/tideway
+tideway-display-test: tideway-build
+	bash tests/tideway_display.sh $(OUT)/tideway/tideway
+tideway-capture: tideway-build
+	bash tools/tideway-capture.sh $(OUT)/tideway

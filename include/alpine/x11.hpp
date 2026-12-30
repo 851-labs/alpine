@@ -3,6 +3,8 @@
 #include <X11/Xutil.h>
 #include <stdexcept>
 #include <set>
+#include <cstdint>
+#include <vector>
 
 namespace alpine {
 // Fixed-size TrueColor surface with a back buffer. Drawing stays on the UI thread.
@@ -52,6 +54,26 @@ public:
         return true;
     }
     bool down(KeySym key) const { return keys.count(key); }
+    // Copy a complete 0x00RRGGBB frame into the back buffer. XPutImage
+    // consumes the borrowed bytes before returning.
+    void blit(const std::vector<std::uint32_t>& pixels) {
+        if (pixels.size() != std::size_t(width)*height)
+            throw std::invalid_argument("surface pixel count mismatch");
+        XImage image{};
+        image.width = width;
+        image.height = height;
+        image.depth = DefaultDepth(display,DefaultScreen(display));
+        image.format = ZPixmap;
+        image.bits_per_pixel = image.bitmap_pad = image.bitmap_unit = 32;
+        image.bytes_per_line = width*4;
+        std::uint32_t test = 1;
+        image.byte_order = *reinterpret_cast<unsigned char*>(&test) ? LSBFirst : MSBFirst;
+        image.bitmap_bit_order = image.byte_order;
+        image.data = reinterpret_cast<char*>(const_cast<std::uint32_t*>(pixels.data()));
+        if (image.depth != 24 || !XInitImage(&image))
+            throw std::runtime_error("expected a 24-bit TrueColor display");
+        XPutImage(display,buffer,brush,&image,0,0,0,0,width,height);
+    }
     void present() {
         XCopyArea(display, buffer, window, brush, 0, 0, width, height, 0, 0);
         XFlush(display);

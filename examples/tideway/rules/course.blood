@@ -1,0 +1,30 @@
+namespace tideway
+
+// Each gate references one landing platform. Coordinates are world metres.
+@repr(C) @derive(Copy)
+pub struct Landing {
+    lane:i32, start:i32, end:i32, height:i32, gate:i32
+}
+
+@export("tide_landing")
+pub fn landing(index:i32) -> Landing {
+    if index == 0 { Landing { lane:0, start:-6, end:13, height:0, gate:8 } }
+    else if index == 1 { Landing { lane:3, start:16, end:27, height:1, gate:21 } }
+    else if index == 2 { Landing { lane:-1, start:30, end:42, height:1, gate:36 } }
+    else { Landing { lane:2, start:46, end:62, height:0, gate:53 } }
+}
+
+@export("tide_count")
+pub fn count() -> i32 { 4 }
+
+@export("tide_pass")
+pub fn pass(lateral:i32, altitude:i32) -> i32 {
+    if lateral < -1550 || lateral > 1550 || altitude < -1550 || altitude > 1550 { return 0 }
+    if lateral * lateral + altitude * altitude <= 1550 * 1550 { 1 } else { 0 }
+}
+
+test "gate clearance includes a ball exactly on the limit" {
+    assert pass(1550,0) == 1
+    assert pass(1549,100) == 0
+    assert landing(1).start - landing(0).end == 3
+}

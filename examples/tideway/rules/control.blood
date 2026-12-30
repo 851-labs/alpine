@@ -1,0 +1,28 @@
+namespace tideway
+
+pub fn main() {}
+
+// Speeds in mm/s and controls in thousandths. 60 updates per second.
+@export("tide_drive")
+pub fn drive(speed:i32, axis:i32, grounded:i32) -> i32 {
+    let target = axis * 9
+    let rate = if grounded == 0 { 145 } else if axis == 0 { 630 } else { 490 }
+    if speed < target - rate { speed + rate }
+    else if speed > target + rate { speed - rate }
+    else { target }
+}
+
+@export("tide_vertical")
+pub fn vertical(speed:i32, grace:i32, buffered:i32) -> i32 {
+    if grace > 0 && buffered > 0 { 8600 }
+    else if speed < -19000 { -19400 }
+    else { speed - 400 }
+}
+
+test "accelerate, coast, brake and jump on the last grace tick" {
+    assert drive(0,1000,1) == 490
+    assert drive(9000,0,0) == 8855
+    assert drive(400,0,1) == 0
+    assert vertical(-900,1,1) == 8600
+    assert vertical(-900,0,1) == -1300
+}

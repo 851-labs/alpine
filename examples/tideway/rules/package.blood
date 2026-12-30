@@ -1,0 +1,6 @@
+Package {
+    name: "tideway"
+    version: "0.1.0"
+    entry: "tideway.main"
+    ffi: Ffi { symbols: ["tide_*"] }
+}

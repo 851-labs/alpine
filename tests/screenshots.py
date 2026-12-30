@@ -12,8 +12,9 @@ def check(path):
     if len(header) != 26 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
         raise ValueError("missing PNG header")
     width, height, depth, color = struct.unpack(">IIBB", header[16:])
-    if (width, height) != (760, 680):
-        raise ValueError(f"expected 760x680, got {width}x{height}")
+    expected = (960, 540) if path.stem == "tideway" else (760, 680)
+    if (width, height) != expected:
+        raise ValueError(f"expected {expected}, got {width}x{height}")
     # Decode to RGBA so even a color-key transparency chunk gets checked.
     pixels = subprocess.check_output([
         "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "1",
@@ -34,7 +35,7 @@ def check(path):
 
 if __name__ == "__main__":
     failed = False
-    for name in sys.argv[1:] or ["docs/orbit.png", "docs/relay.png"]:
+    for name in sys.argv[1:] or ["docs/orbit.png", "docs/relay.png", "docs/tideway.png"]:
         try:
             check(Path(name))
         except (ValueError, OSError, subprocess.CalledProcessError) as error:

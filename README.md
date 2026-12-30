@@ -2,6 +2,12 @@
 
 A small C++17 game engine with Blood gameplay rules. Run the same fixed-step simulation in a window, a prediction loop or a headless test.
 
+## Play Tideway in 3D
+
+Roll through four gates on a coastal causeway. [Tideway](docs/tideway.md) connects Blood-authored controls and level geometry to reusable sphere collision, a chase camera and a CPU renderer. Run `make tideway` for the headless regression or `make tideway-play` for the X11 window. Use **WASD** to steer, **Space** to jump and **R** to watch the test run.
+
+![Tideway crossing the first gap](docs/tideway.png)
+
 ## Build a game with several contributors
 
 Run `make demo` to see three Blood packages come together, add a fourth without editing shared files, and catch a scoring regression at the exact tick it occurs. The demo uses CMake, Ninja, Python 3.8+, Bash, C++17 and Blood 0.0.25.
@@ -23,7 +29,7 @@ make test      # includes a complete headless run through the compiled ABI
 make play
 ```
 
-Run `make screenshot-test` with Python 3 and FFmpeg to check that both documentation PNGs use RGB24 and decode to fully opaque, nonblank frames. The optional `make display-test` also exercises a fresh Orbit capture using Xvfb, xauth, xdotool, xwd and timeout. Run `make screenshots` to regenerate both images from Orbit and the Relay replay. This builds the Relay window with CMake and Ninja.
+Run `make screenshot-test` with Python 3 and FFmpeg to check that all three documentation PNGs use RGB24 and decode to fully opaque, nonblank frames. The optional `make display-test` also exercises a fresh Orbit capture using Xvfb, xauth, xdotool, xwd and timeout. Run `make screenshots` to regenerate the images from Orbit, Relay and Tideway. This builds the Relay window with CMake and Ninja.
 
 ## Embed a simulation
 
