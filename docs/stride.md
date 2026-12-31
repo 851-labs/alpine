@@ -44,6 +44,9 @@ build/atelier/atelier preview build/stride/after.json build/stride/landing.ppm 6
 
 ## Find foot sliding in the baked poses
 
+For other rigs, use [the contact take checker](footing.md). It accepts evaluated
+markers and contact targets without importing a mesh or changing the rig.
+
 `plants` compares 57 scheduled foot contacts across both feet. At each
 one it transforms a point on the sole from ankle space into world space,
 then compares it to a moving target on the track. A stationary foot can

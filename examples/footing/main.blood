@@ -1,0 +1,106 @@
+namespace footing
+
+@derive(std.Json)
+priv struct Demo {
+    passed:Vec<atelier.ContactReport> = []
+    slip:atelier.ContactReport, hover:atelier.ContactReport
+    sink:atelier.ContactReport, excessive:atelier.ContactReport
+}
+
+// Keep unrelated metrics unchanged. Both points move for a contact error.
+// Moving just the raw point represents a large adjustment to a correct pose.
+priv fn fault(source:atelier.ContactTake,kind:str) -> atelier.ContactReport fails { atelier.Issue } {
+    let take=source.clone()
+    take.name="$kind-${source.name}"
+    for i in 0..take.samples.len() {
+        if take.samples[i].mode!="plant" || take.samples[i].tick<12 { continue }
+        if kind=="correction" {
+            take.samples[i].raw[2]=take.samples[i].raw[2]+0.1
+        } else {
+            let axis=if kind=="slip" { 0u64 } else { 1u64 }
+            let shift=if kind=="sink" { -0.03 } else { 0.03 }
+            take.samples[i].point[axis]=take.samples[i].point[axis]+shift
+            take.samples[i].raw[axis]=take.samples[i].raw[axis]+shift
+        }
+        return take.check()?
+    }
+    fail .Invalid("fixture missing later contact")
+}
+
+priv fn demo() -> Demo fails { atelier.Issue } {
+    let takes=examples()?
+    atelier.need(takes.len()==6,"need both rigs and three actions")?
+    let slip=fault(takes[0],"slip")?
+    let hover=fault(takes[1],"hover")?
+    let sink=fault(takes[5],"sink")?
+    let excessive=fault(takes[2],"correction")?
+    atelier.need(!slip.pass && slip.slide.failed==1 && !hover.pass && hover.hover.failed==1 &&
+                 !sink.pass && sink.sink.failed==1 && !excessive.pass &&
+                 excessive.correction.failed==1,"missed injected fault")?
+    let result=Demo{slip:move slip,hover:move hover,sink:move sink,excessive:move excessive}
+    for take in takes {
+        let r=take.check()?
+        atelier.need(r.pass,"clean fixture failed ${std.json.encode(r)}")?
+        result.passed.push(move r)
+    }
+    result
+}
+
+priv fn read(path:str) -> atelier.ContactTake needs { std.sys.Fs,std.sys.Stdio }
+    fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    let text=if path=="-" { std.sys.Stdio.read_all_bytes(67108864)?.to_str()? }
+             else { std.sys.Fs.read_text(path)? }
+    std.json.decode<atelier.ContactTake>(text) catch { _ => fail .Invalid("expected contact take JSON in $path") }
+}
+
+priv fn run(args:[str]) -> bool needs { std.sys.Fs,std.sys.Stdio }
+    fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    if args.len()==1 && args[0]=="demo" {
+        std.sys.Stdio.write_out(std.json.encode(demo()?))?
+        std.sys.Stdio.write_out("\n")?
+        return true
+    }
+    if args.len()==2 && args[0]=="emit" {
+        for take in examples()? {
+            if take.name==args[1] {
+                std.sys.Stdio.write_out(std.json.encode(take))?
+                std.sys.Stdio.write_out("\n")?
+                return true
+            }
+        }
+        fail .Invalid("expected compact or tall followed by -run, -pivot or -jump")
+    }
+    atelier.need(args.len()>=2 && args[0]=="check","footing demo | emit NAME | check FILE...")?
+    let passed=true
+    for path in args[1..] {
+        let take=read(path)?
+        let result=take.check()?
+        std.sys.Stdio.write_out(std.json.encode(result))?
+        std.sys.Stdio.write_out("\n")?
+        if !result.pass { passed=false }
+    }
+    passed
+}
+
+pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    provide { std.sys.Host } {
+        let passed=run(std.os.args()) catch {
+            atelier.Issue.Invalid {reason} => {
+                std.sys.Stdio.eprintln(reason)
+                std.sys.Process.exit(2)
+                return
+            }
+            std.sys.IoError {kind,path} => {
+                std.sys.Stdio.eprintln("I/O error $kind at $path")
+                std.sys.Process.exit(2)
+                return
+            }
+            _ => {
+                std.sys.Stdio.eprintln("invalid input encoding")
+                std.sys.Process.exit(2)
+                return
+            }
+        }
+        if !passed { std.sys.Process.exit(1) }
+    }
+}

@@ -1,0 +1,113 @@
+namespace atelier
+
+// The game owns the contact schedule, marker location and reference frame.
+// Export where the point landed and where it was intended to land.
+@derive(std.Json)
+pub struct ContactSample {
+    tick:u64, foot:str, mode:str, point:Vec<f64>
+    target:Vec<f64> = [], normal:Vec<f64> = [], raw:Vec<f64> = []
+}
+
+@derive(std.Json,Copy)
+pub struct ContactLimits { slide:f64, hover:f64, sink:f64, correction:f64= -1.0 }
+
+@derive(std.Json)
+pub struct ContactTake {
+    version:u64, name:str, limits:ContactLimits, samples:Vec<ContactSample>
+}
+
+@derive(std.Json)
+pub struct ContactMetric {
+    limit:f64, checked:u64=0, failed:u64=0
+    worst:f64=0.0, tick:u64=0, foot:str=""
+    first_tick:u64=0, first_foot:str=""
+}
+
+@derive(std.Json)
+pub struct ContactReport {
+    name:str, pass:bool=true, samples:u64, plants:u64=0, slides:u64=0, free:u64=0
+    slide:ContactMetric, hover:ContactMetric, sink:ContactMetric, correction:ContactMetric
+}
+
+priv fn ContactMetric.record(mut m:ContactMetric,s:ContactSample,amount:f64) {
+    if m.checked==0 || amount>m.worst {
+        m.worst=amount
+        m.tick=s.tick
+        m.foot=s.foot.clone()
+    }
+    m.checked=m.checked+1
+    if amount>m.limit {
+        if m.failed==0 {
+            m.first_tick=s.tick
+            m.first_foot=s.foot.clone()
+        }
+        m.failed=m.failed+1
+    }
+}
+
+priv fn magnitude_ok(n:f64) -> bool { n>=0.0 && n<=1.7976931348623157e308 }
+
+priv fn triple(a:[f64],label:str) -> V fails { Issue } {
+    need(a.len()==3,"$label needs three coordinates")?
+    let result=v(a[0],a[1],a[2])
+    need(magnitude_ok(result.dot(result)),"$label has invalid magnitude")?
+    result
+}
+
+pub fn ContactTake.check(take:ContactTake) -> ContactReport fails { Issue } {
+    need(take.version==1,"expected contact take version 1")?
+    need(!take.name.trim().is_empty() && take.samples.len()>0,"expected a named, nonempty contact take")?
+    let lim=take.limits
+    need(magnitude_ok(lim.slide) && magnitude_ok(lim.hover) && magnitude_ok(lim.sink) &&
+         (lim.correction== -1.0 || magnitude_ok(lim.correction)),"invalid contact limits")?
+    let report=ContactReport{name:take.name.clone(),samples:take.samples.len(),
+        slide:ContactMetric{limit:lim.slide},hover:ContactMetric{limit:lim.hover},
+        sink:ContactMetric{limit:lim.sink},correction:ContactMetric{limit:lim.correction}}
+    let previous=0u64
+    let seen=Set.new<str>()
+    for i in 0..take.samples.len() {
+        let s=take.samples[i]
+        let label="${take.name} sample $i tick ${s.tick} ${s.foot}"
+        need(s.tick>=previous,"$label out of order")?
+        if s.tick>previous { seen=Set.new<str>() }
+        previous=s.tick
+        need(!s.foot.trim().is_empty(),"$label needs a foot or marker name")?
+        need(seen.insert(s.foot.clone()),"$label duplicate marker")?
+        need(s.mode=="plant" || s.mode=="slide" || s.mode=="free","$label invalid mode")?
+        let point=triple(s.point,"$label point")?
+        if lim.correction>=0.0 || !s.raw.is_empty() {
+            let raw=triple(s.raw,"$label raw")?
+            if lim.correction>=0.0 {
+                let distance=point.sub(raw).length()
+                need(magnitude_ok(distance),"$label correction overflow")?
+                report.correction.record(s,distance)
+            }
+        }
+        if s.mode=="free" {
+            report.free=report.free+1
+            continue
+        }
+        let target=triple(s.target,"$label target")?
+        let normal=v(0.0,1.0,0.0)
+        if !s.normal.is_empty() {
+            let axis=triple(s.normal,"$label normal")?
+            let size=axis.length()
+            need(size>0.0,"$label zero surface normal")?
+            normal=axis.scale(1.0/size)
+        }
+        let delta=point.sub(target)
+        need(magnitude_ok(delta.dot(delta)),"$label offset overflow")?
+        let gap=delta.dot(normal)
+        report.hover.record(s,std.num.max(0.0,gap))
+        report.sink.record(s,std.num.max(0.0,-gap))
+        if s.mode=="plant" {
+            report.plants=report.plants+1
+            let slip=delta.sub(normal.scale(gap)).length()
+            report.slide.record(s,slip)
+        } else { report.slides=report.slides+1 }
+    }
+    need(report.plants+report.slides>0,"contact take contains only free motion")?
+    report.pass=report.slide.failed==0 && report.hover.failed==0 &&
+                report.sink.failed==0 && report.correction.failed==0
+    report
+}

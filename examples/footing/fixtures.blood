@@ -1,0 +1,109 @@
+namespace footing
+
+priv struct Rig {
+    name:str, link:f64, half_width:f64, sole:atelier.V
+}
+
+priv fn coordinates(p:atelier.V) -> Vec<f64> { [p.x,p.y,p.z] }
+
+priv fn frame(r:Rig,action:str,tick:u64,mut samples:Vec<atelier.ContactSample>) fails { atelier.Issue } {
+    let t=tick.to_f64()
+    let w=r.half_width
+    let drop=1.75*r.link
+    let root=atelier.v(0.0,drop-r.sole.y,-r.sole.z)
+    let yaw=0.0
+    let travel=0.0
+    let lift=0.0
+    if action=="run" {
+        travel=0.05*(t-2.5)
+        root.z=root.z+travel
+    } else if action=="pivot" {
+        // Rotate the pelvis around the left sole at the world origin.
+        yaw=90.0*t/16.0
+        let angle=yaw*0.017453292519943295
+        root.x=w*angle.cos()-r.sole.z*angle.sin()
+        root.z= -w*angle.sin()-r.sole.z*angle.cos()
+    } else {
+        let u=std.num.max(0.0,std.num.min(1.0,(t-4.0)/8.0))
+        travel=0.48*u
+        lift=1.2*u*(1.0-u)
+        root.z=root.z+travel
+        root.y=root.y+lift
+        // Compress before takeoff and absorb impact after touchdown.
+        if tick==2 || tick==14 { root.y=root.y-0.08 }
+    }
+
+    let a=atelier.Asset{joints:[atelier.Joint{name:r.name.clone()}]}
+    let start=samples.len()
+    for side in ["left","right"] {
+        let right=side=="right"
+        let x=if right { w } else { -w }
+        let foot="${r.name}.$side"
+        let hip="$foot.hip"
+        let knee="$foot.knee"
+        let mode="plant"
+        let target=atelier.v(x,0.0,travel)
+        let forward=0.0
+        let clearance=lift
+        if action=="run" {
+            // Stance for six ticks, then swing between successive footprints.
+            let phase=if right { (tick+8)%16 } else { tick%16 }
+            let p=phase.to_f64()
+            target.z=0.05*(t-p)
+            if phase>5 {
+                mode="free"
+                let u=(p-5.0)/11.0
+                clearance=0.64*u*(1.0-u)
+                target.z=target.z+0.8*u*u*(3.0-2.0*u)
+            }
+            forward=target.z-travel
+        } else if action=="pivot" {
+            target=atelier.V{}
+            if right {
+                mode="slide"
+                target.x=2.0*w
+            }
+        } else if lift>0.0 { mode="free" }
+
+        let leg=atelier.solve_leg(r.link,root.y+r.sole.y-clearance,forward,0.0)?
+        let link=atelier.V{y: -r.link}
+        a.joints.push(atelier.Joint{name:hip.clone(),parent:r.name.clone(),at:atelier.V{x}})
+        a.joints.push(atelier.Joint{name:knee.clone(),parent:hip.clone(),at:link})
+        a.joints.push(atelier.Joint{name:foot.clone(),parent:knee.clone(),at:link})
+        a.tracks.push(atelier.Track{joint:hip.clone(),keys:[atelier.Key{tick,turn:atelier.V{x:leg.thigh}}]})
+        a.tracks.push(atelier.Track{joint:knee.clone(),keys:[atelier.Key{tick,turn:atelier.V{x:leg.knee}}]})
+        a.tracks.push(atelier.Track{joint:foot.clone(),keys:[atelier.Key{tick,turn:atelier.V{x:leg.ankle}}]})
+        let sample=atelier.ContactSample{tick,foot:foot.clone(),mode:mode.clone(),point:[]}
+        if mode!="free" { sample.target=coordinates(target) }
+        samples.push(sample)
+    }
+
+    // Measure both sides of a one millimetre pelvis height correction.
+    let pelvis=a.tracks.len()
+    let low=root.sub(atelier.V{y:0.001})
+    a.tracks.push(atelier.Track{joint:r.name.clone(),keys:[atelier.Key{tick,offset:low,turn:atelier.V{y:yaw}}]})
+    let raw=a.pose(tick,false)?
+    a.tracks[pelvis].keys[0].offset=root
+    let solved=a.pose(tick,false)?
+    for i in start..samples.len() {
+        let joint=a.bone(samples[i].foot)?
+        samples[i].raw=coordinates(raw[joint].point(r.sole))
+        samples[i].point=coordinates(solved[joint].point(r.sole))
+    }
+}
+
+pub fn examples() -> Vec<atelier.ContactTake> fails { atelier.Issue } {
+    let takes:Vec<atelier.ContactTake> = []
+    for rig in [
+        Rig{name:"compact",link:0.32,half_width:0.14,sole:atelier.v(0.0,-0.07,0.09)},
+        Rig{name:"tall",link:0.49,half_width:0.11,sole:atelier.v(0.0,-0.12,0.04)}
+    ] {
+        for action in ["run","pivot","jump"] {
+            let limits=atelier.ContactLimits{slide:0.000001,hover:0.000001,sink:0.000001,correction:0.001001}
+            let take=atelier.ContactTake{version:1,name:"${rig.name}-$action",limits,samples:[]}
+            for tick in 0..17 { frame(rig,action,tick,mut take.samples)? }
+            takes.push(take)
+        }
+    }
+    takes
+}

@@ -1,0 +1,77 @@
+namespace atelier
+
+priv fn check_fixture() -> ContactTake {
+    ContactTake{version:1,name:"walk",
+        limits:ContactLimits{slide:0.01,hover:0.01,sink:0.02,correction:0.1},
+        samples:[
+            ContactSample{tick:2,foot:"toe",mode:"plant",point:[0.0,1.0,2.0],target:[0.0,1.0,2.0],raw:[0.0,1.01,2.0]},
+            ContactSample{tick:2,foot:"heel",mode:"free",point:[7.0,8.0,9.0],raw:[7.0,8.0,9.0]},
+            ContactSample{tick:3,foot:"toe",mode:"slide",point:[4.0,0.0,0.0],target:[0.0,0.0,0.0],
+                normal:[0.0,3.0,4.0],raw:[4.0,0.0,0.0]},
+            ContactSample{tick:4,foot:"toe",mode:"plant",point:[3.0,0.0,0.0],target:[3.0,0.0,0.0],
+                normal:[0.0,0.0,2.0],raw:[3.0,0.0,0.0]}
+        ]}
+}
+
+test "moving targets, a rotating heel, intentional slide and tilted ground" {
+    let take=check_fixture()
+    let report=take.check()?
+    assert report.pass && report.free==1 && report.slides==1 && report.plants==2
+    assert report.hover.checked==3 && report.slide.checked==2 && report.correction.checked==4
+    take.samples[2].point=[4.0,0.03,0.04]
+    let lifted=take.check()?
+    assert !lifted.pass && lifted.hover.failed==1 && lifted.hover.tick==3
+    assert (lifted.hover.worst-0.05).abs()<1e-9 && lifted.slide.worst==0.0
+    take.samples[3].point=[3.04,0.03,-0.04]
+    let sunk=take.check()?
+    assert sunk.sink.tick==4 && sunk.sink.failed==1
+    assert sunk.slide.failed==1 && (sunk.slide.worst-0.05).abs()<1e-9
+}
+
+test "excess correction is distinct from residual error even in free motion" {
+    let take=check_fixture()
+    take.samples[0].raw=[0.5,1.0,2.0]
+    take.samples[1].raw=[6.0,8.0,9.0]
+    let r=take.check()?
+    assert !r.pass && r.correction.failed==2
+    assert r.correction.foot=="heel" && r.correction.first_foot=="toe"
+    assert r.correction.worst==1.0 && r.slide.failed==0 && r.hover.failed==0
+    take.limits.correction= -1.0
+    take.samples[3].raw=[]
+    let disabled=take.check()?
+    assert disabled.pass && disabled.correction.checked==0
+}
+
+priv fn bad_take(t:ContactTake) -> bool {
+    try {
+        let unexpected=t.check()?
+        false
+    } catch { Issue.Invalid {..} => true }
+}
+
+test "bad contact data cannot produce a passing report" {
+    let t=check_fixture()
+    t.samples[1].foot="toe"
+    assert bad_take(t)
+    t=check_fixture()
+    t.samples[2].tick=1
+    assert bad_take(t)
+    t=check_fixture()
+    t.samples[3].raw=[]
+    assert bad_take(t)
+    t=check_fixture()
+    t.samples[2].normal=[0.0,0.0,0.0]
+    assert bad_take(t)
+    t=check_fixture()
+    t.samples[0].target=[1.0,2.0]
+    assert bad_take(t)
+    t=check_fixture()
+    t.samples[2].mode="typo"
+    assert bad_take(t)
+    t=check_fixture()
+    t.limits.sink= -1.0
+    assert bad_take(t)
+    t=check_fixture()
+    for i in 0..t.samples.len() { t.samples[i].mode="free" }
+    assert bad_take(t)
+}

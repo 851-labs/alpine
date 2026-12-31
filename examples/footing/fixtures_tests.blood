@@ -1,0 +1,64 @@
+namespace footing
+
+test "both skeletons pass contact checks with a measured correction on every foot" {
+    let takes=examples()?
+    assert takes.len()==6
+    assert takes[0].samples[0].foot!=takes[3].samples[0].foot
+    assert (takes[0].samples[0].point[0]-takes[3].samples[0].point[0]).abs()>0.02
+    for take in takes {
+        let report=take.check()?
+        assert report.pass && report.plants>0
+        assert report.correction.checked==34
+        for s in take.samples {
+            assert (s.point[1]-s.raw[1]-0.001).abs()<0.000001
+        }
+    }
+}
+
+test "run alternates support with flight and advances one stride" {
+    let takes=examples()?
+    for i in [0u64,3u64] {
+        let run=takes[i].samples
+        assert run[0].mode=="plant" && run[1].mode=="free"
+        assert run[12].mode=="free" && run[13].mode=="free"
+        assert run[16].point[1]>0.1 && run[17].mode=="plant"
+        assert (run[17].point[2]-0.4).abs()<0.000001
+        assert run[32].mode=="plant" && (run[32].point[2]-0.8).abs()<0.000001
+    }
+}
+
+test "pivot holds the left sole while the right slides a quarter circle" {
+    let takes=examples()?
+    for i in [1u64,4u64] {
+        let pivot=takes[i].samples
+        let radius=pivot[1].point[0]
+        assert radius>0.2 && pivot[1].point[2].abs()<0.000001
+        for tick in 0..17 {
+            let left=pivot[2*tick]
+            let right=pivot[2*tick+1]
+            assert left.mode=="plant" && right.mode=="slide"
+            assert left.point[0].abs()<0.000001 && left.point[2].abs()<0.000001
+            let x=right.point[0]
+            let z=right.point[2]
+            assert (x*x+z*z-radius*radius).abs()<0.000001
+        }
+        assert pivot[17].point[0]>0.14 && pivot[17].point[2]< -0.14
+        assert pivot[33].point[0].abs()<0.000001 && (pivot[33].point[2]+radius).abs()<0.000001
+    }
+}
+
+test "both feet lift and stay planted through landing compression" {
+    let takes=examples()?
+    for i in [2u64,5u64] {
+        let jump=takes[i].samples
+        for side in 0..2 {
+            assert jump[8+side].mode=="plant"
+            assert jump[16+side].mode=="free" && (jump[16+side].point[1]-0.3).abs()<0.000001
+            for tick in 12..17 {
+                let foot=jump[2*tick+side]
+                assert foot.mode=="plant" && foot.point[1].abs()<0.000001
+                assert (foot.point[2]-0.48).abs()<0.000001
+            }
+        }
+    }
+}

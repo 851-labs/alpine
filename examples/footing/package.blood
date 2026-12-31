@@ -1,0 +1,5 @@
+Package {
+    name: "footing"
+    entry: "footing.main"
+    deps: [Dep { name: "atelier" }]
+}
