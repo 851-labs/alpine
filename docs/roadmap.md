@@ -42,9 +42,14 @@ copying the project or silently changing another agent's inputs.
 | Quinn | Real contention, cancellation, crash recovery and disk-pressure regressions on Linux | Exercise large queues and late cancellations on each native host, including child programs that close inherited descriptors |
 | Engine lead | Four concurrent Seedlight edit requests on two slots matched all serial packet hashes using one Wasm file | Measure queue and startup costs separately, including losses. Move the Python POSIX adapter into Blood, verify native Windows and Apple locking and test a browser worker backend |
 
-Admission counts declared resources. The host still enforces its own
-limits. The current pool is local and cooperative. Use `make crew-test`
-and `make crew-demo` for the reproducible cases.
+A [scratch stress test](../tests/test_crew_pressure.py) runs two workers
+with separate 600-byte limits and 3000 bytes in the pool. At 809 bytes
+one worker stops, its files stay charged and its neighbor continues.
+[Guarded writes](crew.md#reject-short-bursts-before-writing) use Blood
+to check concurrent producers before creation. Ordinary directory sampling
+can miss short bursts. The engine lead owns quota adapters and native
+measurement next. Use `make crew-test` and `make crew-demo` to reproduce
+the local cooperative checks.
 
 ## Evidence and next gates
 

@@ -13,7 +13,7 @@ from pathlib import Path
 
 
 @contextmanager
-def _directory(path, create=False):
+def directory(path, create=False):
     """Pin every directory component without traversing caller-supplied links."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = os.open(path.anchor or ".", flags)
@@ -85,7 +85,7 @@ def _publish(parent, name, stream, stage, mode):
 
 def put(store: Path, source: Path, *, executable=False) -> str:
     """Publish a read-only snapshot. Concurrent publishers share the winner."""
-    with _directory(source.parent) as src, _directory(store, create=True) as dst:
+    with directory(source.parent) as src, directory(store, create=True) as dst:
         with _staging(dst) as (tmp, stage):
             digest = _transfer(src, source.name, tmp)
             try:
@@ -98,7 +98,7 @@ def put(store: Path, source: Path, *, executable=False) -> str:
 def read_path(store: Path, digest: str) -> Path:
     """Check object type, permissions and contents before returning its path."""
     _digest_name(digest)
-    with _directory(store) as parent:
+    with directory(store) as parent:
         _transfer(parent, digest, verify=True)
     return store / digest
 
@@ -106,7 +106,7 @@ def read_path(store: Path, digest: str) -> Path:
 def edit(store: Path, digest: str, dest: Path) -> Path:
     """Create a private writable copy in an existing directory, exclusively."""
     _digest_name(digest)
-    with _directory(store) as src, _directory(dest.parent) as dst:
+    with directory(store) as src, directory(dest.parent) as dst:
         with _staging(dst) as (tmp, stage):
             _transfer(src, digest, tmp, verify=True)
             _publish(dst, dest.name, tmp, stage, 0o600)

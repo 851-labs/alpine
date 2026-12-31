@@ -36,16 +36,131 @@ class CrewStorage(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stderr)
         return result
 
-    def init(self, floor=0):
+    def init(self, floor=0, retained=None):
         self.crew("init", "--native-policy" if self.native else "--policy",
-                  self.policy, "--limit", NEED, "--min-free", str(floor))
+                  self.policy, "--limit", NEED, "--min-free", str(floor),
+                  *(["--retained", retained] if retained else []))
 
-    def worker(self, script, *args, options=(), code=0):
-        return self.crew("run", "--need", NEED, *options, "--", sys.executable,
+    def worker(self, script, *args, options=(), code=0, need=NEED):
+        return self.crew("run", "--need", need, *options, "--", sys.executable,
                          "-B", "-c", textwrap.dedent(script), *args, code=code)
 
     def events(self, result):
         return [json.loads(line) for line in result.stderr.splitlines()]
+
+    def test_retained_input_is_remeasured_and_never_owned(self):
+        retained = self.base / "kept"
+        retained.mkdir()
+        original = retained / "review"
+        original.write_bytes(b"k" * 700)
+        inode = original.stat()
+        os.link(original, retained / "alias")
+        other = self.base / "elsewhere"
+        other.write_bytes(b"s" * 500)
+        (retained / "reference").symlink_to(other)
+        self.init(retained=retained)
+        status = json.loads(self.crew("status").stdout)
+        self.assertEqual(status["used"][5], 700)
+        self.assertEqual(status["scratch"]["retained_bytes"], 700)
+        remaining = "1,1,0,0,0,3396"
+        self.worker("pass", need=remaining)
+        (retained / "extra").write_bytes(b"x")
+        blocked = self.worker("print('unexpected')", need=remaining, code=75)
+        self.assertEqual(blocked.stdout, "")
+        self.assertIn({"event": "blocked", "reasons": ["scratch"]}, self.events(blocked))
+        self.assertEqual(json.loads(self.crew("status").stdout)["used"][5], 701)
+        self.assertTrue(os.path.samestat(inode, original.stat()))
+        self.assertEqual(original.read_bytes(), b"k" * 700)
+        self.assertEqual(other.read_bytes(), b"s" * 500)
+        # Losing sight of a retained tree must not buy the worker more capacity.
+        moved = self.base / "moved"
+        retained.rename(moved)
+        self.worker("print('unexpected')", need="1,0,0,0,0,0", code=75)
+        self.assertEqual(json.loads(self.crew("status").stdout)["scratch"]["incomplete"],
+                         ["retained"])
+        self.assertEqual((moved / "review").read_bytes(), b"k" * 700)
+
+    def test_failed_worker_keeps_actual_bytes_and_original_exit_code(self):
+        self.init()
+        result = self.worker("""
+            from pathlib import Path
+            Path("inspect").write_bytes(b"details")
+            print(Path.cwd())
+            raise SystemExit(17)
+        """, code=17)
+        path = Path(result.stdout.strip()) / "inspect"
+        self.assertEqual(json.loads(self.crew("status").stdout)["used"], [0]*5 + [7])
+        self.worker("pass", need="1,1,0,0,0,4089")
+        self.assertEqual(path.read_bytes(), b"details")
+
+    def test_exit_sample_catches_output_even_after_a_zero_exit(self):
+        self.init()
+        result = self.worker("""
+            from pathlib import Path
+            print(Path.cwd(), flush=True)
+            Path("a").write_bytes(b"x"*500)
+            Path("b").write_bytes(b"y"*309)
+        """, need="1,1,0,0,0,600", code=125)
+        finish, = [e for e in self.events(result) if e["event"] == "finish"]
+        self.assertEqual(finish["result"], 125)
+        self.assertEqual(finish["scratch_peak_bytes"], 809)
+        self.assertEqual(finish["scratch_final_bytes"], 809)
+        self.assertEqual(json.loads(self.crew("status").stdout)["used"][5], 809)
+        self.assertEqual((Path(result.stdout.strip()) / "b").read_bytes(), b"y"*309)
+
+    def test_same_job_writers_check_combined_burst_before_creation(self):
+        self.init()
+        result = self.worker("""
+            import os, select, sys
+            from pathlib import Path
+            from multiprocessing import get_context
+            sys.path.insert(0, sys.argv[1])
+            from crew import write_scratch
+
+            assert os.environ["ALPINE_SCRATCH_BYTES"] == "600"
+            context = get_context("fork")
+            pending, ready = os.pipe()
+            wait, release = os.pipe()
+
+            def produce(name):
+                os.write(ready, b"+")
+                assert select.select([wait], [], [], 5)[0] and os.read(wait, 1) == b"!"
+                try:
+                    write_scratch(name, b"p"*400)
+                except BufferError:
+                    assert not Path(name).exists()
+                    sys.exit(42)
+
+            producers = [context.Process(target=produce, args=(n,)) for n in ("a", "b")]
+            for p in producers:
+                p.start()
+            for _ in producers:
+                assert select.select([pending], [], [], 5)[0] and os.read(pending, 1) == b"+"
+            os.write(release, b"!!")
+            for p in producers:
+                p.join(8)
+            assert sorted(p.exitcode for p in producers) == [0, 42]
+            winner, = [f for f in map(Path, ("a", "b")) if f.exists()]
+            assert winner.read_bytes() == b"p"*400
+            try:
+                write_scratch(winner.name, b"x")
+            except FileExistsError:
+                assert winner.read_bytes() == b"p"*400
+            else:
+                raise AssertionError("overwrote existing file")
+            for i in range(2):
+                temp = write_scratch("brief", b"t"*200)
+                try:
+                    write_scratch("overflow", b"x")
+                except BufferError:
+                    assert not Path("overflow").exists()
+                else:
+                    raise AssertionError("exceeded scratch limit")
+                temp.unlink()  # Only our just-created disposable burst.
+            print(os.getcwd())
+        """, CREW.parent, need="1,1,0,0,0,600")
+        self.assertFalse(Path(result.stdout.strip()).exists())
+        self.assertEqual(json.loads(self.crew("status").stdout)["used"], [0]*6)
 
     def test_impossible_floor_blocks_before_launch(self):
         self.init(shutil.disk_usage(self.base).total + 1)
@@ -121,7 +236,7 @@ class CrewStorage(unittest.TestCase):
             leaf.mkdir(parents=True)
             (root / "keep").write_text("retained")
             print(root)
-        """)
+        """, code=125)
         self.assertIn("retained", [e["event"] for e in self.events(result)])
         self.assertEqual((Path(result.stdout.strip()) / "keep").read_text(), "retained")
         self.worker("raise SystemExit(42)", code=75)
@@ -133,7 +248,7 @@ class CrewStorage(unittest.TestCase):
             Path(".crew-owner").rename("displaced")
             Path("work").write_text("keep")
             print(Path.cwd())
-        """)
+        """, code=125)
         self.assertIn("retained", [e["event"] for e in self.events(result)])
         self.assertEqual((Path(result.stdout.strip()) / "work").read_text(), "keep")
 
@@ -152,7 +267,12 @@ class CrewStorage(unittest.TestCase):
         marker.touch()
         protected = child / "work"
         protected.write_text("untouched")
-        with patch.object(crew, "mount_id", lambda p: 2 if Path(p) == child else 1):
+
+        def mount_id(path):
+            info = os.fstat(path) if isinstance(path, int) else path.stat()
+            return 2 if os.path.samestat(info, child.stat()) else 1
+
+        with patch.object(crew, "mount_id", mount_id):
             with self.assertRaisesRegex(ValueError, "nested mount"):
                 crew.remove_scratch(scratch, crew.identity(scratch), marker.stat().st_ino)
         self.assertEqual(protected.read_text(), "untouched")
@@ -168,7 +288,7 @@ class CrewStorage(unittest.TestCase):
             work.mkdir()
             (work / "note").write_text("keep")
             print(json.dumps([str(work), work.stat().st_ino]))
-        """, moved)
+        """, moved, code=125)
         name, inode = json.loads(result.stdout)
         replacement = Path(name)
         self.assertEqual(replacement.parent, self.root)

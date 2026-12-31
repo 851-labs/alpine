@@ -22,6 +22,7 @@ import crew_artifacts as artifacts
 FIELDS = ("cpu", "ram", "gpu", "vram", "shared", "scratch")
 ZERO = [0] * len(FIELDS)
 MAX = (1 << 63) - 1
+MAX_ENTRIES = 4096
 BRIDGE = Path(__file__).with_name("crew-policy.mjs").absolute()
 
 
@@ -51,15 +52,16 @@ def policy(module, *rows):
 
 
 @contextlib.contextmanager
-def gate(root):
+def gate(root, *, blocking=True):
     # Lock the directory itself. Never unlink a live mutex or use PID expiry.
     fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+        fcntl.flock(fd, flags)
         info = os.fstat(fd)
         if info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise ValueError("pool must be private to its owner (0700)")
-        yield
+        yield fd
     finally:
         os.close(fd)
 
@@ -76,13 +78,21 @@ def init(root, args):
     module = source.read_bytes()
     if policy(source if native else module, args.limit, args.reserve, ZERO, ZERO):
         raise ValueError("reserve exceeds limit")
+    retained = {}
+    if args.retained is not None:
+        path = args.retained.absolute()
+        if (path.resolve() != path or root.is_relative_to(path) or path.is_relative_to(root)):
+            raise ValueError("retained scratch must be separate from the pool and unlinked")
+        original = identity(path)
+        inventory(path, original)
+        retained = dict(retained=str(path), retained_id=original)
     root.mkdir(mode=0o700, exist_ok=True)
     with gate(root):
         if any(root.iterdir()):
             raise ValueError("initialize an empty pool only")
+        digest = artifacts.put(root / "objects", source, executable=native)
         config = dict(limit=args.limit, reserve=args.reserve, min_free=args.min_free,
-                      native=native, policy=artifacts.put(root / "objects", source,
-                                                         executable=native))
+                      native=native, policy=digest, **retained)
         if config["policy"] != hashlib.sha256(module).hexdigest():
             raise ValueError("policy changed during initialization")
         with (root / "pool.json").open("x") as out:
@@ -93,77 +103,135 @@ def mount_id(path):
     """Device IDs alone miss bind mounts on the same Linux filesystem."""
     if sys.platform != "linux":
         return None
-    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = path if isinstance(path, int) else os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for line in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
             if line.startswith("mnt_id:"):
                 return int(line.split()[1])
         raise ValueError("cannot verify scratch mount")
     finally:
-        os.close(fd)
+        if not isinstance(path, int):
+            os.close(fd)
 
 
 def identity(path):
-    s = path.lstat()
+    s = os.fstat(path) if isinstance(path, int) else path.lstat()
     if not stat.S_ISDIR(s.st_mode):
         raise ValueError("scratch directory was replaced")
     return [s.st_dev, s.st_ino, mount_id(path)]
 
 
-def remove_scratch(path, original, original_owner):
-    # Only new, private worker scratch qualifies. Bound traversal and never
-    # descend through symlinks or into another filesystem.
-    if not path.exists() and not path.is_symlink():
-        return
-    if identity(path) != original or path.is_mount() or not shutil.rmtree.avoids_symlink_attacks:
-        raise ValueError("refusing to remove unverified scratch")
-    if (path / ".crew-owner").lstat().st_ino != original_owner:
-        raise ValueError("scratch marker was replaced")
-    pending = [(path, 0)]
+def inventory(path, original, owner=None):
+    """Bound each walk. Count logical bytes once per regular inode in this tree."""
+    sizes = {}
     count = 0
-    while pending:
-        folder, depth = pending.pop()
-        with os.scandir(folder) as entries:
+
+    def visit(fd, depth):
+        nonlocal count
+        with os.scandir(fd) as entries:
             for entry in entries:
                 count += 1
-                if count > 4096 or depth >= 32:
-                    raise ValueError("scratch cleanup bound exceeded")
-                if entry.is_dir(follow_symlinks=False):
-                    if (entry.stat().st_dev != original[0] or os.path.ismount(entry.path)
-                            or mount_id(entry.path) != original[2]):
-                        raise ValueError("nested mount in scratch")
-                    pending.append((entry.path, depth + 1))
+                if count > MAX_ENTRIES or depth >= 32:
+                    raise ValueError("scratch traversal bound exceeded")
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode):
+                    sizes[info.st_dev, info.st_ino] = info.st_size
+                if stat.S_ISDIR(info.st_mode):
+                    child = os.open(entry.name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                    try:
+                        if info.st_dev != original[0] or mount_id(child) != original[2]:
+                            raise ValueError("nested mount in scratch")
+                        visit(child, depth + 1)
+                    finally:
+                        os.close(child)
+
+    with artifacts.directory(path) as fd:
+        if identity(fd) != original:
+            raise ValueError("scratch directory was replaced")
+        if owner is not None:
+            marker = os.stat(".crew-owner", dir_fd=fd, follow_symlinks=False)
+            if not stat.S_ISREG(marker.st_mode) or marker.st_ino != owner:
+                raise ValueError("scratch marker was replaced")
+        visit(fd, 0)
+    return sum(sizes.values()), count
+
+
+def remove_scratch(path, original, original_owner):
+    if path.is_mount() or not shutil.rmtree.avoids_symlink_attacks:
+        raise ValueError("refusing to remove unverified scratch")
+    inventory(path, original, original_owner)
     shutil.rmtree(path)
 
 
-def scan(root):
-    """Called under gate. The launcher and worker share one locked description."""
+def measure(scratch, record):
+    # A producer can rename or retire a temporary file during a walk.
+    for attempt in range(3):
+        try:
+            return inventory(scratch, record["identity"], record["owner"])
+        except FileNotFoundError:
+            if attempt == 2:
+                raise
+
+
+def scan(root, config, success=None):
+    """Under gate. Only the successful launcher's final scan can discard output."""
     active = 0
     used = ZERO.copy()
+    meter = dict(reserved_bytes=0, active_bytes=0, retained_bytes=0, incomplete=[])
+    if "retained" in config:
+        try:
+            size, _ = inventory(Path(config["retained"]), config["retained_id"])
+            meter["retained_bytes"] += size
+            used[5] += size
+        except (OSError, ValueError) as exc:
+            meter["incomplete"].append("retained")
+            emit("unmeasured", reason=str(exc))
     for path in root.glob("lease-*"):
         if not re.fullmatch(r"lease-[0-9a-f]{32}", path.name):
             continue
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd) as lease:
+        with os.fdopen(fd) as lease, contextlib.ExitStack() as locks:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError("invalid lease")
             record = json.load(lease)
+            need = record["need"]
+            scratch = root / ("work-" + path.name[6:])
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                # A producer can still hold the write lock after its parent
+                # closes the lease. Never wait on it under the pool gate.
+                locks.enter_context(gate(scratch, blocking=False))
+                live = False
             except BlockingIOError:
+                live = True
                 active += 1
-                for i, amount in enumerate(record["need"]):
+                meter["reserved_bytes"] += need[5]
+                for i, amount in enumerate(need):
                     used[i] += amount
-            else:
-                scratch = root / ("work-" + path.name[6:])
-                try:
+            except (OSError, ValueError) as exc:
+                meter["incomplete"].append(path.name)
+                emit("retained", lease=path.name, reason=str(exc))
+                continue
+            try:
+                size, entries = measure(scratch, record)
+                if live:
+                    meter["active_bytes"] += size
+                    used[5] += max(0, size - need[5])
+                elif (scratch == success and size <= need[5]) or (entries == 1 and size == 0):
                     remove_scratch(scratch, record["identity"], record["owner"])
-                except (OSError, ValueError) as exc:
-                    emit("retained", lease=path.name, reason=str(exc))
-                    used[5] += record["need"][5]
-                    continue
-                path.unlink()
-    return active, used
+                    path.unlink()
+                else:
+                    # Nonempty failed, orphaned or oversized work remains the owner's.
+                    meter["retained_bytes"] += size
+                    used[5] += size
+                    emit("retained", lease=path.name, measured_bytes=size,
+                         reason="worker output requires review")
+            except (OSError, ValueError) as exc:
+                meter["incomplete"].append(path.name)
+                emit("unmeasured" if live else "retained", lease=path.name, reason=str(exc))
+    if meter["incomplete"]:
+        used[5] = max(used[5], config["limit"][5])
+    return active, used, meter
 
 
 def claim(root, need):
@@ -180,10 +248,11 @@ def claim(root, need):
         # recreated under a recycled directory number.
         with (scratch / ".crew-owner").open("xb") as marker:
             owner = os.fstat(marker.fileno()).st_ino
-        json.dump(dict(need=need, identity=identity(scratch), owner=owner), lease)
+        record = dict(need=need, identity=identity(scratch), owner=owner)
+        json.dump(record, lease)
         lease.flush()
         draft.rename(root / ("lease-" + token))
-        return scratch, lease
+        return scratch, lease, record
     except BaseException:
         lease.close()
         raise
@@ -199,31 +268,67 @@ def limits(root, config):
     return bounds
 
 
-def acquire(root, config, args):
+def module_for(root, config):
     # Only an explicit native initialization can run an executable.
     pinned = artifacts.read_path(root / "objects", config["policy"])
-    module = pinned if config.get("native", False) else pinned.read_bytes()
+    return pinned if config.get("native", False) else pinned.read_bytes()
+
+
+def write_scratch(name, data):
+    """A cooperating producer can refuse a burst before creating its file."""
+    if (not isinstance(data, bytes) or not name or Path(name).name != name
+            or name in (".", "..", ".crew-owner")):
+        raise ValueError("expected one filename and a bytes payload")
+    scratch = Path(os.environ["ALPINE_SCRATCH"])
+    root = scratch.parent
+    if not re.fullmatch(r"work-[0-9a-f]{32}", scratch.name):
+        raise ValueError("expected a Crew worker")
+    # Serialize the complete measure / Blood decision / write across producers.
+    # This lock is per scratch directory, never the pool admission lock.
+    with gate(scratch) as fd:
+        record = json.loads((root / ("lease-" + scratch.name[5:])).read_text())
+        if identity(fd) != record["identity"]:
+            raise ValueError("worker scratch was replaced")
+        config = json.loads((root / "pool.json").read_text())
+        module = module_for(root, config)
+        size, count = measure(scratch, record)
+        limit = record["need"][5]
+        if count >= MAX_ENTRIES:
+            raise BufferError("scratch entry limit reached")
+        used, request = ZERO.copy(), ZERO.copy()
+        used[5], request[5] = size, len(data)
+        if size > MAX or policy(module, record["need"], ZERO, used, request):
+            raise BufferError(f"scratch has {size} bytes, requested {len(data)}, limit {limit}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open(name, flags, 0o600, dir_fd=fd), "wb") as out:
+            out.write(data)
+    return scratch / name
+
+
+def acquire(root, config, args):
+    module = module_for(root, config)
     deadline = time.monotonic() + args.wait
     previous = None
     cached = None
     reasons = None
     delay = .02
     while not cancelled:
-        # Only one policy runtime per pool, even when many processes arrive
-        # together. The lease gate remains available for exits and status.
         with gate(root / "objects"):
             with gate(root):
-                _, used = scan(root)
-                snapshot = (limits(root, config), used)
+                _, used, meter = scan(root, config)
+                snapshot = (limits(root, config), used, bool(meter["incomplete"]))
             if snapshot != cached:
-                bounds, used = cached = snapshot
-                reasons = policy(module, bounds, config["reserve"], used, args.need)
+                bounds, used, incomplete = cached = snapshot
+                if incomplete or used[5] > MAX:
+                    reasons = ["scratch"]
+                else:
+                    reasons = policy(module, bounds, config["reserve"], used, args.need)
             if not reasons:
                 with gate(root):
-                    # No other contender could claim. A worker may have
-                    # exited. Only a loss of disk headroom can invalidate
-                    # the decision, so re-sample it before publication.
-                    if limits(root, config)[5] >= snapshot[0][5]:
+                    # Retained and live bytes can change during policy evaluation.
+                    _, current, meter = scan(root, config)
+                    if (not meter["incomplete"] and current[5] <= used[5]
+                            and limits(root, config)[5] >= bounds[5]):
                         return claim(root, args.need)
                 reasons = ["scratch"]
                 cached = None
@@ -245,6 +350,43 @@ def cancel(signum, _frame):
     cancelled = signum
 
 
+def supervise(child, scratch, record):
+    limit = record["need"][5]
+    peak = 0
+    failure = None
+    while True:
+        code = child.poll()
+        try:
+            size, _ = measure(scratch, record)
+            peak = max(peak, size)
+            if size > limit and not failure:
+                failure = "overrun"
+                emit(failure, limit_bytes=limit, measured_bytes=size, scratch=scratch.name)
+        except (OSError, ValueError) as exc:
+            size = None
+            if not failure:
+                failure = "unmeasured"
+                emit(failure, reason=str(exc), scratch=scratch.name)
+        if code is not None:
+            result = 125 if failure else (128 - code if code < 0 else code)
+            emit("finish", code=code, result=result, scratch_peak_bytes=peak,
+                 scratch_final_bytes=size, scratch_limit_bytes=limit)
+            return result
+        if cancelled or failure:
+            # Keep the leader unreaped until escalation so a helper ignoring
+            # TERM cannot outlive it. Always sample again after shutdown.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, cancelled or signal.SIGTERM)
+                time.sleep(.35)
+                os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+        else:
+            try:
+                child.wait(timeout=.05)
+            except subprocess.TimeoutExpired:
+                pass
+
+
 def execute(root, config, args):
     if args.command[:1] == ["--"]:
         args.command.pop(0)
@@ -257,9 +399,11 @@ def execute(root, config, args):
     allocation = acquire(root, config, args)
     if not allocation:
         return 128 + cancelled if cancelled else 75
-    scratch, lease = allocation
+    scratch, lease, record = allocation
+    success = None
     try:
         env = dict(os.environ, ALPINE_SCRATCH=str(scratch), TMPDIR=str(scratch),
+                   ALPINE_SCRATCH_BYTES=str(args.need[5]),
                    TEMP=str(scratch), TMP=str(scratch), PWD=str(scratch))
         if args.read:
             env["ALPINE_ARTIFACT"] = str(artifacts.read_path(root / "objects", args.read))
@@ -269,26 +413,14 @@ def execute(root, config, args):
         child = subprocess.Popen(args.command, cwd=scratch, env=env,
                                  start_new_session=True, pass_fds=(lease.fileno(),))
         emit("start", pid=child.pid, need=args.need)
-        while child.poll() is None:
-            if cancelled:
-                # Do not reap the group leader until escalation. A helper
-                # ignoring TERM can outlive a parent that exits immediately.
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(child.pid, cancelled)
-                    time.sleep(.35)
-                    os.killpg(child.pid, signal.SIGKILL)
-                break
-            try:
-                child.wait(timeout=.1)
-            except subprocess.TimeoutExpired:
-                pass
-        code = child.wait()
-        emit("finish", code=code)
-        return 128 - code if code < 0 else code
+        result = supervise(child, scratch, record)
+        if result == 0 and not cancelled:
+            success = scratch
+        return result
     finally:
-        lease.close()
         with gate(root):
-            scan(root)
+            lease.close()
+            scan(root, config, success)
 
 
 class Parser(argparse.ArgumentParser):
@@ -307,6 +439,7 @@ def main():
     create.add_argument("--limit", type=vector, required=True)
     create.add_argument("--reserve", type=vector, default=ZERO)
     create.add_argument("--min-free", type=int, default=0, help="scratch volume floor in bytes")
+    create.add_argument("--retained", type=Path, help="also charge this read-only scratch tree")
     subs.add_parser("status")
     put = subs.add_parser("put")
     put.add_argument("source", type=Path)
@@ -327,8 +460,8 @@ def main():
     with gate(root):
         config = json.loads((root / "pool.json").read_text())
         if args.action == "status":
-            active, used = scan(root)
-            print(json.dumps(dict(active=active, used=used, **config)))
+            active, used, meter = scan(root, config)
+            print(json.dumps(dict(active=active, used=used, scratch=meter, **config)))
             return
     if args.action == "put":
         print(artifacts.put(root / "objects", args.source))

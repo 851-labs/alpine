@@ -29,6 +29,10 @@ work on the same scene.
   film edits. Use `make crew-native-test` for changes to the native policy
   or its Wasm boundary. Compare outputs before timings. Never run filler work or
   disguise contention as a performance result.
+- Count retained data alongside new work. Test private job limits even when
+  the pool fits. Report reservations, measured peaks and enforced limits
+  separately. Preserve failed output for owner review. A polling interval
+  cannot guarantee that short-lived files stay within budget.
 
 - Check `git status` first. Agree on shared names, units and interfaces. Commit
   only your files. Remove your own worktree with `git worktree remove PATH`
