@@ -1,0 +1,50 @@
+namespace race
+
+// Only the example owns the disruption schedule. Time is monotonic
+// nanoseconds. Queue on the server so every datagram counted as sent
+// actually crosses the socket, including reverse traffic later discarded.
+pub struct Transit { due:u64, serial:u64, bytes:Vec<u8>, full:u64 }
+pub struct Link {
+    pending:Vec<Transit> = [], count:u64=0, highest:u64=0
+    dropped:u64=0, reordered:u64=0
+}
+
+pub fn Link.schedule(mut link:Link,now:u64,salt:u64,outage:bool,move data:Vec<u8>,full:u64) {
+    link.count=link.count+1
+    let n=link.count+salt
+    if outage || n%7==0 {
+        link.dropped=link.dropped+1
+        return
+    }
+    let delay=[12u64,118u64,18u64,65u64,35u64]
+    link.pending.push(Transit{due:now+delay[n%5]*1000000,serial:link.count,bytes:move data,full})
+}
+
+pub fn Link.ready(mut link:Link,now:u64) -> Vec<Transit> {
+    let result:Vec<Transit> = []
+    if link.pending.is_empty() { return move result }
+    let old=move link.pending
+    link.pending=[]
+    for item in move old {
+        if item.due>now { link.pending.push(move item) }
+        else {
+            if item.serial<link.highest { link.reordered=link.reordered+1 }
+            link.highest=std.num.max(item.serial,link.highest)
+            result.push(move item)
+        }
+    }
+    move result
+}
+
+test "a later datagram overtakes an earlier one and outage drops never leak out" {
+    let l=Link{}
+    l.schedule(0,0,false,[1],7)
+    l.schedule(50000000,0,false,[2],8)
+    l.schedule(51000000,0,true,[3],9)
+    assert l.ready(67000000).is_empty()
+    let first=l.ready(68000000)
+    assert first.len()==1 && first[0].bytes[0]==2 && first[0].full==8
+    let last=l.ready(130000000)
+    assert last.len()==1 && last[0].bytes[0]==1
+    assert l.pending.is_empty() && l.dropped==1 && l.reordered==1
+}

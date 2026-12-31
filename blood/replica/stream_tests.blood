@@ -52,7 +52,7 @@ test "drop and reorder snapshots and feedback without rewinding" {
     assert s.feedback(stale.feedback)?
     assert !s.feedback(first.feedback)?
     assert !s.feedback(receipt.feedback)?
-    assert s.acknowledged==4
+    assert s.confirmed()==4
     matches(c,4,sample(4))?
 }
 
@@ -87,6 +87,7 @@ test "missing base requests full, ignores earlier ACK and repairs on next send" 
     matches(c,2,sample(20))?
     assert s.feedback(repair.feedback)?
     assert !s.feedback(delayed.feedback)?
+    assert s.confirmed()==0
     let full=s.send(4,sample(40))?
     assert full.base==0 && c.receive(full.bytes)?.applied
     matches(c,4,sample(40))?
@@ -150,7 +151,7 @@ test "wrong streams, truncated records, bad masks, overflows and extra bytes are
     assert bad_feedback(mut s,[2,1,3,2])
     assert bad_feedback(mut s,[3,2,2,2])
     assert bad_feedback(mut s,[2,1,2,2,0])
-    assert s.acknowledged==1
+    assert s.confirmed()==1
     matches(c,1,sample(4))?
     assert c.receive(b.bytes)?.applied
     matches(c,2,sample(77))?

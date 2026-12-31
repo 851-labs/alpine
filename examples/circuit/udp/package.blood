@@ -1,0 +1,5 @@
+Package {
+    name: "race"
+    entry: "race.main"
+    deps: [Dep { name: "circuit" },Dep { name: "replica" }]
+}

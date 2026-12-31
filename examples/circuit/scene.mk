@@ -18,3 +18,5 @@ replica-test:
 .PHONY: replication-budget
 replication-budget: $(circuit)
 	$(circuit) budget
+
+include examples/circuit/udp/udp.mk

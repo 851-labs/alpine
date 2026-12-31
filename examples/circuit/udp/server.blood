@@ -1,0 +1,103 @@
+namespace race
+
+pub struct Peer {
+    addr:std.sys.SocketAddr, sender:replica.Sender
+    down:Link=Link{}, up:Link=Link{}
+    recovery_ns:u64=0, finish_ns:u64=0
+}
+
+@derive(std.Json)
+pub struct Live {
+    transport:str="udp-loopback", server_pid:u32, client_pids:Vec<u32> = []
+    clients:u64=12, hz:u64=20, ticks:u64=160, elapsed_ms:u64=0
+    snapshots_sent:u64=0, snapshot_bytes:u64=0, full_bytes_same_deliveries:u64=0
+    feedback_bytes:u64=0, stop_bytes:u64=0
+    down_bytes_per_second_per_client:u64=0, up_bytes_per_second_per_client:u64=0
+    dropped_before_send:u64=0, feedback_dropped_after_receive:u64=0
+    reordered_before_send:u64=0, reordered_feedback:u64=0
+    outage_ticks:u64=40, worst_recovery_ack_ms:u64=0, worst_finish_ack_ms:u64=0
+    verified_views:u64=0, rival_checks:u64=0, stale:u64=0, repair_requests:u64=0
+    converged:u64=0
+}
+
+priv fn collect(fd:std.os.Fd,mut peers:Vec<Peer>,mut stats:Live)
+    needs { std.sys.Net } fails { std.sys.IoError } {
+    for i in 0..128 {
+        if poll(fd)? is .Some(msg) {
+            for j in 0..peers.len() {
+                if peers[j].addr==msg.addr {
+                    stats.feedback_bytes=stats.feedback_bytes+msg.bytes.len()
+                    peers[j].up.schedule(std.perf.now_ns(),j+17,false,move msg.bytes,0)
+                    break
+                }
+            }
+        } else { break }
+    }
+}
+
+priv fn Peer.flush(mut p:Peer,fd:std.os.Fd,now:u64,resume:u64,finish:u64,mut stats:Live)
+    needs { std.sys.Net } fails { std.sys.IoError,replica.Fault } {
+    for msg in p.down.ready(now) {
+        let n=transmit(fd,p.addr,msg.bytes)?
+        stats.snapshot_bytes=stats.snapshot_bytes+n
+        stats.full_bytes_same_deliveries=stats.full_bytes_same_deliveries+msg.full
+        stats.snapshots_sent=stats.snapshots_sent+1
+    }
+    for msg in p.up.ready(now) {
+        if p.sender.feedback(msg.bytes)? {
+            let seq=p.sender.confirmed()
+            if seq>=81 && p.recovery_ns==0 { p.recovery_ns=now-resume }
+            if seq>=140 && p.finish_ns==0 { p.finish_ns=now-finish }
+        }
+    }
+}
+
+pub fn serve(fd:std.os.Fd,mut peers:Vec<Peer>,mut stats:Live)
+    needs { std.sys.Clock,std.sys.Net } fails { std.sys.IoError,replica.Fault } {
+    let start=std.perf.now_ns()
+    let next=start
+    let resume=0u64
+    let finish=0u64
+    let seq=1u64
+    let period=1000000000/stats.hz
+    // 40 moving ticks, a 40-send blackout, then 60 ticks to the finish.
+    // Keep sending the final state through the impaired path for 20 ticks.
+    loop {
+        collect(fd,mut peers,mut stats)?
+        let now=std.perf.now_ns()
+        for i in 0..peers.len() { peers[i].flush(fd,now,resume,finish,mut stats)? }
+        if seq<=stats.ticks && now>=next {
+            if seq==81 { resume=now }
+            if seq==140 { finish=now }
+            for i in 0..peers.len() {
+                let rows=circuit.project(std.num.min(seq,140u64),(i+1).to_u32(),0)
+                let packet=peers[i].sender.send(seq,move rows)?
+                if seq==81 { replica.require(packet.base==0,"expected fresh snapshot after outage")? }
+                peers[i].down.schedule(now,i+1,seq>40 && seq<=80,move packet.bytes,packet.full_bytes)
+            }
+            seq=seq+1
+            next=next+period
+        }
+        if seq>stats.ticks && now>=next+350000000 { break }
+        pause()
+    }
+    stats.elapsed_ms=(std.perf.now_ns()-start)/1000000
+    for i in 0..peers.len() {
+        let p=peers[i]
+        let seat=i+1
+        replica.require(p.recovery_ns>0 && p.finish_ns>0,"seat $seat missing ACK after outage or finish")?
+        replica.require(p.down.pending.is_empty() && p.up.pending.is_empty(),"seat $seat link undrained")?
+        stats.worst_recovery_ack_ms=std.num.max(stats.worst_recovery_ack_ms,(p.recovery_ns+999999)/1000000)
+        stats.worst_finish_ack_ms=std.num.max(stats.worst_finish_ack_ms,(p.finish_ns+999999)/1000000)
+        stats.dropped_before_send=stats.dropped_before_send+p.down.dropped
+        stats.feedback_dropped_after_receive=stats.feedback_dropped_after_receive+p.up.dropped
+        stats.reordered_before_send=stats.reordered_before_send+p.down.reordered
+        stats.reordered_feedback=stats.reordered_feedback+p.up.reordered
+        stats.stop_bytes=stats.stop_bytes+transmit(fd,p.addr,[0])?
+    }
+    let exposure=stats.clients*stats.elapsed_ms
+    stats.down_bytes_per_second_per_client=stats.snapshot_bytes*1000/exposure
+    stats.up_bytes_per_second_per_client=stats.feedback_bytes*1000/exposure
+    replica.require(stats.reordered_before_send>0 && stats.reordered_feedback>0,"no overtaking")?
+    replica.require(stats.snapshot_bytes+stats.feedback_bytes<stats.full_bytes_same_deliveries,"no payload saving")?
+}

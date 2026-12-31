@@ -20,6 +20,8 @@ Run `make multiplayer-latency` for a second three-process scenario with real tim
 
 ## Use an existing transport
 
+Run `make replication-live` for [one UDP server and twelve client processes](live.md), including measured recovery after a blackout. The socket adapter lives entirely in the example.
+
 [Replicate a filtered view per player](replication.md) with the independent Blood `replica` package. Run `make replication` for a deterministic 12-player trial with dropped, duplicated and reordered datagrams. Keep Arena’s `net.serve` for the built-in TCP path.
 
 ## Integrate your game

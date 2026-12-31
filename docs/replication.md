@@ -1,5 +1,8 @@
 # Replicate a game over your transport
 
+For actual sockets, run `make replication-live` to [measure twelve client
+processes over loopback UDP](live.md). For a deterministic simulation use
+
 ```sh
 make replication
 ```

@@ -1,0 +1,99 @@
+namespace race
+
+// Pipes are for launch metadata and the final test verdict only.
+priv fn line(mut child:std.sys.IoChild) -> str needs { std.sys.Process }
+    fails { std.sys.IoError,replica.Fault } {
+    let bytes=std.bytes.Bytes.new()
+    while bytes.len()<2048 {
+        let n=child.read_stdout_within(mut bytes,5000000000)?
+        replica.require(n>0,"client exited before report")?
+        if bytes.byte(bytes.len()-1)==10 {
+            let value=bytes.to_str() catch { _ => fail replica.Fault.Invalid("bad client encoding") }
+            return value.trim().clone()
+        }
+    }
+    fail .Invalid("long client report")
+}
+
+priv fn close_all(move children:Vec<std.sys.IoChild>) needs { std.sys.Process } {
+    for child in move children { std.sys.IoChild.abort(move child) }
+}
+
+priv fn launch() -> Live needs { std.sys.Process,std.sys.Net,std.sys.Clock }
+    fails { replica.Fault,std.sys.IoError } {
+    let exe=std.sys.Process.self_path()?
+    let fd=socket()?
+    defer std.sys.Net.close_quiet(move fd)
+    let port=std.sys.Net.local_port(fd)?
+    let stats=Live{server_pid:std.sys.Process.pid()}
+    let peers:Vec<Peer> = []
+    let children:Vec<std.sys.IoChild> = []
+    defer close_all(move children)
+    for i in 0..stats.clients {
+        let seat=i+1
+        let cmd=std.sys.command(exe)
+        cmd.args=["client","$port","$seat"]
+        cmd.timeout_ns=35000000000
+        children.push(std.sys.spawn_io(cmd,std.sys.SpawnOptions{stdin:.Null,stdout:.Capture,stderr:.Inherit,
+                                                              own_group:true,reset_sigpipe:true})?)
+    }
+    for i in 0..stats.clients {
+        let value=line(mut children[i])?
+        let r=std.json.decode<Ready>(value) catch { _ => fail replica.Fault.Invalid("invalid readiness") }
+        replica.require(r.seat.to_u64()==i+1 && r.port!=0 && r.pid!=stats.server_pid &&
+                        !stats.client_pids.contains(r.pid),"expected distinct client processes")?
+        stats.client_pids.push(r.pid)
+        let addr=local(r.port)?
+        for peer in peers { replica.require(peer.addr!=addr,"duplicate endpoint")? }
+        let route=replica.Route{viewer:r.seat,session:1}
+        peers.push(Peer{addr,sender:route.sender()?})
+    }
+    serve(fd,mut peers,mut stats)?
+    let received=0u64
+    let feedback=0u64
+    while children.len()>0 {
+        let seat=children.len()
+        let value=line(mut children[seat-1])?
+        let r=std.json.decode<ResultCard>(value) catch { _ => fail replica.Fault.Invalid("bad result $seat") }
+        let child=children.pop() catch { _ => fail replica.Fault.Invalid("missing child") }
+        let status=std.sys.IoChild.wait(move child)?
+        replica.require(status==std.sys.Exit.Code(0) && r.seat.to_u64()==seat && r.last>=140 &&
+                        r.recovered_full && r.checked_rivals>0,"failed client $seat")?
+        stats.converged=stats.converged+1
+        stats.verified_views=stats.verified_views+r.applied
+        stats.rival_checks=stats.rival_checks+r.checked_rivals
+        stats.stale=stats.stale+r.stale
+        stats.repair_requests=stats.repair_requests+r.requests
+        received=received+r.received
+        feedback=feedback+r.feedback
+    }
+    replica.require(received==stats.snapshot_bytes && feedback==stats.feedback_bytes,"unexpected socket loss")?
+    replica.require(stats.stale>0 && stats.repair_requests>0,"missing reordering or cache repair")?
+    stats
+}
+
+priv fn run(args:[str]) needs { std.sys.Process,std.sys.Net,std.sys.Clock,std.sys.Stdio }
+    fails { replica.Fault,std.sys.IoError } {
+    if args.len()==0 {
+        std.sys.Stdio.write_out(std.json.encode(launch()?))?
+        std.sys.Stdio.write_out("\n")?
+        return
+    }
+    replica.require(args.len()==3 && args[0]=="client","run race without arguments")?
+    let port=std.num.parse_u64(args[1]) catch { _ => fail replica.Fault.Invalid("invalid port") }
+    let seat=std.num.parse_u64(args[2]) catch { _ => fail replica.Fault.Invalid("invalid seat") }
+    replica.require(port>0 && port<=65535 && seat>0 && seat<=12,"invalid client arguments")?
+    client(port.to_u16(),seat.to_u32())?
+}
+
+pub fn main() fails { std.sys.IoError,replica.Fault } {
+    provide { std.sys.Host } {
+        run(std.os.args()) catch {
+            replica.Fault.Invalid {reason} => {
+                std.sys.Stdio.eprintln(reason)
+                std.sys.Process.exit(1)
+            }
+            _ => ?
+        }
+    }
+}

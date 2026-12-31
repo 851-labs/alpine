@@ -12,6 +12,8 @@ With GNU Make 4.3+, Bash and Blood 0.0.25, this starts a headless authoritative 
 
 [Host a private playtest](docs/hosting.md) locally or on a Linux server. To try turn-based rules on the same server library, [play a sealed-bid auction](examples/auction/README.md).
 
+Run `make replication-live` to [launch a UDP server and twelve separate clients](docs/live.md) on loopback. It measures payload bytes and recovery after a two-second interruption.
+
 Run `make replication` to [measure 12-player snapshot traffic](docs/replication.md) on a simulated lossy link. The standalone Blood package accepts a separate visible state for each player and returns bytes for your game’s transport.
 
 For a native game with its own transport, run `make native-client` to [test persistent per-client prediction handles](docs/native-client.md). The Blood library retains commands and stages corrections while the host supplies the game rule.

@@ -1,0 +1,110 @@
+namespace race
+
+pub fn local(port:u16) -> std.sys.SocketAddr fails { replica.Fault } {
+    std.sys.SocketAddr.parse("127.0.0.1:$port") catch { _ => fail .Invalid("bad address") }
+}
+
+pub fn socket() -> std.os.Fd needs { std.sys.Net } fails { replica.Fault,std.sys.IoError } {
+    let fd=std.sys.Net.socket(.V4,.Datagram)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.bind(fd,local(0)?)?
+    std.sys.Net.set_nonblocking(fd,true)?
+    move fd
+}
+
+pub struct Message { addr:std.sys.SocketAddr, bytes:Vec<u8> }
+
+pub fn poll(fd:std.os.Fd) -> Option<Message> needs { std.sys.Net } fails { std.sys.IoError } {
+    let bytes=std.bytes.Bytes.new()
+    let packet=std.sys.Net.recv_from(fd,mut bytes,1200) catch {
+        std.sys.IoError {kind,path} => {
+            if kind==std.sys.IoKind.WouldBlock { return .None }
+            fail std.sys.IoError{kind,path:path.clone()}
+        }
+    }
+    .Some(Message{addr:packet.addr,bytes:bytes.into_vec()})
+}
+
+pub fn transmit(fd:std.os.Fd,addr:std.sys.SocketAddr,bytes:[u8]) -> u64
+    needs { std.sys.Net } fails { replica.Fault,std.sys.IoError } {
+    let n=std.sys.Net.send_to(fd,addr,bytes)?
+    replica.require(n==bytes.len(),"incomplete datagram")?
+    n
+}
+
+pub fn pause() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(2)) }
+
+@derive(std.Json)
+pub struct Ready { pid:u32, seat:u32, port:u16 }
+
+@derive(std.Json)
+pub struct ResultCard {
+    seat:u32, received:u64=0, feedback:u64=0, applied:u64=0, stale:u64=0
+    requests:u64=0, checked_rivals:u64=0, last:u64=0, recovered_full:bool=false
+}
+
+// The client uses the analytic race as an oracle only after decoding.
+// No oracle data goes into the receiver or its feedback.
+priv fn verify(mut report:ResultCard,frame:replica.Frame) fails { replica.Fault } {
+    let seat=report.seat
+    let seq=frame.seq
+    let expected=circuit.project(std.num.min(seq,140u64),seat,0)
+    replica.require(seq>report.last && frame.rows.len()==expected.len(),"seat $seat seq $seq order or visibility")?
+    let own=false
+    for i in 0..expected.len() {
+        let row=frame.rows[i]
+        replica.require(row==expected[i],"seat $seat seq $seq divergent row $i")?
+        if row.id==seat {
+            replica.require(row.fields.len()==5,"seat $seat missing private energy at $seq")?
+            own=true
+        } else if row.id<=12 {
+            replica.require(row.fields.len()==4,"seat $seat leaked energy at $seq")?
+            report.checked_rivals=report.checked_rivals+1
+        }
+    }
+    replica.require(own,"seat $seat lost owner at $seq")?
+    report.last=seq
+    report.applied=report.applied+1
+}
+
+pub fn client(port:u16,seat:u32)
+    needs { std.sys.Net,std.sys.Process,std.sys.Stdio,std.sys.Clock }
+    fails { replica.Fault,std.sys.IoError } {
+    let server=local(port)?
+    let fd=socket()?
+    defer std.sys.Net.close_quiet(move fd)
+    let ready=Ready{seat,pid:std.sys.Process.pid(),port:std.sys.Net.local_port(fd)?}
+    let receiver=replica.Route{viewer:seat,session:1}.receiver()?
+    std.sys.Stdio.write_out(std.json.encode(ready))?
+    std.sys.Stdio.write_out("\n")?
+    let report=ResultCard{seat}
+    let start=std.perf.now_ns()
+    let trimmed=false
+    while std.perf.now_ns()-start<30000000000 {
+        if poll(fd)? is .Some(packet) {
+            if packet.addr!=server { continue }
+            if packet.bytes.len()==1 && packet.bytes[0]==0 {
+                replica.require(report.last>=140 && report.recovered_full && report.checked_rivals>0,
+                                "seat $seat incomplete at ${report.last}")?
+                std.sys.Stdio.write_out(std.json.encode(report))?
+                std.sys.Stdio.write_out("\n")?
+                return
+            }
+            report.received=report.received+packet.bytes.len()
+            let receipt=receiver.receive(packet.bytes)?
+            if receipt.applied {
+                let frame=receiver.view()?
+                if report.last<=40 && frame.seq>=81 { report.recovered_full=true }
+                verify(mut report,frame)?
+                if !trimmed && frame.seq>=104 {
+                    receiver.trim()
+                    trimmed=true
+                }
+            } else if receipt.need_full {
+                report.requests=report.requests+1
+            } else { report.stale=report.stale+1 }
+            report.feedback=report.feedback+transmit(fd,server,receipt.feedback)?
+        } else { pause() }
+    }
+    fail .Invalid("seat $seat timed out waiting for server")
+}

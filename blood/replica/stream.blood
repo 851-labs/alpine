@@ -135,3 +135,7 @@ pub fn Receiver.view(c:Receiver) -> Frame fails { Fault } {
     require(c.history.len()>0,"no snapshot yet")?
     c.history[c.history.len()-1].clone()
 }
+
+// Newest acknowledged projection selected by feedback. It may have aged
+// out of the local history. Zero means no selection or a repair request.
+pub fn Sender.confirmed(s:Sender) -> u64 { s.acknowledged }
