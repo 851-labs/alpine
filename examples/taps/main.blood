@@ -1,0 +1,37 @@
+namespace taps
+
+// A short dry impact, synthesized from a fixed sequence of noise samples.
+priv fn impact() -> Vec<u8> {
+    let samples=Vec.with_capacity<u8>(4096)
+    let seed=137u64
+    let previous=0i64
+    for i in 0..2048 {
+        seed=(seed*48271)%2147483647
+        let noise=(seed%65536).to_i64()-32768
+        previous=(previous*3+noise)/4
+        let tail=2048-i.to_i64()
+        let value=previous*tail*tail/4194304
+        let bits=if value<0 { value+65536 } else { value }
+        samples.push((bits%256).to_u8())
+        samples.push((bits/256).to_u8())
+    }
+    move samples
+}
+
+pub fn main() fails { std.sys.IoError,audio.Invalid } {
+    provide { std.sys.Host } {
+        let mix=audio.mixer(3)?
+        let click=mix.add(impact())?
+        let block=Vec.filled<u8>(3200,0)
+        for tick in 0..60 {
+            if tick==5 { assert mix.play(click,0,32768,0) }
+            if tick==23 {
+                assert mix.play(click,0,16384,16384)
+                assert mix.play(click,1200,8192,8192)
+            }
+            if tick==44 { assert mix.play(click,0,0,32768) }
+            assert mix.render(mut block)
+            std.sys.Stdio.write_out(block)?
+        }
+    }
+}

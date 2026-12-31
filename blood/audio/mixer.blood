@@ -1,0 +1,96 @@
+namespace audio
+
+pub struct Invalid { reason:str }
+
+@derive(Copy)
+pub struct Voice {
+    cursor:u64=0, end:u64=0, delay:u64=0, left:u32=0, right:u32=0
+}
+@derive(Copy)
+pub struct Clip { start:u64, end:u64 }
+
+pub struct Mixer {
+    samples:Vec<i32> = []
+    clips:Vec<Clip> = []
+    voices:Vec<Voice> = []
+}
+
+pub fn mixer(capacity:u64) -> Mixer fails { Invalid } {
+    if capacity==0 || capacity>256 { fail Invalid{reason:"expected 1 to 256 voices"} }
+    let m=Mixer{}
+    for i in 0..capacity { m.voices.push(Voice{}) }
+    move m
+}
+
+// Decode once. Offsets in running voices survive bank growth.
+pub fn Mixer.add(mut m:Mixer,mono:[u8]) -> u64 fails { Invalid } {
+    if mono.len()==0 || mono.len()%2!=0 { fail Invalid{reason:"expected whole mono s16le samples"} }
+    let start=m.samples.len()
+    for i in 0..(mono.len()/2) {
+        let bits=mono[i*2].to_i32()+256*mono[i*2+1].to_i32()
+        m.samples.push(if bits>=32768 { bits-65536 } else { bits })
+    }
+    let id=m.clips.len()
+    m.clips.push(Clip{start,end:m.samples.len()})
+    id
+}
+
+// Reserve one slot, including during the delay. Saturation is explicit.
+// Delay counts stereo frames from the next unrendered frame.
+pub fn Mixer.play(mut m:Mixer,id:u64,delay:u64,left:u32,right:u32) -> bool {
+    if id>=m.clips.len() || left>32768 || right>32768 { return false }
+    let clip=m.clips[id]
+    for i in 0..m.voices.len() {
+        if m.voices[i].cursor==m.voices[i].end {
+            m.voices[i]=Voice{cursor:clip.start,end:clip.end,delay,left,right}
+            return true
+        }
+    }
+    false
+}
+
+pub fn Mixer.stop_all(mut m:Mixer) {
+    for i in 0..m.voices.len() { m.voices[i]=Voice{} }
+}
+
+priv fn write_sample(mut out:[u8],at:u64,sum:i64) {
+    let value=std.num.clamp(sum/32768,-32768,32767)
+    let bits=if value<0 { value+65536 } else { value }
+    out[at]=(bits%256).to_u8()
+    out[at+1]=(bits/256).to_u8()
+}
+
+// Accumulate full precision, round toward zero and clamp once per channel.
+// A partial frame refuses the whole request before any cursor advances.
+pub fn Mixer.render(mut m:Mixer,mut out:[u8]) -> bool {
+    if out.len()%4!=0 { return false }
+    for i in 0..(out.len()/4) {
+        let left=0i64
+        let right=0i64
+        for j in 0..m.voices.len() {
+            let voice=m.voices[j]
+            if voice.cursor==voice.end { continue }
+            if voice.delay>0 {
+                m.voices[j].delay=voice.delay-1
+                continue
+            }
+            let sample=m.samples[voice.cursor].to_i64()
+            left=left+sample*voice.left.to_i64()
+            right=right+sample*voice.right.to_i64()
+            m.voices[j].cursor=voice.cursor+1
+        }
+        write_sample(mut out,i*4,left)
+        write_sample(mut out,i*4+2,right)
+    }
+    true
+}
+
+// Exact frame count for a zero-based fixed step, even across nonintegral
+// ratios or a long-running clock. Only the fractional phase is multiplied.
+pub fn frames(step:u64,rate:u32,hz:u32) -> u64 fails { Invalid } {
+    if rate==0 || hz==0 { fail Invalid{reason:"sample rate and tick rate must be positive"} }
+    let t=hz.to_u64()
+    let r=rate.to_u64()
+    let phase=step%t
+    ((phase+1)*r)/t-(phase*r)/t
+}

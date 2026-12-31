@@ -65,6 +65,7 @@ for native dependencies. Pick the checks that cover your change.
 | Skinning, seams or motion | `make piper` and `make piper-section` |
 | [Metal frame data](docs/metal.md) | `make pennant-test pennant` for CPU checks, then `make pennant-metal` on an isolated Mac for GPU readback |
 | [Streaming shadow and lit passes](docs/runner.md#stream-two-passes) | `make runner-test runner-ground` on CPU. Use `make runner-ground-metal` for the separate two-pass hardware check |
+| [Gameplay sound effects](docs/audio.md) | `make taps-test taps` for mixer tests and a one-second stereo PCM fixture |
 | [Directional light projection and moving casters](docs/camera.md#sharing-a-light-projection) | `make runner-test runner-light` for the CPU reference and four captures |
 | [Indexed draw lists and frame slots](docs/runner.md#stream-indexed-sections) | `make runner-test runner-stream` for CPU checks. Use `make runner-stream-metal` for the separate three-slot hardware check |
 | [Packed character skinning](docs/runner.md) | `make runner-test runner` for CPU conformance or `make runner-cycle` for all 24 frames. Use `make runner-metal` for four GPU captures and a fifth draw with modified inputs on an isolated Mac |

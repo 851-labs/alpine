@@ -1,0 +1,76 @@
+namespace audio
+
+test "delayed voice survives bank growth and a short destination" {
+    let mix=mixer(1)?
+    let id=mix.add([255,127,0,128])?
+    assert mix.play(id,1,32768,16384)
+    let other=mix.add([1,0])?
+    assert !mix.play(other,0,1,1)
+    let bad:[u8;3]=[7,7,7]
+    assert !mix.render(mut bad) && bad[0]==7 && bad[2]==7
+    let bytes=Vec.filled<u8>(16,99)
+    assert mix.render(mut bytes)
+    let expected:[u8;16]=[0,0,0,0,255,127,255,63,0,128,0,192,0,0,0,0]
+    for i in 0..16 { assert bytes[i]==expected[i] }
+    assert mix.play(other,0,32768,0)
+    mix.stop_all()
+    assert mix.render(mut bytes)
+    for x in bytes { assert x==0 }
+}
+
+test "accumulate before saturation and before rounding" {
+    let mix=mixer(3)?
+    let a=mix.add([255,127,0,128,255,255])?
+    let b=mix.add([0,128,255,127,0,0])?
+    assert mix.play(a,0,32768,32768) && mix.play(a,0,32768,32768)
+    assert mix.play(b,0,32768,0)
+    let samples=Vec.filled<u8>(12,0)
+    assert mix.render(mut samples)
+    let expected:[u8;12]=[254,127,255,127,0,128,0,128,254,255,254,255]
+    for i in 0..12 { assert samples[i]==expected[i] }
+    let c=mix.add([255,255])?
+    assert mix.play(c,0,16384,16384) && mix.play(c,0,16384,0)
+    assert mix.render(mut samples)
+    assert samples[0]==255 && samples[1]==255 && samples[2]==0 && samples[3]==0
+}
+
+test "callback boundaries leave the stream identical" {
+    let mix=mixer(2)?
+    let cue=mix.add([133,91,55,231,200,125,0,254])?
+    let all=Vec.filled<u8>(32,0)
+    let part=Vec.filled<u8>(8,0)
+    for pass in 0..2 {
+        assert mix.play(cue,0,30000,12000) && mix.play(cue,3,1000,22000)
+        if pass==0 { assert mix.render(mut all) }
+        else {
+            for block in 0..4 {
+                assert mix.render(mut part)
+                for i in 0..8 { assert part[i]==all[8*block+i] }
+            }
+        }
+    }
+}
+
+test "reject malformed clips, unknown sounds and invalid volumes without consuming capacity" {
+    let mix=mixer(1)?
+    let bad=try {
+        let index=mix.add([42])?
+        false
+    } catch { Invalid {..} => true }
+    assert bad
+    let id=mix.add([0,0])?
+    assert id==0 && !mix.play(1,0,1,1) && !mix.play(id,0,32769,0) && !mix.play(id,0,1,32769)
+    assert mix.play(id,0,32768,32768)
+}
+
+test "a fractional step clock preserves all samples across a second" {
+    let total=0u64
+    for tick in 0..60 { total=total+frames(tick,22050,60)? }
+    assert total==22050
+    assert frames(18446744073709551615,48000,60)?==800
+    let bad=try {
+        let n=frames(2,44100,0)?
+        false
+    } catch { Invalid {..} => true }
+    assert bad
+}
