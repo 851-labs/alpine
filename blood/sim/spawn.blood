@@ -1,0 +1,37 @@
+namespace sim
+
+@derive(Copy,std.Eq)
+pub struct SpawnSite { id:u64, x:i32, y:i32 }
+
+@derive(Copy)
+pub struct SpawnDisc { x:i32, y:i32, radius:u16 }
+
+priv fn spawn_blocked(site:SpawnSite,radius:u16,occupied:[SpawnDisc]) -> bool {
+    for disc in occupied {
+        let reach=radius.to_i64()+disc.radius.to_i64()
+        let dx=site.x.to_i64()-disc.x.to_i64()
+        let dy=site.y.to_i64()-disc.y.to_i64()
+        // Bound both differences before squaring even at opposite i32 limits.
+        if dx<= -reach || dx>=reach || dy<= -reach || dy>=reach { continue }
+        if dx*dx+dy*dy<reach*reach { return true }
+    }
+    false
+}
+
+// Supply unique stable IDs. None vetoes a site. Higher scores win, then lower IDs.
+pub fn choose_spawn(sites:[SpawnSite],radius:u16,occupied:[SpawnDisc],
+    score:(SpawnSite) -> Option<i64>) -> Option<SpawnSite> {
+    let best:Option<SpawnSite> = .None
+    let best_score:i64=0
+    for site in sites {
+        if score(site) is .Some(value) {
+            if best is .Some(previous) {
+                if value<best_score || (value==best_score && site.id>=previous.id) { continue }
+            }
+            if spawn_blocked(site,radius,occupied) { continue }
+            best=.Some(site)
+            best_score=value
+        }
+    }
+    best
+}

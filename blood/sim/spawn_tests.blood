@@ -1,0 +1,48 @@
+namespace sim
+
+priv fn dock_score(site:SpawnSite) -> Option<i64> {
+    if site.id==1 { return .None }
+    if site.id==9 { return .Some(20) }
+    if site.id==0 { return .Some(-8) }
+    .Some(-3)
+}
+
+priv fn dock_wave(sites:[SpawnSite]) {
+    let occupied:Vec<SpawnDisc> = [SpawnDisc{x:0,y:0,radius:3}]
+    // The first courier reserves dock 4, also covering nearby dock 5.
+    let first=choose_spawn(sites,2,occupied,dock_score)
+    assert first==Option.Some(SpawnSite{id:4,x:3,y:4})
+    if first is .Some(a) { occupied.push(SpawnDisc{x:a.x,y:a.y,radius:2}) }
+    let second=choose_spawn(sites,2,occupied,dock_score)
+    assert second==Option.Some(SpawnSite{id:0,x:-8,y:0})
+    if second is .Some(b) { occupied.push(SpawnDisc{x:b.x,y:b.y,radius:2}) }
+    assert choose_spawn(sites,2,occupied,dock_score) is .None
+    // Next tick the resident departs, freeing the preferred dock.
+    occupied[0]=SpawnDisc{x:30,y:0,radius:3}
+    assert choose_spawn(sites,2,occupied,dock_score)==Option.Some(SpawnSite{id:9,x:-2,y:2})
+}
+
+test "three couriers respawn in the same sequence with reversed dock order" {
+    let closed=SpawnSite{id:1,x:12,y:0}
+    let preferred=SpawnSite{id:9,x:-2,y:2}
+    let tangent=SpawnSite{id:4,x:3,y:4}
+    let nearby=SpawnSite{id:5,x:5,y:4}
+    let fallback=SpawnSite{id:0,x:-8,y:0}
+    dock_wave([closed,preferred,tangent,nearby,fallback])
+    dock_wave([fallback,nearby,tangent,preferred,closed])
+}
+
+test "empty, vetoed and occupied sites have no winner" {
+    assert choose_spawn([],2,[],dock_score) is .None
+    assert choose_spawn([SpawnSite{id:1,x:0,y:0}],2,[],dock_score) is .None
+    let sites=[SpawnSite{id:4,x:3,y:3}]
+    assert choose_spawn(sites,2,[SpawnDisc{x:0,y:0,radius:3}],dock_score) is .None
+}
+
+test "large coordinates and radii preserve exact clearance" {
+    let site=SpawnSite{id:0,x:2147483647,y:0}
+    let far=SpawnDisc{x:-2147483647,y:0,radius:65535}
+    let near=SpawnDisc{x:2147352578,y:0,radius:65535}
+    assert choose_spawn([site],65535,[far],dock_score)==Option.Some(site)
+    assert choose_spawn([site],65535,[far,near],dock_score) is .None
+}

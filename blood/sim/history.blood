@@ -73,3 +73,19 @@ pub fn History.correct<S:Copy,I:Copy>(mut h:History<S,I>,tick:u64,replacement:I,
     h.current=state
     true
 }
+
+// A snapshot at t replaces all effects through t. The command at t still
+// advances from t to t+1. Stage the entire suffix before retiring any input.
+pub fn History.rebase<S:Copy,I:Copy>(mut h:History<S,I>,tick:u64,state:S,
+    rule:(S,I,u64) -> Result<S,str>) -> bool fails { Rejected } {
+    if tick<h.oldest() || tick>h.tick { return false }
+    let next=history<S,I>(state,tick,h.capacity)
+    next.frames=Vec.with_capacity<Frame<S,I>>(h.tick-tick)
+    for t in tick..h.tick {
+        next.step(h.frames[h.index(t)].input,rule)?
+    }
+    h.current=next.current
+    h.frames=move next.frames
+    h.head=0
+    true
+}

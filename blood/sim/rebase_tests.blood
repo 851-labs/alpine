@@ -1,0 +1,72 @@
+namespace sim
+
+// A small public interaction. Holding charges an emitter. Releasing spends
+// one cell only when charged. Effects are derived from the reconciled state.
+@derive(Copy,std.Eq)
+priv struct Emitter { charge:u64=0, cells:u64=3, pulses:u64=0, cooldown:u64=0 }
+
+priv fn pulse(s:Emitter,held:bool,tick:u64) -> Result<Emitter,str> {
+    let next=s
+    if s.cooldown>0 { next.cooldown=s.cooldown-1 }
+    if held { next.charge=std.num.min(s.charge+1,6u64) }
+    else {
+        if s.charge>=3 && s.cells>0 && next.cooldown==0 {
+            next.cells=s.cells-1
+            next.pulses=s.pulses+1
+            next.cooldown=5
+        }
+        next.charge=0
+    }
+    .Ok(next)
+}
+
+test "correcting state during a hold undoes a false pulse and preserves later actions" {
+    let h=history<Emitter,bool>(Emitter{},0,9)
+    for i in 0..14 { h.step(i>=11,pulse)? }
+    let snapshot=Emitter{charge:1,cells:2}
+    let reference=history<Emitter,bool>(snapshot,14,9)
+    for held in [false,false,true,true,true,false] {
+        h.step(held,pulse)?
+        reference.step(held,pulse)?
+    }
+    assert h.current.pulses==2 && h.current.cells==1
+    assert h.rebase(14,snapshot,pulse)?
+    assert h.oldest()==14 && h.tick==20 && h.at(13) is .None
+    for t in 14..21 {
+        assert h.at(t)==reference.at(t) && h.command(t)==reference.command(t)
+    }
+    assert h.current.pulses==1 && h.current.cells==1 && h.current.cooldown==5
+    assert !h.rebase(13,Emitter{},pulse)? && !h.rebase(21,Emitter{},pulse)?
+    assert h.rebase(14,snapshot,pulse)? && h.current==reference.current
+    for i in 0..18 {
+        h.step(i%4!=0,pulse)?
+        reference.step(i%4!=0,pulse)?
+        assert h.current==reference.current && h.oldest()==reference.oldest()
+    }
+}
+
+priv fn advance_meter(s:u64,input:u64,tick:u64) -> Result<u64,str> {
+    if s+input>10 { return .Err("limit") }
+    .Ok(s+input)
+}
+
+test "rebase rolls back on a later rejection and accepts both endpoints after wrapping" {
+    let h=history<u64,u64>(0,10,3)
+    for i in 0..5 { h.step(1,advance_meter)? }
+    let before=h.clone()
+    let rejected=try {
+        h.rebase(12,8,advance_meter)?
+        false
+    } catch { Rejected {tick,reason} => tick==14 && reason=="limit" }
+    assert rejected && h.current==before.current && h.head==before.head && h.oldest()==12
+    for t in 12..16 { assert h.at(t)==before.at(t) && h.command(t)==before.command(t) }
+    assert h.rebase(12,4,advance_meter)? && h.current==7
+    h.step(1,advance_meter)?
+    assert h.oldest()==13 && h.at(13)==Option.Some(5u64)
+    assert h.rebase(16,2,advance_meter)? && h.current==2 && h.oldest()==16
+    assert !h.correct(15,3,advance_meter)?
+    h.step(3,advance_meter)?
+    assert h.current==5 && h.command(16)==Option.Some(3u64)
+    let empty=history<u64,u64>(2,42,0)
+    assert empty.rebase(42,7,advance_meter)? && empty.current==7 && empty.oldest()==42
+}

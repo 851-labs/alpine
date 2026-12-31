@@ -31,6 +31,28 @@ The initial state, initial tick and retention capacity are independent. The rule
 - Capacity zero keeps only the present and still accepts steps. Positive capacity uses a circular buffer. Treat its storage, head, capacity and tick as read-only.
 - `sim.Clock{}` defaults to 60 Hz and eight catch-up steps. Call `advance(elapsed_ns)` once per presentation frame, step that many times and read `fraction()` for interpolation. Negative or zero elapsed time advances nothing. Positive rates and caps are required. It discards excess whole steps while retaining the fractional remainder. Keep elapsed time out of the simulation rule.
 
+## Correct state from a server
+
+A completed snapshot at tick 42 already includes all inputs through 41. Replacing that state and replaying later inputs is a single operation.
+
+```blood
+let applied = history.rebase(42,authoritative,move_player)?
+if applied {
+    let present = history.current
+    // Present is ready for the next tick or for rendering.
+}
+```
+
+- A successful rebase replaces the snapshot at 42, retires all earlier inputs and replays commands from 42 up to the previous present. The present tick and retention capacity stay unchanged. Read `current` repeatedly without running the simulation again.
+- The first retained tick and the present are both valid. A present-tick correction clears history and needs no replay, even with capacity zero. An expired or future tick returns false. A rejecting rule leaves every state and input intact and reports the first failing tick.
+- Track the last server tick and its revision in your game. Ignore duplicates and older snapshots. A second correction at the same retained tick is allowed. If a gap exceeds the retained history, request a fresh baseline and explicitly rebuild the prediction window.
+- Store every simulation interval, including a neutral or held input on steps without new events. Keep presentation effects separate from simulation. The [emitter tests](../blood/sim/rebase_tests.blood) replay a charge and release after a bad forecast, compare each retained state to a clean run and exercise wraparound and rejected replay.
+- Use `correct` to replace one input. Use `rebase` for fixed-step state correction. Use [net.Prediction](prediction.md) for sparse commands with server scheduling and cumulative sequence numbers. These data structures have no transport dependency.
+
+## Place actors on a tick
+
+Use [deterministic spawn selection](spawn.md) for planar sites. The game supplies stable IDs, eligible sites and priorities. The selector checks occupied space and breaks ties by site ID.
+
 ## Check the migration
 
 ```sh
