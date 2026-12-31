@@ -62,3 +62,10 @@ This is a CPU conformance scene. It exercises 97 palette entries, 31 controls
 and four nonzero influences per vertex. It does not validate foot contact,
 material shading or an Apple device. [Pennant](metal.md) is the separate
 offscreen Metal test.
+
+The harness first tests the readback checker itself. A 16×16 image contains
+two overlapping rectangles with different windings. One has varying clip W.
+Both draw orders must match hand-computed screen-space depth. A lost pixel
+on an internal edge, the hidden surface showing through, incorrect depth
+interpolation and nonfinite depths must fail. A one-pixel outline shift
+and a small depth change on the slope must still pass.

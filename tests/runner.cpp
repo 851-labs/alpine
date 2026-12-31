@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,56 @@ static void require(bool ok, const char *what) {
         std::fprintf(stderr, "runner failed %s trap=%d\n",what,blood_last_trap_code());
         std::exit(1);
     }
+}
+
+// Independent readback with two opposite windings. The nearer half has
+// unequal clip W. Draw the far rectangle last to exercise depth rejection.
+static void check_readbacks() {
+    const double clip[][4] = {
+        {-.5, .5,.875,1}, {.5, .5,.875,1}, {.5,-.5,.875,1}, {-.5,-.5,.875,1},
+        {-.5, .5, .25,1}, { 0,  1,   1,2}, { 0, -1,   1,2}, {-.5,-.5, .25,1}
+    };
+    runner_ref::Sample points[8]{};
+    for (int i=0;i<8;++i) std::copy_n(clip[i],4,points[i].clip);
+    uint32_t indices[]={4,6,5, 4,7,6, 0,1,2, 0,2,3};
+    std::array<unsigned char,16*16*4> rgba{};
+    std::array<float,16*16> depth;
+    depth.fill(1);
+    for (int y=4;y<12;++y) for (int x=4;x<12;++x) {
+        rgba[4*(16*y+x)+3]=255;
+        depth[16*y+x]=x<8 ? .25f+(x-3.5f)/16 : .875f;
+    }
+    auto valid=[&]() {
+        return runner_ref::coverage(points,8,indices,12,rgba.data(),depth.data(),16,16,false);
+    };
+    require(valid(),"overlapping readback");
+    std::rotate(indices,indices+6,indices+12);
+    require(valid(),"reverse draw order");
+    auto change=[&](int x,int y,unsigned char mask,float z) {
+        const int i=16*y+x;
+        std::swap(mask,rgba[4*i+3]);
+        std::swap(z,depth[i]);
+        const bool ok=valid();
+        std::swap(mask,rgba[4*i+3]);
+        std::swap(z,depth[i]);
+        return ok;
+    };
+    require(!change(9,9,0,1),"hole on shared edge");
+    require(!change(2,8,255,.5f),"extra coverage");
+    require(!change(6,8,255,.875f),"occluded surface");
+    require(!change(6,8,255,4.f/11),"perspective-corrected depth");
+    require(!change(6,8,255,.40725f),"depth drift");
+    require(!change(6,8,127,.40625f),"partial alpha");
+    require(!change(0,0,0,.5f),"stale depth");
+    require(!change(7,8,255,std::numeric_limits<float>::quiet_NaN()),"NaN at boundary");
+    require(!change(4,8,255,std::numeric_limits<float>::infinity()),"infinite edge depth");
+    require(!change(7,8,255,-.01f) && !change(7,8,255,1.01f),"depth range");
+    require(change(4,8,0,1) && change(3,8,255,.25f),"silhouette tolerance");
+    require(change(7,8,255,.875f) && change(6,8,255,.40650f),"crease and slope tolerance");
+    rgba.fill(0);
+    depth.fill(1);
+    require(!valid(),"blank readback");
+    std::puts("PASS readback controls for coverage, depth, interpolation and malformed pixels");
 }
 
 struct Frame {
@@ -140,6 +191,7 @@ struct Frame {
 int main(int argc,char **argv) {
     const bool cycle=argc==3 && std::string(argv[2])=="--cycle";
     if (argc!=2 && !cycle) return 2;
+    check_readbacks();
     Frame f;
     std::vector<float> initial;
     for (int tick=0;tick<=24;++tick) {

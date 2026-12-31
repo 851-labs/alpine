@@ -53,7 +53,8 @@ inline void raster(Point a, Point b, Point c, int width, int height, double* z) 
 // A sentinel above 1 distinguishes a far-plane hit from empty space.
 inline bool coverage(const Sample* samples, std::size_t vertex_count,
                      const std::uint32_t* indices, std::size_t index_count,
-                     const unsigned char* rgba, const float* depth, int width, int height) {
+                     const unsigned char* rgba, const float* depth, int width, int height,
+                     bool verbose = true) {
     constexpr double empty = 2.0;
     constexpr double tolerance = 2e-5;
     if (!samples || !indices || !rgba || !depth || !vertex_count || !index_count ||
@@ -141,7 +142,7 @@ inline bool coverage(const Sample* samples, std::size_t vertex_count,
         }
     }
     const bool ok = expected && actual && checked && !missing && !extra && !invalid && !bad_depth;
-    std::fprintf(stderr, "runner_pixels %s cpu=%zu body=%zu missing=%zu extra=%zu invalid=%zu "
+    if (verbose) std::fprintf(stderr, "runner_pixels %s cpu=%zu body=%zu missing=%zu extra=%zu invalid=%zu "
                  "depth_checked=%zu bad_depth=%zu max_error=%.8g first_bad=(%d,%d)\n",
                  ok ? "PASS" : "FAIL", expected, actual, missing, extra, invalid,
                  checked, bad_depth, worst, first_x, first_y);
