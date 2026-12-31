@@ -1,0 +1,48 @@
+namespace atelier
+
+// Cross section in the bind joint's coordinates. The two edges lie at
+// center +/- span. Bow displaces the middle without moving either edge.
+pub struct RibbonRow { bone:str, center:V, span:V, bow:V=V{} }
+
+priv fn RibbonRow.across(row:RibbonRow,u:f64) -> V {
+    row.center.add(row.span.scale(u)).add(row.bow.scale(1.0-u*u))
+}
+
+// Sweep a panel of a version 2 skin. Adjacent material panels share the
+// exact same boundary when one's high equals the next one's low. Each
+// authored row is pinned, intermediate rows blend the two neighboring bones.
+pub fn ribbon(name:str,material:str,joint:str,rows:[RibbonRow],
+              steps:u64,columns:u64,low:f64,high:f64) -> Mesh fails { Issue } {
+    need(rows.len()>=2 && steps>0 && columns>0,"invalid ribbon grid: $name")?
+    need(low>=-1.0 && low<high && high<=1.0,"invalid ribbon interval: $name")?
+    let mesh=Mesh{name:name.clone(),material:material.clone(),joint:joint.clone(),kind:"triangles"}
+    for i in 0..rows.len() {
+        let next=if i+1<rows.len() { i+1 } else { i }
+        let count:u64=if next==i { 1 } else { steps }
+        let a=rows[i]
+        let b=rows[next]
+        for k in 0..count {
+            let t=k.to_f64()/steps.to_f64()
+            let weights:Vec<Weight> = []
+            if k==0 || a.bone==b.bone {
+                weights.push(Weight{bone:a.bone.clone(),amount:1.0})
+            } else {
+                weights.push(Weight{bone:a.bone.clone(),amount:1.0-t})
+                weights.push(Weight{bone:b.bone.clone(),amount:t})
+            }
+            for j in 0..(columns+1) {
+                let u=if j==columns { high } else { low+(high-low)*j.to_f64()/columns.to_f64() }
+                let p=a.across(u).mix(b.across(u),t)
+                let d=mesh.vertices.len()
+                mesh.vertices.push(Vertex{p,weights:weights.clone()})
+                if j>0 && d>columns {
+                    let c=d-1
+                    let h=d-columns-1
+                    for index in [h-1,c,h,h,c,d] { mesh.indices.push(index) }
+                }
+            }
+        }
+    }
+    mesh.validate_triangles()?
+    mesh
+}

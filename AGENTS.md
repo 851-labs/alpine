@@ -50,6 +50,7 @@ for native dependencies. Pick the checks that cover your change.
 | [Animation track validation](docs/tracks.md) and [sampled keys](docs/key-edit.md) | `make atelier-test` for key order and edit equivalence, then `make beacon` for a complete character |
 | [Spawn selection](docs/spawn.md) | `make sim-test` for order, occupancy, ties and coordinate limits |
 | [Rollback effects](docs/events.md) | `make sim-test` checks event order, identities, limits and repeat corrections |
+| [Leg posing and garment motion](docs/stride.md) | `make stride-test` for leg and ribbon helpers, `make stride` for the full motion check, `make stride-capture` for the comparison clip |
 | Skinning, seams or motion | `make piper` and `make piper-section` |
 | [Fixed steps, history or input correction](docs/simulation.md) | `make sim-test` during edits, then `make parity` against native Orbit |
 | [Multiplayer](docs/multiplayer.md), transport or game views | `make multiplayer-test` for room and wire tests, `make multiplayer` for the separate-process demo |

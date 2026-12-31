@@ -1,0 +1,94 @@
+namespace stride
+
+@derive(std.Json)
+priv struct Range {
+    lift:f64, ankle_min:f64, ankle_max:f64, knee_flex:f64, cloth_rms:f64
+    scarf_clearance:f64=9.0, max_strain:f64=0.0
+}
+
+@derive(std.Json)
+priv struct Comparison { ticks:u64=97, fps:u64=24, before:Range, after:Range }
+
+priv fn variant(source:atelier.Asset,improved:bool) -> atelier.Asset fails { atelier.Issue } {
+    let actor=source.clone()
+    actor.tracks=[]
+    actor.probes=[]
+    actor.fits=[]
+    let old=move actor.meshes
+    actor.meshes=[]
+    for mesh in move old {
+        if mesh.joint!="stand" { actor.meshes.push(move mesh) }
+    }
+    animate(mut actor,improved)?
+    dress(mut actor,improved)?
+    actor.validate()?
+    actor
+}
+
+priv fn inspect(actor:atelier.Asset) -> Range fails { atelier.Issue } {
+    let root=actor.bone("root")?
+    let left=actor.bone("ankle.L")?
+    let right=actor.bone("ankle.R")?
+    let stats=Range{lift:0.0,ankle_min:9.0,ankle_max:0.0,knee_flex:0.0,cloth_rms:cloth_motion(actor)?}
+    let scan=actor.measure(actor.pose(0,true)?,97)?
+    scan.enforce()?
+    for f in scan.results {
+        if f.kind=="clearance" { stats.scarf_clearance=std.num.min(stats.scarf_clearance,f.worst.value) }
+        if f.kind=="stretch" { stats.max_strain=f.worst.value }
+    }
+    for track in actor.tracks {
+        if track.joint=="knee.R" || track.joint=="knee.L" {
+            for key in track.keys {
+                stats.knee_flex=std.num.max(stats.knee_flex,key.turn.x.abs())
+            }
+        }
+    }
+    for tick in 0..97 {
+        let frame=actor.pose(tick,false)?
+        let y=std.num.min(frame[left].p.y,frame[right].p.y)
+        stats.ankle_min=std.num.min(stats.ankle_min,y)
+        stats.ankle_max=std.num.max(stats.ankle_max,y)
+        if tick==48 { stats.lift=frame[root].p.y }
+    }
+    stats
+}
+
+priv fn execute(args:[str]) needs { std.sys.Fs,std.sys.Stdio }
+    fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    atelier.need(args.len()==3,"stride check SOURCE OUT | film BEFORE AFTER")?
+    if args[0]=="film" {
+        let a=atelier.asset_part(args[1])?
+        let b=atelier.asset_part(args[2])?
+        a.validate()?
+        b.validate()?
+        film(a,b)?
+        return
+    }
+    atelier.need(args[0]=="check","expected check or film")?
+    let original=atelier.asset_part(args[1])?
+    let a=variant(original,false)?
+    let b=variant(original,true)?
+    let before=inspect(a)?
+    let after=inspect(b)?
+    let report=std.json.encode(Comparison{before:before.clone(),after:after.clone()})
+    atelier.need(before.knee_flex<0.001 && after.knee_flex>45.0 &&
+        before.cloth_rms<0.000001 && after.cloth_rms>0.001 &&
+        after.lift>0.8 && after.ankle_min>0.12 && after.ankle_max>0.95,
+        "motion regression $report")?
+    std.sys.write_text(std.path.join(args[2],"before.json"),std.json.encode(a))?
+    std.sys.write_text(std.path.join(args[2],"after.json"),std.json.encode(b))?
+    std.sys.Stdio.write_out(report)?
+    std.sys.Stdio.write_out("\n")?
+}
+
+pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    provide { std.sys.Host } {
+        execute(std.os.args()) catch {
+            atelier.Issue.Invalid {reason} => {
+                std.sys.Stdio.eprintln(reason)
+                std.sys.Process.exit(1)
+            }
+            _ => ?
+        }
+    }
+}

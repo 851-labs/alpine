@@ -1,0 +1,30 @@
+namespace atelier
+
+// Local X turns in degrees for two equal links pointing down at bind.
+// Positive knee flexion places the knee ahead of the hip-ankle line (+Z).
+@derive(Copy)
+pub struct LegTurns { thigh:f64, knee:f64, ankle:f64 }
+
+// Invert cosine on its monotone half period. Endpoints also clamp roundoff.
+priv fn leg_angle(cosine:f64) -> f64 {
+    if cosine>=1.0 { return 0.0 }
+    if cosine<= -1.0 { return 180.0 }
+    let low=0.0f64
+    let high=3.141592653589793f64
+    for i in 0..40 {
+        let mid=(low+high)*0.5
+        if mid.cos()>cosine { low=mid } else { high=mid }
+    }
+    (low+high)*28.64788975654116
+}
+
+// Target relative to the hip, in its parent's YZ plane. Project unreachable
+// targets onto full extension without changing the requested foot pitch.
+pub fn solve_leg(link:f64,down:f64,forward:f64,pitch:f64) -> LegTurns fails { Issue } {
+    need(link>0.0 && down>=0.0,"expected positive leg length and nonnegative drop")?
+    let distance=(down*down+forward*forward).sqrt()
+    let aim=0.0
+    if distance>0.0 { aim=leg_angle(forward/distance)-90.0 }
+    let bend=leg_angle(distance/(2.0*link))
+    LegTurns{thigh:aim-bend,knee:2.0*bend,ankle:pitch-aim-bend}
+}

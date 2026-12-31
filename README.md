@@ -18,6 +18,8 @@ For a native game with its own transport, run `make native-client` to [test pers
 
 ## Check a skinned character in motion
 
+Run `make stride-capture` for a [side-by-side run and jump](docs/stride.md). The headless workflow builds two editable takes and checks the moving scarf against the tail before rendering.
+
 Run `make -j2 piper` to build a fox scout, reproduce two real intersections in an earlier rig, and test the revised model across 97 poses. The [deformation contract](docs/piper.md) covers four weights per vertex, rotated bind frames, triangle separation, seam continuity, stretch and motion. `make piper-capture` renders the clip. `make piper-section` shows the closest approach inside the band.
 
 ![Piper wearing a luminous band around a flexible tail](docs/piper.png)

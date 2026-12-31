@@ -1,0 +1,5 @@
+Package {
+    name: "stride"
+    entry: "stride.main"
+    deps: [Dep { name: "atelier" }]
+}

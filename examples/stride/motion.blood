@@ -1,0 +1,143 @@
+namespace stride
+
+priv fn limbs(mut a:atelier.Asset,side:str,s:f64) fails { atelier.Issue } {
+    a.joints.push(atelier.Joint{name:"thigh.$side",parent:"root",at:atelier.v(s*0.167,0.72,0.0)})
+    a.joints.push(atelier.Joint{name:"knee.$side",parent:"thigh.$side",at:atelier.V{y:-0.315}})
+    a.joints.push(atelier.Joint{name:"ankle.$side",parent:"knee.$side",at:atelier.V{y:-0.315}})
+    a.joints.push(atelier.Joint{name:"elbow.$side",parent:"arm.$side",at:atelier.V{y:-0.26}})
+
+    let leg=a.mesh_index("leg.$side")?
+    a.meshes[leg].joint="thigh.$side"
+    a.meshes[leg].offset=atelier.V{y:-0.155}
+    a.meshes[leg].size=atelier.v(0.132,0.226,0.142)
+    a.meshes.push(atelier.Mesh{name:"shin.$side",joint:"knee.$side",material:"coffee",
+        offset:atelier.V{y:-0.135},size:atelier.v(0.115,0.213,0.124)})
+    a.meshes.push(atelier.Mesh{name:"knee.$side",joint:"knee.$side",material:"coffee",
+        size:atelier.v(0.112,0.112,0.118)})
+    let boot=a.mesh_index("boot.$side")?
+    a.meshes[boot].joint="ankle.$side"
+    a.meshes[boot].offset=atelier.V{z:0.04}
+    let top=a.mesh_index("boot.top.$side")?
+    a.meshes[top].joint="knee.$side"
+    a.meshes[top].offset=atelier.V{y:-0.203}
+    for part in ["cuff","paw","thumb"] {
+        let i=a.mesh_index("$part.$side")?
+        let offset=a.meshes[i].offset
+        a.meshes[i].joint="elbow.$side"
+        a.meshes[i].offset=offset.add(atelier.V{y:0.26})
+    }
+}
+
+priv fn key(mut a:atelier.Asset,name:str,tick:u64,turn:atelier.V,offset:atelier.V) {
+    let k=atelier.Key{tick,turn,offset}
+    if tick==0 {
+        a.tracks.push(atelier.Track{joint:name.clone(),keys:[k]})
+        return
+    }
+    for i in 0..a.tracks.len() {
+        if a.tracks[i].joint==name {
+            a.tracks[i].keys.push(k)
+            return
+        }
+    }
+    assert false
+}
+
+priv fn turn_joint(mut a:atelier.Asset,name:str,tick:u64,turn:atelier.V) {
+    key(mut a,name,tick,turn,atelier.V{})
+}
+
+priv fn ease(t:f64) -> f64 {
+    let u=std.num.min(1.0,std.num.max(0.0,t))
+    u*u*(3.0-2.0*u)
+}
+
+// X stores boot pitch, Y lift above plant, Z distance ahead of the hip.
+// Six flat contact samples at 0.09 units/tick, heel recovery then reach.
+priv fn step_target(p:u64) -> atelier.V {
+    if p<=5 { return atelier.V{z:0.225-0.09*p.to_f64()} }
+    let swing=[
+        atelier.v(24.0,0.056,-0.301),atelier.v(46.0,0.133,-0.368),
+        atelier.v(61.0,0.219,-0.393),atelier.v(65.0,0.276,-0.343),
+        atelier.v(59.0,0.294,-0.227),atelier.v(46.0,0.272,-0.067),
+        atelier.v(29.0,0.225,0.101),atelier.v(12.0,0.16,0.242),
+        atelier.v(-5.0,0.096,0.319),atelier.v(-9.0,0.041,0.301)
+    ]
+    swing[p-6]
+}
+
+priv fn jump_target(t:f64,right:bool) -> atelier.V {
+    // At 30 degrees the lowest boot vertex lies on its -45 degree ring.
+    let toe=(0.153*0.8660254037844386+0.206*0.5)*0.7071067811865476+0.02-0.153
+    let start=if right { atelier.v(30.0,toe,-0.309) } else { step_target(14) }
+    let tuck=if right { atelier.v(63.0,0.322,-0.242) } else { atelier.v(9.0,0.27,0.374) }
+    let end=if right { step_target(8) } else { step_target(0) }
+    let peak=if right { 49.0 } else { 46.0 }
+    if t<peak { return start.mix(tuck,ease((t-36.0)/(peak-36.0))) }
+    tuck.mix(end,ease((t-peak)/(60.0-peak)))
+}
+
+pub fn animate(mut actor:atelier.Asset,improved:bool) fails { atelier.Issue } {
+    limbs(mut actor,"R",1.0)?
+    limbs(mut actor,"L",-1.0)?
+    let detail=if improved { 1.0 } else { 0.0 }
+    for tick in 0..97 {
+        let t=tick.to_f64()
+        let flight=tick>=36 && tick<=60
+        let phase=if tick<60 { (tick+2)%16 } else { (tick+12)%16 }
+        let angle=(phase.to_f64()+1.5)*0.39269908169872414
+        let u=(t-36.0)/24.0
+        let arc=std.num.max(0.0,4.0*u*(1.0-u))
+        let load=ease((t-28.0)/5.0)*ease((36.0-t)/3.0)
+        let impact=ease((t-60.0)/3.0)*ease((69.0-t)/6.0)
+        let push=ease((t-33.0)/4.0)*ease((46.0-t)/9.0)
+        let air=ease((t-32.0)/4.0)*ease((64.0-t)/4.0)
+        let drive=angle.cos()*(1.0-air)-air
+        let bounce=(angle*2.0).cos()*(1.0-air)
+        let height=0.86*arc
+        if improved {
+            height=height+0.044*bounce-0.022*(1.0-air)-0.108*load-0.137*impact
+        } else {
+            // Straight links swing together like a toy. Keep both soles level.
+            let swing=0.46*drive
+            height=height+0.63*swing.cos()-0.567
+        }
+        key(mut actor,"root",tick,atelier.V{},atelier.V{y:height})
+        let lean=10.0+11.0*load+13.0*impact-8.0*push-5.0*arc
+        turn_joint(mut actor,"waist",tick,atelier.v(0.38*lean,-6.0*drive,3.0*drive).scale(detail))
+        turn_joint(mut actor,"chest",tick,atelier.v(0.62*lean,14.0*drive,-6.0*drive).scale(detail))
+        turn_joint(mut actor,"head",tick,atelier.v(-0.82*lean-6.0*push+4.0*arc+1.6*bounce,
+            -6.0*drive,2.0*drive).scale(detail))
+
+        for side in ["R","L"] {
+            let right=side=="R"
+            let s=if right { 1.0 } else { -1.0 }
+            let p=if right { phase } else { (phase+8)%16 }
+            let swing=0.46*57.29577951308232*s*drive
+            let leg=atelier.LegTurns{thigh:-swing,knee:0.0,ankle:swing}
+            if improved {
+                let foot=if flight { jump_target(t,right) } else { step_target(p) }
+                leg=atelier.solve_leg(0.315,0.567+height-0.86*arc-foot.y,foot.z,foot.x)?
+            }
+            turn_joint(mut actor,"thigh.$side",tick,atelier.V{x:leg.thigh})
+            turn_joint(mut actor,"knee.$side",tick,atelier.V{x:leg.knee})
+            turn_joint(mut actor,"ankle.$side",tick,atelier.V{x:leg.ankle})
+            let pump=s*drive
+            let arm=if improved { 6.0+43.0*pump+32.0*load-28.0*push+14.0*impact } else { swing }
+            turn_joint(mut actor,"arm.$side",tick,atelier.v(arm,-7.0*s*detail,
+                s*(15.0+detail*(12.0*arc+13.0*impact))))
+            turn_joint(mut actor,"elbow.$side",tick,atelier.V{x:detail*(-48.0+15.0*pump+18.0*load)})
+            let flutter=(angle*2.0-1.1+s*0.25).sin()*(1.0-air)
+            turn_joint(mut actor,"ear.$side",tick,atelier.v(-6.0+4.0*flutter-12.0*push+10.0*impact,
+                0.0,s*(3.0*flutter-7.0*impact)).scale(detail))
+        }
+        for i in 0..4 {
+            let lag=i.to_f64()
+            let wave=(angle-0.7*lag).sin()*(1.0-air)
+            let follow=ease((t-35.0-lag)/5.0)*ease((55.0+lag-t)/9.0)
+            let yaw=if i==0 { 29.0 } else { 6.0 }
+            turn_joint(mut actor,"tail.$i",tick,atelier.v(0.0,yaw+5.0*wave,
+                4.0*wave-6.0*follow+6.0*impact).scale(detail))
+        }
+    }
+}

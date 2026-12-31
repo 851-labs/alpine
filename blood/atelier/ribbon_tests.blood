@@ -1,0 +1,36 @@
+namespace atelier
+
+test "ribbon seams follow the same blended skin through a bend" {
+    let rows=[RibbonRow{bone:"pin",center:V{},span:V{y:1.0},bow:V{x:0.2}},
+              RibbonRow{bone:"tip",center:V{z:-2.0},span:V{y:0.5},bow:V{x:0.2}}]
+    let left=ribbon("cloth","red","pin",rows,2,2,-1.0,0.0)?
+    let right=ribbon("trim","gold","pin",rows,2,1,0.0,1.0)?
+    let a=Asset{version:2,joints:[Joint{name:"pin"},Joint{name:"tip",parent:"pin",at:V{z:-2.0}}],
+        paints:[Paint{name:"red",rgb:V{}},Paint{name:"gold",rgb:V{}}]}
+    a.meshes.push(move left)
+    a.meshes.push(move right)
+    a.validate()?
+    assert a.meshes[0].vertices.len()==9 && a.meshes[0].indices.len()==24
+    let bind=a.pose(0,true)?
+    let frame=bind.clone()
+    frame[1]=frame[1].child(V{},V{x:90.0})
+    let cloth=a.bind_mesh(a.meshes[0],bind)?.points(frame)
+    let trim=a.bind_mesh(a.meshes[1],bind)?.points(frame)
+    for i in 0..3 { assert cloth[3*i+2].sub(trim[2*i]).length()<0.000001 }
+    assert trim[0].sub(v(0.2,0.0,0.0)).length()<0.000001
+    assert trim[2].sub(v(0.2,-0.5,-1.5)).length()<0.000001
+    assert trim[5].sub(v(0.0,0.0,-1.5)).length()<0.000001
+}
+
+test "ribbon can reuse a bone and rejects collapsed sections" {
+    let rows=[RibbonRow{bone:"pin",center:V{},span:V{y:1.0}},
+              RibbonRow{bone:"pin",center:V{z:-1.0},span:V{y:1.0}}]
+    let mesh=ribbon("hem","red","pin",rows,2,1,-1.0,1.0)?
+    assert mesh.vertices[2].weights.len()==1
+    rows[1].span=V{}
+    let rejected=try {
+        ribbon("hem","red","pin",rows,2,1,-1.0,1.0)?
+        false
+    } catch { Issue.Invalid { reason } => reason.contains("degenerate") }
+    assert rejected
+}

@@ -1,0 +1,85 @@
+namespace stride
+
+priv fn rgb(r:f64,g:f64,b:f64) -> atelier.V { atelier.v(r,g,b) }
+
+// Fixed lens and the same moving lane for both takes.
+priv fn lane(cam:atelier.Lens,screen:atelier.Viewport,mut b:atelier.Buffer,tick:u64,lift:f64) {
+    let ink=rgb(31.0,57.0,85.0)
+    let edge=rgb(188.0,218.0,219.0)
+    let center=cam.project(atelier.v(-0.35,0.0,0.0))
+    for x in 0..cam.width {
+        let t=x.to_f64()
+        let a=572.0+90.0*(t*0.007).cos()+40.0*(t*0.016).sin()+16.0*(t*0.057).sin()
+        let c=664.0+48.0*(t*0.013).sin()+12.0*(t*0.045).cos()
+        for y in a.to_u64()..750 {
+            let ridge=if y<c.to_u64() { rgb(86.0,128.0,158.0) } else { rgb(55.0,87.0,126.0) }
+            screen.pixel(mut b,x,y,ridge)
+        }
+        for y in 750..cam.height {
+            let color=rgb(106.0,163.0,182.0).mix(ink,(y-750).to_f64()/350.0)
+            screen.pixel(mut b,x,y,color)
+        }
+    }
+    for x in [-1.4f64,0.7] {
+        for i in 0..22 {
+            let z=i.to_f64()*0.72-8.0-(tick%8).to_f64()*0.09
+            let a=cam.project(atelier.v(x,0.0,z))
+            let c=cam.project(atelier.v(x,0.0,z+0.43))
+            if a.y>750.0 && c.y>750.0 { screen.line(mut b,a,c,2.5,edge) }
+        }
+    }
+    for y in 750..cam.height {
+        for x in 0..cam.width {
+            let u=(x.to_f64()-center.x)/194.0
+            let v=(y.to_f64()-center.y)/34.0
+            let falloff=std.num.max(0.0,1.0-u*u-v*v)
+            if falloff>0.0 {
+                let i=(y*cam.width+x)*3
+                let color=rgb(b.rgb[i].to_f64(),b.rgb[i+1].to_f64(),b.rgb[i+2].to_f64())
+                screen.pixel(mut b,x,y,color.mix(rgb(5.0,11.0,25.0),falloff*(0.84-0.6*lift)))
+            }
+        }
+    }
+}
+
+priv fn panel(actor:atelier.Asset,bind:[atelier.Pose],tick:u64,after:bool) -> atelier.Buffer fails { atelier.Issue } {
+    let cam=atelier.lens(52.0)
+    cam.width=960
+    cam.height=1080
+    cam.center=atelier.v(0.07,1.59,0.0)
+    cam.focal=1860.0
+    cam.sky=rgb(27.0,47.0,86.0)
+    cam.ground=rgb(164.0,213.0,221.0)
+    let screen=atelier.Viewport{stride:cam.width,x:0,y:0,width:cam.width,height:cam.height}
+    let b=atelier.canvas(cam)
+    let frame=actor.pose(tick,false)?
+    let lift=std.num.clamp(frame[actor.bone("root")?].p.y,0.0,1.0)
+    lane(cam,screen,mut b,tick,lift)
+    b.draw_model(cam,actor.triangles(bind,frame)?)
+    let tint=if after { rgb(86.0,250.0,204.0) } else { rgb(255.0,203.0,113.0) }
+    let white=rgb(237.0,250.0,255.0)
+    screen.label(mut b,54,46,6,if after { "AFTER" } else { "BEFORE" },tint)
+    screen.label(mut b,742,56,3,"TICK $tick",white)
+    let end=atelier.V{x:905.0,y:1026.0}
+    let start=atelier.V{x:54.0,y:1026.0}
+    screen.line(mut b,start,end,3.0,rgb(65.0,98.0,125.0))
+    screen.line(mut b,start,start.mix(end,tick.to_f64()/96.0),4.0,tint)
+    screen.line(mut b,atelier.V{x:959.0},atelier.V{x:959.0,y:1080.0},2.0,rgb(13.0,26.0,51.0))
+    b
+}
+
+pub fn film(a:atelier.Asset,b:atelier.Asset) needs { std.sys.Stdio } fails { atelier.Issue,std.sys.IoError } {
+    let left=a.pose(0,true)?
+    let right=b.pose(0,true)?
+    for tick in 0..97 {
+        let before=panel(a,left,tick,false)?
+        let after=panel(b,right,tick,true)?
+        let image=std.bytes.Bytes.new()
+        for y in 0..1080 {
+            let i=y*2880
+            image.push_bytes(before.rgb[i..(i+2880)])
+            image.push_bytes(after.rgb[i..(i+2880)])
+        }
+        std.sys.Stdio.write_out(image.view_of())?
+    }
+}

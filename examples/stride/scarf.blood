@@ -1,0 +1,122 @@
+namespace stride
+
+// Sample the back of the collar before adding any scarf tracks. A rising
+// collar pulls the fabric down relative to the runner, a falling one lifts it.
+priv fn scarf_wind(actor:atelier.Asset) -> Vec<f64> fails { atelier.Issue } {
+    let chest=actor.bone("chest")?
+    let heights:Vec<f64> = []
+    let wind:Vec<f64> = []
+    for tick in 0..97 {
+        let pose=actor.pose(tick,false)?
+        let neck=pose[chest]
+        heights.push(neck.point(atelier.v(0.23,0.32,-0.24)).y)
+        // Approximately cancel chest pitch so the wake stays near horizontal.
+        wind.push(48.0*neck.z.y)
+    }
+    for tick in 0..97 {
+        let start:u64=if tick<2 { 0 } else { tick-2 }
+        let end=std.num.min(tick+2,96u64)
+        let speed=24.0*(heights[end]-heights[start])/(end-start).to_f64()
+        wind[tick]=wind[tick]-std.num.clamp(speed*5.0,-21.0,21.0)
+    }
+    wind
+}
+
+// Target tangent in degrees. Delay increases toward the free end. Use
+// differences between adjacent tangents for the hierarchical joint turns.
+priv fn scarf_angle(wind:[f64],tick:u64,i:u64) -> atelier.V {
+    let s=i.to_f64()/8.0
+    let sample:u64=if tick<i { 0 } else { tick-i }
+    let phase=0.3926990817*tick.to_f64()-6.1*s
+    let wave=(10.0+24.0*s)*phase.sin()+6.0*(phase*1.5+0.8).sin()
+    atelier.v(10.0+wind[sample]+wave,-5.0+8.0*(phase*0.5).cos(),14.0*s*(phase+0.6).sin())
+}
+
+pub fn dress(mut actor:atelier.Asset,improved:bool) fails { atelier.Issue } {
+    let lower=actor.mesh_index("collar")?
+    let upper=actor.mesh_index("collar.top")?
+    let wind=scarf_wind(actor)?
+    actor.paints.push(atelier.Paint{name:"vermilion",rgb:atelier.v(251.0,46.0,32.0),glow:0.18})
+    actor.paints.push(atelier.Paint{name:"scarlet",rgb:atelier.v(181.0,18.0,40.0)})
+    actor.paints.push(atelier.Paint{name:"saffron",rgb:atelier.v(255.0,204.0,83.0),glow:0.22})
+    actor.meshes[lower].material="scarlet"
+    actor.meshes[lower].offset.y=0.295
+    actor.meshes[lower].size=atelier.v(0.411,0.102,0.347)
+    actor.meshes[upper].material="vermilion"
+    actor.meshes[upper].offset.y=0.353
+    actor.meshes[upper].size=atelier.v(0.423,0.088,0.356)
+    actor.meshes.push(atelier.Mesh{name:"scarf.band",joint:"chest",material:"saffron",
+        offset:atelier.V{y:0.308},size:atelier.v(0.421,0.023,0.359),sides:32})
+    let pin=atelier.v(0.23,0.32,-0.24)
+    actor.meshes.push(atelier.Mesh{name:"scarf.knot",joint:"chest",material:"vermilion",
+        offset:pin,size:atelier.v(0.137,0.119,0.126)})
+    let rows:Vec<atelier.RibbonRow> = []
+    let parent="chest"
+    let step=atelier.v(0.0,0.0,-0.18)
+    for i in 0..9 {
+        let bone="scarf.$i"
+        let at=if i==0 { pin } else { step }
+        actor.joints.push(atelier.Joint{name:bone.clone(),parent:parent.clone(),at})
+        parent=bone.clone()
+        let s=i.to_f64()/8.0
+        let width=0.089+0.047*(s*2.2).sin()
+        let cut=if i==8 { -0.077 } else { 0.0 }
+        rows.push(atelier.RibbonRow{bone:bone.clone(),center:pin.add(step.scale(i.to_f64())),
+            span:atelier.v(0.042*(s*5.0).cos(),width,cut),bow:atelier.V{x:0.025}})
+        if improved {
+            let keys:Vec<atelier.Key> = []
+            for tick in 0..97 {
+                let turn=scarf_angle(wind,tick,i)
+                if i==0 {
+                    turn.x=turn.x+3.0
+                } else {
+                    // Cap curvature at each fold to limit distortion along
+                    // the long edges while preserving the trailing wave.
+                    turn=turn.sub(scarf_angle(wind,tick,i-1))
+                    turn.x=std.num.clamp(turn.x*0.65,-10.0,10.0)
+                    turn.z=turn.z*0.7
+                }
+                keys.push(atelier.Key{tick,turn})
+            }
+            actor.tracks.push(atelier.Track{joint:bone.clone(),keys:move keys})
+        }
+    }
+    actor.meshes.push(atelier.ribbon("scarf.train","vermilion","chest",rows,3,5,-1.0,0.57)?)
+    actor.meshes.push(atelier.ribbon("scarf.stripe","saffron","chest",rows,3,1,0.57,0.79)?)
+    actor.meshes.push(atelier.ribbon("scarf.edge","scarlet","chest",rows,3,1,0.79,1.0)?)
+    for mesh in ["scarf.train","scarf.stripe","scarf.edge"] {
+        for other in ["brush","tip","brace"] {
+            actor.probes.push(atelier.Probe{name:"$mesh.$other",kind:"clearance",
+                mesh:mesh.clone(),other:other.clone(),first:0,last:96,limit:0.02})
+        }
+    }
+    actor.probes.push(atelier.Probe{name:"train.area",kind:"area",mesh:"scarf.train",first:0,last:96,limit:0.7})
+    actor.probes.push(atelier.Probe{name:"train.stretch",kind:"stretch",mesh:"scarf.train",first:0,last:96,limit:0.3})
+}
+
+// RMS displacement of skinned train vertices per 1/24 s tick in chest
+// coordinates (model units/tick), over all 96 intervals. Rigid motion cancels.
+pub fn cloth_motion(actor:atelier.Asset) -> f64 fails { atelier.Issue } {
+    let chest=actor.bone("chest")?
+    let index=actor.mesh_index("scarf.train")?
+    let bind=actor.pose(0,true)?
+    let skin=actor.bind_mesh(actor.meshes[index],bind)?
+    atelier.need(skin.ends.len()>0,"empty scarf.train")?
+    let previous:Vec<atelier.V> = []
+    let sum=0.0
+    for tick in 0..97 {
+        let frame=actor.pose(tick,false)?
+        let neck=frame[chest]
+        let points=skin.points(frame)
+        for i in 0..points.len() {
+            let local=neck.unrotate(points[i].sub(neck.p))
+            if tick>0 {
+                let delta=local.sub(previous[i])
+                sum=sum+delta.dot(delta)
+            }
+            points[i]=local
+        }
+        previous=move points
+    }
+    (sum/(96.0*skin.ends.len().to_f64())).sqrt()
+}
