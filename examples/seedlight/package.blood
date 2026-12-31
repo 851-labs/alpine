@@ -1,0 +1,5 @@
+Package {
+    name: "seedlight"
+    entry: "seedlight.main"
+    deps: [Dep { name: "atelier" }]
+}

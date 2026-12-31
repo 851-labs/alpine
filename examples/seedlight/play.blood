@@ -1,0 +1,88 @@
+namespace seedlight
+
+// One input per 60 Hz tick. Axis signs select world X and Z directions.
+@derive(Copy, std.Json)
+pub struct PlayInput { x:i64=0,z:i64=0,reach:bool=false }
+
+// Copy this whole value to save or resume. Positions are in centimetres.
+// A nonzero contact schedules the single chime at contact * 800 samples.
+@derive(Copy, std.Json)
+pub struct PlayState { tick:u64=0,x:i64= -120,z:i64=24,contact:u64=0 }
+
+priv fn play_stride(axis:i64) -> i64 {
+    if axis<0 { return -2 }
+    if axis>0 { return 2 }
+    0
+}
+
+pub fn play_step(saved:PlayState,input:PlayInput) -> PlayState {
+    let s=saved
+    s.tick=s.tick+1
+    // Slide along the planter rim. Hold the gardener still during the reach.
+    if s.contact==0 || s.tick>s.contact+60 {
+        let x=s.x+play_stride(input.x)
+        let z=s.z+play_stride(input.z)
+        if x>= -200 && x<=200 && x*x+s.z*s.z>=44*44 { s.x=x }
+        if z>= -150 && z<=150 && s.x*s.x+z*z>=44*44 { s.z=z }
+    }
+    if input.reach && s.contact==0 && s.x*s.x+s.z*s.z<=60*60 {
+        s.contact=s.tick+24
+    }
+    s
+}
+
+pub fn play_cue(s:PlayState) -> bool { s.contact!=0 && s.tick==s.contact }
+
+priv fn play_root(s:PlayState) -> atelier.V {
+    atelier.v(s.x.to_f64()*0.01,0.0,s.z.to_f64()*0.01)
+}
+
+pub fn play_pose(s:PlayState) -> Tableau {
+    let seconds=if s.contact==0 { -10.0f64 } else {
+        (s.tick.to_f64()-s.contact.to_f64())/60.0
+    }
+    stage(play_root(s),atelier.V{},seconds)
+}
+
+pub fn play_camera(s:PlayState) -> atelier.Pose {
+    let aim=play_root(s).scale(0.5).add(atelier.V{y:0.55})
+    atelier.Pose{p:aim.add(atelier.v(0.0,1.2,3.6)),x:atelier.V{x:1.0},
+        y:atelier.v(0.0,3.0,-1.0).scale(1.0/10.0f64.sqrt()),
+        z:atelier.v(0.0,-1.0,-3.0).scale(1.0/10.0f64.sqrt())}
+}
+
+pub fn play_probe() -> bool {
+    let tape:Vec<PlayInput> = []
+    let history:Vec<PlayState> = []
+    let live=PlayState{}
+    for i in 0..156 {
+        let key=PlayInput{reach:i==0 || i>=60}
+        if i<12 { key.z= -1 }
+        else if i<60 { key.x=1 }
+        else { key.x= -1 }
+        live=play_step(live,key)
+        tape.push(key)
+        history.push(live)
+    }
+    if history[59].x!= -44 || history[59].z!=0 { return false }
+    // Restore once mid-reach and again after the chime while reach stays held.
+    let replay=PlayState{}
+    for i in 0..156 {
+        if i==72 || i==96 { replay=history[i-1] }
+        replay=play_step(replay,tape[i])
+        let a=history[i]
+        if a.tick!=replay.tick || a.x!=replay.x || a.z!=replay.z ||
+           a.contact!=replay.contact || play_cue(replay)!=(i==84) { return false }
+        let p=play_pose(a)
+        let q=play_pose(replay)
+        if p.hand.sub(q.hand).length()!=0.0 || p.target.sub(q.target).length()!=0.0 ||
+           p.glow!=q.glow || p.lid!=q.lid || p.ear!=q.ear { return false }
+        if i==84 && q.hand.sub(q.target).length()>1e-8 { return false }
+        if i==144 && q.glow!=1.0 { return false }
+    }
+    replay.contact==85 && replay.x< -46
+}
+
+test "recorded approach restores the reach and fires one seed chime" {
+    assert play_probe()
+}

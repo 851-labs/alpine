@@ -1,0 +1,38 @@
+namespace seedlight
+
+// A brittle crack over a short hollow knock. Each 48 kHz sample
+// depends only on its distance from contact, including after a seek.
+pub fn pop_sample(sample:u64,onset:u64) -> i32 {
+    if sample<onset { return 0 }
+    let i=sample-onset
+    if i>=1920 { return 0 }
+    let n=i.to_f64()
+    let tail=1.0-n/1920.0
+    let shell=std.num.max(0.0,1.0-n/288.0)
+    let grain=((i*i*7919+i*1543+37)%8191).to_f64()/4096.0-1.0
+    let crack=7800.0*shell*shell*grain
+    let knock=14500.0*(0.032*n+9.0*n/(96.0+n)).cos()
+    (crack+knock*tail*tail*tail*tail).to_i32()
+}
+
+test "film and live contact start the same seed pop" {
+    let shot=film(72,96)?
+    assert shot.cue && shot.audio_sample==144000
+    let play=play_step(PlayState{tick:60,x: -44,z:0},PlayInput{reach:true})
+    assert play.contact==85
+    let live=play.contact*800
+    assert pop_sample(67999,live)==0 && pop_sample(68000,live)>0
+    assert pop_sample(143999,shot.audio_sample)==0
+    assert pop_sample(144000,shot.audio_sample)==pop_sample(68000,live)
+}
+
+test "seed pop seeks across the attack and silent tail" {
+    let saved=pop_sample(144127,144000)
+    assert pop_sample(145920,144000)==0
+    assert pop_sample(0,144000)==0
+    assert saved!=0 && pop_sample(127,0)==saved
+    for i in 0..1920 {
+        let a=pop_sample(144000+i,144000)
+        assert a>= -32768 && a<=32767 && a==pop_sample(68000+i,68000)
+    }
+}

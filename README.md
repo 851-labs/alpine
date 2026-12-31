@@ -209,3 +209,9 @@ From a valid pose, `try_height` keeps the feet fixed and checks the upper cap's 
 ### Slopes and moving platforms
 
 [Character movement](docs/character.md) combines upright capsules, finite sloped ground and translating boxes. Feed the same platform start pose and displacement to all actors at a given simulation tick. Run `make core` to exercise a full ramp, ferry, jump and rollback sequence.
+
+## Where Alpine is going
+
+The [engine roadmap](docs/roadmap.md) tracks native games, local browser
+play and animated filmmaking in Blood. See what has run on each platform
+and how the two Seedlight examples share a character, prop and animation.

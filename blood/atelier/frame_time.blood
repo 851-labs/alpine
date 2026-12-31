@@ -1,0 +1,50 @@
+namespace atelier
+
+// Frame edges measured from zero. Start sample is inclusive, next start
+// exclusive. Seeking backwards gives the same answer as walking forwards.
+@derive(Copy, std.Json)
+pub struct FrameTime { tick:u64, fraction:f64, audio_sample:u64 }
+
+pub fn frame_time(frame:u64,fps:u64,tick_rate:u64,sample_rate:u64) -> FrameTime fails { Issue } {
+    // Keep both integer products representable before rounding down.
+    let limit=4294967295u64
+    need(frame<=limit,"frame exceeds 32 bits")?
+    need(fps>0 && fps<=limit,"fps must be a positive 32-bit integer")?
+    need(tick_rate>0 && tick_rate<=limit,"tick rate must be a positive 32-bit integer")?
+    need(sample_rate>0 && sample_rate<=limit,"sample rate must be a positive 32-bit integer")?
+    let units=frame*tick_rate
+    FrameTime{tick:units/fps,fraction:(units%fps).to_f64()/fps.to_f64(),
+        audio_sample:frame*sample_rate/fps}
+}
+
+test "an edit can sample animation and audio at the same absolute frame" {
+    let t=frame_time(1,24,60,48000)?
+    assert t.tick==2 && t.fraction==0.5 && t.audio_sample==2000
+    let end=frame_time(240,24,60,48000)?
+    let touch=frame_time(72,24,60,48000)?
+    assert end.audio_sample==480000 && end.tick==600
+    assert touch.audio_sample==144000 && touch.tick==180 && touch.fraction==0.0
+}
+
+test "fractional samples alternate spans without drifting on a fast display" {
+    let a=frame_time(1,144,60,48000)?
+    let b=frame_time(2,144,60,48000)?
+    let c=frame_time(3,144,60,48000)?
+    assert a.tick==0 && b.tick==0 && a.fraction<b.fraction
+    assert c.tick==1 && c.fraction==0.25
+    assert a.audio_sample==333 && b.audio_sample==666 && c.audio_sample==1000
+    let exact=frame_time(144,144,60,48000)?
+    assert exact.tick==60 && exact.fraction==0.0 && exact.audio_sample==48000
+}
+
+test "reject invalid frame clocks before doing arithmetic" {
+    let invalid=try {
+        let sample=frame_time(1,0,60,48000)?
+        false
+    } catch { _ => true }
+    let overflow=try {
+        let sample=frame_time(4294967296,24,60,48000)?
+        false
+    } catch { _ => true }
+    assert invalid && overflow
+}

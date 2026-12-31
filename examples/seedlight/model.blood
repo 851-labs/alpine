@@ -1,0 +1,76 @@
+namespace seedlight
+
+// Instance the same indexed hull for every part. Names survive reordering.
+pub struct Part {
+    id:str, joint:atelier.Pose, radius:atelier.V, paint:atelier.V
+    emission:f64=0.0
+}
+
+priv fn item(id:str,joint:atelier.Pose,radius:atelier.V,paint:atelier.V) -> Part {
+    Part{id:id.clone(),joint,radius,paint}
+}
+
+priv fn at(p:atelier.V) -> atelier.Pose {
+    atelier.identity().child(p,atelier.V{})
+}
+
+pub fn model(s:Tableau) -> Vec<Part> {
+    let brass=atelier.v(212.0,124.0,52.0)
+    let ink=atelier.v(22.0,29.0,41.0)
+    let leaf=atelier.v(49.0,172.0,129.0)
+    let parts:Vec<Part> = []
+    let d=towards(s.root,s.lamp)
+    let body=at(s.root).child(atelier.V{y:0.36},atelier.V{})
+    let head=body.child(atelier.V{y:0.32},atelier.V{x:10.0-16.0*s.glow,y:25.0*d.x})
+    parts.push(item("gardener.coat",body,atelier.v(0.16,0.23,0.14),leaf))
+    parts.push(item("gardener.helmet",head,atelier.v(0.205,0.176,0.18),brass))
+    parts.push(item("gardener.mask",head.child(atelier.V{z:0.123},atelier.V{}),
+        atelier.v(0.17,0.112,0.077),ink))
+    for i in 0..2 {
+        let side=if i==0 { -1.0f64 } else { 1.0f64 }
+        let foot=body.child(atelier.v(side*0.091,-0.26,0.01),atelier.V{})
+        parts.push(item("gardener.boot.$i",foot,atelier.v(0.084,0.1,0.12),ink))
+        let ear=head.child(atelier.v(0.10*side,0.125,0.0),atelier.V{z: -s.ear*side})
+        parts.push(item("gardener.leaf.$i",ear.child(atelier.V{y:0.095},atelier.V{}),
+            atelier.v(0.054,0.124,0.022),leaf))
+        let eye=head.child(atelier.v(side*0.062,0.0,0.196),atelier.V{})
+        parts.push(item("gardener.eye.$i",eye,atelier.v(0.023,0.04*s.lid,0.012),
+            atelier.v(255.0,243.0,193.0)))
+    }
+    let wrist=s.hand.sub(d.scale(0.045))
+    let shoulder=body.p.add(d.scale(0.125)).add(atelier.V{y:0.07})
+    let delta=wrist.sub(shoulder)
+    let y=delta.scale(1.0/delta.length())
+    let z=d.cross(atelier.V{y:1.0})
+    let arm=atelier.Pose{p:shoulder.mix(wrist,0.5),x:y.cross(z),y,z}
+    parts.push(item("gardener.sleeve",arm,atelier.v(0.034,delta.length()*0.5+0.01,0.034),ink))
+    parts.push(item("gardener.glove",at(wrist),atelier.v(0.045,0.045,0.045),brass))
+
+    let base=at(s.lamp)
+    parts.push(item("lantern.pot",base.child(atelier.V{y:0.12},atelier.V{}),
+        atelier.v(0.215,0.12,0.215),brass))
+    parts.push(item("lantern.stem",base.child(atelier.V{y:0.305},atelier.V{}),
+        atelier.v(0.038,0.165,0.038),leaf))
+    let bud=base.child(atelier.V{y:0.48},atelier.V{})
+    let seed=item("lantern.seed",bud,atelier.v(0.105,0.14,0.105),
+        atelier.v(104.0,62.0,38.0).mix(atelier.v(255.0,224.0,125.0),s.glow))
+    seed.emission=s.glow
+    parts.push(move seed)
+    for i in 0..4 {
+        let hinge=bud.child(atelier.V{y: -0.107},atelier.V{y:45.0+90.0*i.to_f64()})
+        let blade=hinge.child(atelier.V{},atelier.V{x:48.0+55.0*s.glow})
+        parts.push(item("lantern.petal.$i",blade.child(atelier.V{y:0.102},atelier.V{}),
+            atelier.v(0.045,0.128,0.022),leaf))
+    }
+    move parts
+}
+
+test "part IDs are unique and stable across lighting the bud" {
+    let a=model(film(120,96)?.scene)
+    let b=model(play_pose(PlayState{}))
+    assert a.len()==18 && b.len()==a.len()
+    for i in 0..a.len() {
+        assert a[i].id==b[i].id
+        for j in 0..i { assert a[i].id!=a[j].id }
+    }
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "scrub"
+    entry: "scrub.main"
+    deps: [Dep { name: "seedlight" }, Dep { name: "atelier" }]
+}

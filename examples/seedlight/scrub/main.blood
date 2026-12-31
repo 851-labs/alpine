@@ -1,0 +1,46 @@
+namespace scrub
+
+@derive(std.Json)
+priv struct Sample {
+    frame:u64, shot:u64, camera:atelier.V, scene:seedlight.Tableau
+    sample:u64, cue:bool, parts:Vec<str>, triangles:u64
+}
+
+priv fn number(s:str) -> u64 fails { atelier.Issue } {
+    std.num.parse_u64(s) catch { _ => fail .Invalid("expected unsigned integer $s") }
+}
+
+priv fn run(args:[str]) needs { std.sys.Stdio } fails { std.sys.IoError,atelier.Issue } {
+    atelier.need(args.len()==3 && (args[0]=="inspect" || args[0]=="ppm"),
+        "scrub inspect|ppm FRAME CUT")?
+    let frame=number(args[1])?
+    let shot=seedlight.film(frame,number(args[2])?)?
+    let hull=atelier.uv_shell(12,6)?
+    let tris=seedlight.triangles(shot.scene,hull)
+    if args[0]=="inspect" {
+        let parts:Vec<str> = []
+        let model=seedlight.model(shot.scene)
+        for part in model { parts.push(part.id.clone()) }
+        let r=Sample{frame,shot:shot.id,camera:shot.camera,scene:shot.scene,
+            sample:shot.audio_sample,cue:shot.cue,parts:move parts,triangles:tris.len()}
+        std.sys.Stdio.write_out(std.json.encode(r))?
+        std.sys.Stdio.write_out("\n")?
+        return
+    }
+    let cam=atelier.perspective(seedlight.film_camera(shot),512,288,52.0,0.01)?
+    let image=atelier.render(cam,tris)
+    std.sys.Stdio.write_out("P6\n512 288\n255\n")?
+    std.sys.Stdio.write_out(image.rgb)?
+}
+
+pub fn main() fails { std.sys.IoError,atelier.Issue } {
+    provide { std.sys.Host } {
+        run(std.os.args()) catch {
+            atelier.Issue.Invalid { reason } => {
+                std.sys.Stdio.eprintln(std.json.encode(atelier.Error{error:reason.clone()}))
+                std.sys.Process.exit(2)
+            }
+            _ => ?
+        }
+    }
+}

@@ -1,0 +1,60 @@
+namespace atelier
+
+// Unit sphere, Y up. Share topology across parts. Scale before applying
+// a rigid pose. Each wedge has its own pole UV and an exact seam position.
+@derive(Copy)
+pub struct ShellPoint { p:V, u:f64, v:f64 }
+pub struct Shell { points:Vec<ShellPoint> = [], indices:Vec<u64> = [] }
+
+priv fn wedge(mut shell:Shell,a:u64,b:u64,c:u64) {
+    shell.indices.push(a)
+    shell.indices.push(b)
+    shell.indices.push(c)
+}
+
+pub fn uv_shell(sides:u64,bands:u64) -> Shell fails { Issue } {
+    need(sides>=3 && sides<=256,"shell needs 3..256 sides")?
+    need(bands>=2 && bands<=256,"shell needs 2..256 bands")?
+    let shell=Shell{}
+    let stride=sides+1
+    for row in 1..bands {
+        let t=row.to_f64()/bands.to_f64()
+        let latitude=(t-0.5)*3.141592653589793
+        let radius=latitude.cos()
+        for col in 0..stride {
+            let u=col.to_f64()/sides.to_f64()
+            let angle=if col==sides { 0.0 } else { u*6.283185307179586 }
+            let p=v(radius*angle.sin(),latitude.sin(),radius*angle.cos())
+            shell.points.push(ShellPoint{p,u,v:t})
+        }
+    }
+    for col in 0..sides {
+        let u=(col.to_f64()+0.5)/sides.to_f64()
+        let pole=shell.points.len()
+        shell.points.push(ShellPoint{p:V{y: -1.0},u,v:0.0})
+        shell.points.push(ShellPoint{p:V{y:1.0},u,v:1.0})
+        wedge(mut shell,pole,col+1,col)
+        let a=col
+        for row in 1..(bands-1) {
+            wedge(mut shell,a,a+1,a+stride)
+            wedge(mut shell,a+1,a+stride+1,a+stride)
+            a=a+stride
+        }
+        wedge(mut shell,a,a+1,pole+1)
+    }
+    move shell
+}
+
+test "indexed wedges face out and interpolate locally across the wrap" {
+    let s=uv_shell(12,6)?
+    assert s.points.len()==89 && s.indices.len()==360
+    assert s.points[0].p.sub(s.points[12].p).length()==0.0
+    assert s.points[0].u==0.0 && s.points[12].u==1.0
+    for i in 0..120 {
+        let a=s.points[s.indices[3*i]]
+        let b=s.points[s.indices[3*i+1]]
+        let c=s.points[s.indices[3*i+2]]
+        assert b.p.sub(a.p).cross(c.p.sub(a.p)).dot(a.p)>0.0
+        assert (a.u-b.u).abs()<0.084 && (b.u-c.u).abs()<0.084 && (c.u-a.u).abs()<0.084
+    }
+}

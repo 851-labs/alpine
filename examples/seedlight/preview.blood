@@ -1,0 +1,53 @@
+namespace seedlight
+
+priv fn unit(v:atelier.V) -> atelier.V {
+    v.scale(1.0/v.length())
+}
+
+pub fn film_camera(shot:Shot) -> atelier.Pose {
+    let target=shot.scene.root.mix(shot.scene.lamp,0.5).add(atelier.V{y:0.54})
+    let z=unit(target.sub(shot.camera))
+    let x=unit(z.cross(atelier.V{y:1.0}))
+    atelier.Pose{p:shot.camera,x,y:x.cross(z),z}
+}
+
+priv fn point(part:Part,p:atelier.V) -> atelier.V {
+    let r=part.radius
+    part.joint.point(atelier.v(r.x*p.x,r.y*p.y,r.z*p.z))
+}
+
+// Flat shading makes the silhouette and faceting explicit in a draft.
+// Both cameras and the play host can submit this triangle list.
+pub fn triangles(scene:Tableau,hull:atelier.Shell) -> Vec<atelier.Triangle> {
+    let parts=model(scene)
+    let out:Vec<atelier.Triangle> = []
+    let light=scene.lamp.add(atelier.V{y:0.48})
+    for part in parts {
+        let vertices:Vec<atelier.V> = []
+        for vertex in hull.points { vertices.push(point(part,vertex.p)) }
+        for i in 0..(hull.indices.len()/3) {
+            let a=vertices[hull.indices[3*i]]
+            let b=vertices[hull.indices[3*i+1]]
+            let c=vertices[hull.indices[3*i+2]]
+            let normal=unit(b.sub(a).cross(c.sub(a)))
+            let delta=light.sub(a.add(b).add(c).scale(1.0/3.0))
+            let key=std.num.max(0.0,normal.dot(atelier.v(-0.4,0.8,0.44)))
+            let warm=scene.glow*std.num.max(0.0,normal.dot(delta))/(0.04+delta.dot(delta))
+            let color=part.paint.scale(0.37+0.73*key+part.emission).add(atelier.v(64.0,29.0,8.0).scale(warm))
+            out.push(atelier.Triangle{a,b,c,color})
+        }
+    }
+    move out
+}
+
+test "film and play submit the same topology to a valid camera" {
+    let hull=atelier.uv_shell(12,6)?
+    let shot=film(72,96)?
+    let view=atelier.perspective(film_camera(shot),512,288,52.0,0.01)?
+    assert view.project(shot.scene.hand).z>0.0
+    let wide=triangles(shot.scene,hull)
+    let play=PlayState{}
+    let cam=atelier.perspective(play_camera(play),512,288,52.0,0.01)?
+    assert cam.project(play_pose(play).target).z>0.0
+    assert wide.len()==2160 && triangles(play_pose(play),hull).len()==wide.len()
+}

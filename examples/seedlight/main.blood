@@ -1,0 +1,32 @@
+namespace seedlight
+
+pub fn main() {}
+
+// Scalar exports deliberately keep the first browser check independent
+// of host windows, files, a GPU, and the size of a native pointer.
+@export("seedlight_replay")
+pub fn replay_check() -> i32 {
+    if !play_probe() { return -1 }
+    let s=PlayState{tick:72,x: -46,z:0,contact:85}
+    let a=play_load(play_save(s)) catch { _ => return -2 }
+    let parts=model(play_pose(a))
+    parts.len().to_i32()
+}
+
+// Report the sample, shot and cue on a single frame. Negative means
+// invalid input. A missed physical contact has its own diagnostic.
+@export("seedlight_frame")
+pub fn frame_check(frame:u32,cut:u32) -> i32 {
+    let shot=film(frame.to_u64(),cut.to_u64()) catch { _ => return -1 }
+    if shot.cue && shot.scene.hand.sub(shot.scene.target).length()>1e-8 { return -2 }
+    let cue:i32=if shot.cue { 1 } else { 0 }
+    shot.audio_sample.to_i32()*10+shot.id.to_i32()*2+cue
+}
+
+test "host probes expose both timelines and reject invalid frames" {
+    assert replay_check()==18
+    assert frame_check(72,96)==1440003
+    assert frame_check(96,96)==1920004
+    assert frame_check(96,108)==1920002
+    assert frame_check(240,96)== -1 && frame_check(1,0)== -1
+}

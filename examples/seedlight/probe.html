@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'">
+<title>Seedlight runtime probe</title>
+<h1>Seedlight runtime probe</h1>
+<p>Choose a trusted local build. This checks Blood replay and seeking only.</p>
+<label>Blood module <input type="file" accept=".wasm"></label>
+<pre role="status">Waiting for a module</pre>
+<script>
+const picker = document.querySelector("input")
+const statusLine = document.querySelector("pre")
+function expect(label, actual, expected) {
+    if (actual !== expected) throw Error(label + " expected " + expected + ", got " + actual)
+}
+async function probe(bytes) {
+    const mod = await WebAssembly.compile(bytes)
+    const imports = WebAssembly.Module.imports(mod)
+    if (imports.length) throw Error("Unresolved imports " + JSON.stringify(imports))
+    const {exports: api} = await WebAssembly.instantiate(mod, {})
+    api.__wasm_call_ctors?.()
+    expect("replay and part count", api.seedlight_replay(), 18)
+    for (const cut of [96, 108]) {
+        for (let f = 239; f >= 0; --f) {
+            const expected = f * 20000 + (f < cut ? 2 : 4) + Number(f === 72)
+            expect("frame " + f + " cut " + cut, api.seedlight_frame(f, cut), expected)
+        }
+    }
+    expect("past end", api.seedlight_frame(240, 96), -1)
+    expect("empty shot", api.seedlight_frame(0, 0), -1)
+    expect("replay after seeking", api.seedlight_replay(), 18)
+}
+picker.onchange = async () => {
+    const file = picker.files[0]
+    if (!file) return
+    picker.disabled = true
+    statusLine.textContent = "Checking…"
+    try {
+        await probe(await file.arrayBuffer())
+        statusLine.textContent = "PASS · replay before and after 480 frame checks"
+    } catch (error) {
+        statusLine.textContent = "FAIL · " + error.message
+    } finally {
+        picker.disabled = false
+    }
+}
+</script>
+</html>

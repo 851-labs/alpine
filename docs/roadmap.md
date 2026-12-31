@@ -1,0 +1,154 @@
+# One engine for games and animated films
+
+Alpine has two equal goals. Run complete games natively on desktops and
+locally in a real browser. Let agents make original animated 3D shorts
+entirely through Alpine code, from an empty scene to the finished film.
+Use Blood for the engine, tools, simulation and creative work. Keep host
+bindings small and identify every remaining adapter.
+
+## Who owns the first two examples
+
+[Seedlight](../examples/seedlight) shares a gardener, a seed lantern and one
+performance. The gardener hesitates, reaches, blinks at the pop and watches
+the leaves unfold. The game lets a player approach from different directions.
+The film follows the encounter across two shots.
+
+| Owner | Deliverable | First acceptance test |
+| --- | --- | --- |
+| Reed | Play, native distribution and browser portability | Restore a save during a reach, collide with the planter, fire one sound and match recorded input on every target |
+| Echo | Film, acting, editorial and sound | Seek either side of the contact and cut. Move the cut and show exactly which images change |
+| Alpine lead | Shared Blood assets, animation, rendering, integration and downstream compatibility | Submit the same model and pose through both views. Check topology, IDs, contact, timing and unchanged simulation |
+| Quinn | Independent replay, visual equivalence and performance review | Check unfamiliar input, camera paths, visible work and losses before comparing speed |
+
+One owner changes a shared interface at a time. Coordinate metres, Y up,
+60 Hz steps and a 48 kHz sample clock. Keep stable part IDs independent of
+array order. [Play](../examples/seedlight/play.blood) and
+[film](../examples/seedlight/film.blood) both call
+[stage](../examples/seedlight/stage.blood). The [model](../examples/seedlight/model.blood)
+instances an [indexed hull](../blood/atelier/shell.blood). The
+[clock](../blood/atelier/frame_time.blood) maps absolute frame numbers to
+tick, fractional phase and first audio sample without accumulating deltas.
+
+## Evidence and next gates
+
+The Seedlight sources and tests are **uncompiled**. The Make targets have
+only been checked by dry run. The [browser probe](../examples/seedlight/probe.html)
+rejected malformed bytes, an undeclared import and missing exports in Node
+with a simulated document. Neither a game nor a film has passed yet.
+
+| Target | Evidence to date | Required next evidence for Reed |
+| --- | --- | --- |
+| Linux native | Existing x86-64 Blood and C++ [embedding](embedding.md), simulation replay and [terminal play](lantern.md) | Build a standalone binary. Play in a real window, check device audio, persist a save across process restart and record GPU work |
+| macOS native | Isolated arm64 [Runner](runner.md) Metal verification on M4 Max within tolerance at `35dd9e6`, including three allowed outline differences on tick 18 | Prove a native Blood build, then a signed app with window, Metal presentation, input, audio and replay on hardware |
+| Windows native | No native result. Blood 0.0.25's local FFI guide lists Linux and Apple static library targets | Establish compiler, object format, runtime and linker support before testing a native executable, graphics, saves and installer on Windows |
+| Browser local | Blood 0.0.25 documents single-threaded bare Wasm. An LLVM Wasm backend and linker are available separately | Link the actual Blood exports, check imports and invoke them in a real browser. Then play a local bundle with networking disabled and no game server |
+| Other targets | No support inferred | Record CPU, ABI, graphics and input capabilities per port. Run the same installed-game checks on each device |
+
+Record the source revision, host OS, browser or graphics driver, hardware,
+build mode and evidence with each result. Track compiler output, execution,
+interactive play and distribution separately. A cross-build, Node or CPU
+draft cannot pass a hardware or browser gate.
+
+### First compiler and runtime experiment
+
+After the Blood tests, stage the flat `*.blood` files of Seedlight and
+Atelier in two package directories of an isolated workspace like
+[the native build driver](../tools/blood.sh). Exclude the separate scrub
+CLI. Use a fresh compiler database. The candidate command from the workspace
+is unverified. Set `BLOOD_WASM_LD` to the installed linker if needed.
+
+```sh
+blood build seedlight.main --target wasm32-unknown-unknown --emit cdylib --db db -o seedlight.wasm
+```
+
+Open the probe locally and choose the trusted result. Require zero imports,
+a replay before and after 480 reverse seeks and rejection of invalid edits.
+Record the first failing build diagnostic, import or frame. If bare linking
+fails, reduce it to a pure Blood step and report the missing runtime feature.
+Evaluate a browser-hosted Blood VM only if needed. Keep gameplay in one place.
+
+The probe uses HTML and JavaScript. The planned browser host supplies event
+timestamps, a WebGPU canvas and WGSL, user-activated Web Audio, local saves
+and a frame scheduler. Test WebGL separately if needed. Refresh views after
+Wasm memory growth. Native bridges still include C++ hosts, Objective-C++
+and Metal shaders. Bash, Make, CMake, Python checks and external media
+encoders remain outside Blood. Inventory each new adapter and replace it
+when a Blood implementation passes the same inputs.
+
+### Play acceptance
+
+1. Run `make atelier-test` and `make seedlight-test`. The 156-step tape
+   should stop at x = −44 cm, z = 0 before the reach. Restore at ticks 72
+   and 96. Expect one contact at tick 85 and sample 68000. Reject corrupt
+   saves. Compare each tick, event and pose against an uninterrupted run.
+2. Add a shared adapter contract for live input, save bytes, draw lists and
+   PCM. Drive free play at varying refresh rates. Verify perspective,
+   animation, movement, collision from all sides and an audible reaction.
+   Pause, lose focus, resize, save, quit and resume. Exercise high refresh
+   without advancing the simulation from the render loop.
+3. Exchange a recorded tape between every real host. Compare integer state
+   and cue samples exactly, report the first divergent field and tick, and
+   bound differences in projected landmarks and moving images separately.
+   Block network requests during local browser play. No remote simulation,
+   streamed frames or second implementation of the rules.
+
+### Film acceptance
+
+1. Start with code alone. The current draft defines 18 named parts,
+   indexed wedges with UVs, flat paints, articulated transforms, a blink,
+   ears, hand contact, opening petals, two moving cameras, simple lighting
+   and a synthesized pop. It still needs reviewed silhouettes, proper
+   joints and weight deformation, planted steps, expressive acting, set
+   dressing, textured materials, shadows and final sound and image output.
+2. Run `make seedlight-inspect`. Scrub any frame directly after building.
+   Standard output is a JSON sample or one 512 × 288 PPM draft.
+
+```sh
+build/seedlight/scrub inspect 72 96
+build/seedlight/scrub inspect 96 108
+build/seedlight/scrub ppm 96 108 > draft.ppm
+```
+
+3. Check 240 frames at 24 fps. Frame 72 is contact at sample 144000.
+   Shot 2 begins at 96. Have a second agent change the cut to 108 with
+   the same source and compare all frames. Only frames 96–107 may change.
+   Compare image hashes outside that interval, stable IDs, poses and PCM.
+   Repeat in shuffled order. Report the first part, field and frame that
+   changed. Measure median warm seek time over 20 seeks separately from
+   compilation. Aim for under one second per draft.
+4. Render the full ten seconds and 480000 audio sample frames in Alpine.
+   Check contact at the mesh, gaze, continuity, light and sync in motion.
+   Deliver a lossless sequence, synchronized master and review encode.
+   Reproduce from an empty output folder. All assets, animation and edits
+   originate in source. No required DCC, imported rig, opaque art or
+   prerecorded replacement frames.
+
+### Shared motion diagnostics
+
+The [subframe prototype](../blood/atelier/subframe.blood) samples local
+track curves before applying the joint hierarchy. It preserves discrete
+attachment changes at the authored tick. Try `asset.pose_at(time)` with
+`time` from `atelier.frame_time` on validated assets. It allocates scratch
+per seek and still needs execution and profiling. A 120 Hz display and
+five samples per 24 fps frame must agree at equal times, including after
+seeking. Test uneven presentation intervals and explicit camera resets too.
+
+Next, the Alpine lead owns traceable stage outputs for the same named
+points across detail levels. Report root, head, camera and screen motion
+separately, sources of displacement, signed seam clearance between keys
+and missing coverage. Require independent targets. Inject a misweighted
+point, a one-tick camera delay and a between-key intersection. Each should
+identify the first bad stage, part and time in text before rendering.
+
+## Capability gaps beyond the examples
+
+| Owner | Work still needed |
+| --- | --- |
+| Alpine lead | Hardware rendering with portable material and shader interfaces, GPU resource lifetime, shadows, post effects, device recovery and per-pass captures |
+| Alpine lead | Physics beyond character queries, broad phase, bodies, constraints, sweeps and repeatable contacts. Migrate native paths behind [parity tests](simulation.md) |
+| Reed | Distribution, signing, updates, save migration, controllers, remapping, scalable text and UI, keyboard navigation, captions, contrast and reduced motion |
+| Reed | Optional [network play](multiplayer.md), browser-compatible transport, prediction and recovery under loss. Keep offline play independent |
+| Echo | Editable modeling, topology and UV tools, procedural materials, curves, IK, constraints, facial controls, skinning, corrective shapes and deformation checks |
+| Echo | Hair, cloth, particles and procedural effects, shot layers, linear color, render passes, compositing, antialiasing, motion blur and high-quality offline output |
+| Alpine lead | Headless inspectors, agent-safe incremental builds, schema and extension versioning, deterministic imports, ownership diagnostics and testable plug-in interfaces |
+| Quinn | Portability matrix, automated tests, profiling and independent reviews. Match cameras, resolution, effects and visible work before alternating standalone trials. Report distributions, hitches, CPU, GPU, memory, load and edit time |

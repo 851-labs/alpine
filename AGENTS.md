@@ -123,3 +123,37 @@ Check the installed API with `blood map` and `blood show`.
   must leave simulation state and replay results unchanged.
 - Reserve stdout for the requested report or byte stream. Send diagnostics to
   stderr. Identify invalid inputs by file, part and field where available.
+
+## Sharing disk space
+
+- Leads pass these rules on to every helper. Check the host's volume budget
+  before large jobs and during long ones. Allow for concurrent builds, temporary
+  files and captures. Defer large writes if the host reports low space.
+- Link immutable game inputs into new task directories one file at a time.
+  Never write through a hard link, symlink or linked parent directory. Before
+  editing, privately copy only the file that will change and atomically replace
+  the local link with that copy. Generators must follow the same rule.
+- Save and verify the selected outputs in a durable location. Once no job or
+  reference needs the working directory, remove your own finished task folder.
+  Respect active cleanup holds. Keep sources, final artwork, releases, saves,
+  unique work, and any directory in use by another agent.
+
+## Games and films have equal priority
+
+Follow the [engine roadmap](docs/roadmap.md). Keep its owners, gaps, tests
+and evidence current as capabilities change.
+
+- Build a full modern engine for native macOS, Linux, Windows and other
+  targets, and for games running locally in a real browser without a game
+  server. Share Blood gameplay and scene code. Verify each host separately
+  with live input, hardware presentation, audio, saves and replay.
+- Make complete original 3D animated shorts possible entirely in Alpine
+  code, from modeling and rigging through acting, lighting, editing, sound
+  and final frames. No mandatory external editor or opaque source assets.
+- Share models, animation sampling and render inputs across both paths.
+  The [Seedlight](examples/seedlight) tests start with `make atelier-test`,
+  `make seedlight-test` and `make seedlight-inspect`. Test seeks and edits
+  against untouched shots and report first differences by stable ID.
+- Name non-Blood dependencies and remaining gaps. Track planned, built,
+  executed and reviewed work separately. Require real target runs before
+  claiming platform support and real motion before claiming visual parity.

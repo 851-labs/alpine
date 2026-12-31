@@ -1,0 +1,71 @@
+namespace atelier
+
+// Sample the authored curve in joint space. Interpolating two world
+// matrices would shorten a rotating limb. Discrete events keep their tick.
+pub fn Track.sample_at(track:Track,time:FrameTime) -> Key fails { Issue } {
+    need(time.fraction>=0.0 && time.fraction<1.0,"track fraction outside [0,1)")?
+    track.validate_keys("sample")?
+    let tick=time.tick
+    if time.fraction==0.0 { return track.sample(tick) }
+    let a=track.keys[0]
+    if tick<a.tick { return a }
+    for i in 1..track.keys.len() {
+        let b=track.keys[i]
+        if tick<b.tick {
+            let u=((tick-a.tick).to_f64()+time.fraction)/(b.tick-a.tick).to_f64()
+            let s=u*u*(3.0-2.0*u)
+            return Key{tick,turn:a.turn.mix(b.turn,s),offset:a.offset.mix(b.offset,s)}
+        }
+        a=b
+    }
+    a
+}
+
+// Use a validated asset. Reuse the integer hierarchy and socket resolver
+// with just one local key per track. This path allocates scratch per seek.
+pub fn Asset.pose_at(a:Asset,time:FrameTime) -> Vec<Pose> fails { Issue } {
+    need(time.fraction>=0.0 && time.fraction<1.0,"pose fraction outside [0,1)")?
+    if time.fraction==0.0 { return a.pose(time.tick,false)? }
+    let sample=Asset{joints:a.joints.clone(),mounts:a.mounts.clone()}
+    for track in a.tracks {
+        let key=track.sample_at(time)?
+        sample.tracks.push(Track{joint:track.joint.clone(),keys:[key]})
+    }
+    sample.pose(time.tick,false)?
+}
+
+test "a rotating arm keeps its length and a socket changes only on the authored tick" {
+    let a=Asset{joints:[Joint{name:"pivot"},Joint{name:"tip",parent:"pivot",at:V{x:1.0}}],
+        tracks:[Track{joint:"pivot",keys:[Key{tick:0},Key{tick:1,turn:V{z:90.0}}]}],
+        mounts:[Mount{name:"light",grips:[Grip{tick:0,socket:"tip"},Grip{tick:1,socket:"pivot"}]}]}
+    let old=a.pose(0,false)?
+    let end=a.pose_at(frame_time(1,60,60,48000)?)?
+    let half=a.pose_at(frame_time(1,120,60,48000)?)?
+    let again=a.pose_at(frame_time(1,120,60,48000)?)?
+    assert half[1].p.sub(old[1].p).length()>0.7
+    assert half[1].p.sub(v(0.5f64.sqrt(),0.5f64.sqrt(),0.0)).length()<1e-9
+    assert half[2].p.sub(half[1].p).length()==0.0 && end[2].p.length()==0.0
+    assert again[1].p.sub(half[1].p).length()==0.0
+}
+
+test "five shutter samples per 24 fps frame agree with both display schedules" {
+    let track=Track{joint:"lift",keys:[Key{tick:0},Key{tick:60,offset:V{y:1.0}}]}
+    let last=0.0
+    for frame in 0..24 {
+        for sub in 0..5 {
+            let index=frame*5+sub
+            let shutter=frame_time(frame*2000+sub*400,48000,60,48000)?
+            assert shutter.audio_sample==index*400
+            let pose=track.sample_at(shutter)?
+            let screen=track.sample_at(frame_time(index,120,60,48000)?)?
+            let u=index.to_f64()/120.0
+            assert (pose.offset.y-u*u*(3.0-2.0*u)).abs()<1e-12
+            assert pose.offset.y==screen.offset.y
+            if index>0 { assert pose.offset.y>last }
+            if index%2==0 { assert pose.offset.y==track.sample(index/2).offset.y }
+            last=pose.offset.y
+        }
+    }
+    let quarter=track.sample_at(frame_time(1,4,60,48000)?)?
+    assert quarter.offset.y==0.15625
+}

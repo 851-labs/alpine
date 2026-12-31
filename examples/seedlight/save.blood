@@ -1,0 +1,55 @@
+namespace seedlight
+
+// Required fields keep truncated saves from inheriting spawn defaults.
+@derive(std.Json)
+priv struct PlaySave { version:u64,tick:u64,x:i64,z:i64,contact:u64 }
+
+pub fn play_save(s:PlayState) -> str {
+    std.json.encode(PlaySave{version:1,tick:s.tick,x:s.x,z:s.z,contact:s.contact})
+}
+
+pub fn play_load(text:str) -> PlayState fails { std.json.Bad,atelier.Issue } {
+    let a=std.json.decode<PlaySave>(text)?
+    atelier.need(a.version==1,"unknown save version")?
+    // Leave room for the reach and glow within exact double tick precision.
+    atelier.need(a.tick<=9007199254740900,"tick out of range")?
+    let x=a.x
+    let z=a.z
+    atelier.need(x>= -200 && x<=200 && z>= -150 && z<=150 &&
+        x%2==0 && z%2==0,"off grid")?
+    let r=x*x+z*z
+    atelier.need(r>=1936,"inside planter")?
+    let c=a.contact
+    atelier.need(c==0 || (c>=54 && c<=a.tick+24),"invalid contact")?
+    let steps=a.tick
+    if c!=0 {
+        if a.tick<=c+60 { atelier.need(r<=3600,"out of reach")? }
+        steps=c-24
+        if a.tick>c+60 { steps=steps+(a.tick-c-60) }
+    }
+    let d=steps.to_i64()*2
+    atelier.need(x>= -120-d && x<= -120+d && z>=24-d && z<=24+d,"position too early")?
+    PlayState{tick:a.tick,x,z,contact:c}
+}
+
+test "reload halfway through a reach preserves the chime" {
+    let s=PlayState{}
+    for i in 0..44 { s=play_step(s,PlayInput{x:1,reach:true}) }
+    let t=play_load(play_save(s))?
+    assert t.tick==44 && t.contact==57 && t.x==s.x && t.z==s.z
+    for i in 0..14 {
+        t=play_step(t,PlayInput{})
+        assert play_cue(t)==(i==12)
+    }
+}
+
+test "reject invalid seed saves" {
+    for bad in [PlayState{x:202},PlayState{x:0,z:0},PlayState{x:0},
+                PlayState{tick:40,x: -50,z:0,contact:65}] {
+        let rejected=try {
+            let s=play_load(play_save(bad))?
+            false
+        } catch { _ => true }
+        assert rejected
+    }
+}

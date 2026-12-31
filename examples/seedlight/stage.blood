@@ -1,0 +1,46 @@
+namespace seedlight
+
+@derive(Copy, std.Json)
+pub struct Tableau {
+    root:atelier.V, lamp:atelier.V, hand:atelier.V, target:atelier.V
+    glow:f64, lid:f64, ear:f64
+}
+
+priv fn ease(t:f64) -> f64 {
+    let x=std.num.clamp(t,0.0,1.0)
+    x*x*(3.0-2.0*x)
+}
+
+priv fn towards(root:atelier.V,lamp:atelier.V) -> atelier.V {
+    let d=atelier.v(lamp.x-root.x,0.0,lamp.z-root.z)
+    if d.length()<1e-6 { return atelier.V{x:1.0} }
+    d.scale(1.0/d.length())
+}
+
+// Seconds from contact. The hand landmark is the leading surface of
+// the mitten. The bud has a circular cross-section at that height.
+pub fn stage(root:atelier.V,lamp:atelier.V,since_touch:f64) -> Tableau {
+    let d=towards(root,lamp)
+    let t=since_touch
+    let rest=root.add(d.scale(0.235)).add(atelier.V{y:0.36})
+    let target=lamp.sub(d.scale(0.105)).add(atelier.V{y:0.48})
+    let reach=ease((t+0.4)/0.4)*(1.0-ease((t-0.24)/0.62))
+    let arc=0.09*4.0*reach*(1.0-reach)
+    let hand=rest.mix(target,reach).add(atelier.V{y:arc})
+    let surprise=ease((t+0.08)/0.16)*(1.0-ease((t-0.1)/0.19))
+    let glow=ease(t/0.8)
+    let lid=1.0-0.90*surprise+0.20*glow
+    let ear=36.0+24.0*surprise-25.0*glow
+    Tableau{root,lamp,hand,target,glow,lid,ear}
+}
+
+test "reach holds against the bud and then relaxes" {
+    let lamp=atelier.V{}
+    for root in [atelier.V{x:0.52},atelier.V{z: -0.52}] {
+        let a=stage(root,lamp,0.0)
+        let b=stage(root,lamp,0.1)
+        let c=stage(root,lamp,1.0)
+        assert a.hand.sub(a.target).length()<1e-9 && b.hand.sub(a.hand).length()<1e-9
+        assert c.hand.sub(c.target).length()>0.1 && c.lid>b.lid && c.ear<b.ear
+    }
+}
