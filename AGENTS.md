@@ -1,0 +1,88 @@
+# Working on Alpine
+
+Build one headless game engine and 3D authoring toolkit in Blood. An agent should be
+able to edit one part of a game, run it and inspect the result while other agents
+work on the same scene.
+
+- Alpine is public. Keep secrets, local paths and private game assets, code and
+  captures out of commits. Reproduce downstream bugs with a small public example.
+- Write new engine code and repository tools in Blood. The
+  [README](README.md) tracks the remaining C++ and Python. During migration,
+  replay identical inputs through both implementations, compare state at each
+  tick and preserve the [native interfaces](docs/embedding.md) used by games.
+- Support a complete run from the command line without a window or editor.
+  Report the inputs, seed and first failing tick so another agent can reproduce
+  the problem.
+- Update the example and its docs when you change a command, output field or
+  file format.
+
+## Work in parallel
+
+- Check `git status` first. Agree on shared names, units and interfaces. Commit
+  only your files. Remove your own worktree with `git worktree remove PATH`
+  once its work is on main. Leave other agents’ worktrees and builds alone.
+- Use a distinct `OUT` per concurrent job, such as `make OUT=build/rig atelier`,
+  or a separate CMake `-B` directory. Reuse it between edits. Write previews and
+  generated assets outside source directories.
+- Reusable modeling, rigging, animation and rendering belong in
+  [Atelier](blood/atelier). Keep game rules, art and tuning in `examples/<game>/`.
+  Make discovers each example’s `scene.mk` automatically.
+- Split assets into `*.part.json` files. Give each joint, track, mesh and
+  material one owner. Resolve references by name. Report both files on a
+  conflict. Check that reversing assembly order gives the same result and a
+  failed edit preserves the last good output. See [Beacon](docs/beacon.md)
+  and [parallel gameplay rules](docs/features.md).
+
+## Check your change
+
+Run from the repository root with GNU Make 4.3+, Bash and Blood 0.0.25.
+Use a `TMPDIR` that supports private directories. See the [build notes](docs/embedding.md)
+for native dependencies. Pick the checks that cover your change.
+
+| Changed area | Check |
+| --- | --- |
+| Asset library, sockets or gear | `make atelier-test` for quick edits, then `make beacon beacon-kits` |
+| Skinning, seams or motion | `make piper` and `make piper-section` |
+| [Fixed steps, history or input correction](docs/simulation.md) | `make sim-test` during edits, then `make parity` against native Orbit |
+| Crosswind game, replay or bundle | `make crosswind` |
+| Native simulation, collision or rasterizer | `make core` |
+| Orbit rules or native bindings | `make rules` during edits, then `make test` |
+| Feature ownership and composition | `make plan`, `make relay` and `make demo` |
+| 3D traversal or character movement | `make tideway` or `make skyferry` |
+| Installed SDK or CMake integration | `bash tools/consumer-test.sh` |
+
+Build once. For data edits, rerun just the preview and the checks. These commands
+render the lantern at tick 60 and check its transfer across 131 frames.
+
+```sh
+make atelier
+tool=build/atelier/atelier
+"$tool" preview examples/beacon/parts build/atelier/look.ppm 60 18
+"$tool" audit examples/beacon/parts 131
+```
+
+- Keep a regression test that fails on the old behavior.
+- For [Piper](docs/piper.md), `measure`
+  determines whether the fit passes. `section` can render a failing pose.
+  For [Crosswind](docs/crosswind.md), a valid losing run exits zero. Check
+  `complete` and `first_miss`.
+- Inspect real frames for visual changes and a full clip for motion. Compare
+  the same camera and ticks before and after. `make screenshot-test` checks
+  committed images. `make screenshots` regenerates them.
+- Report performance with the machine, workload and median edit-to-preview
+  time. Separate compile time from warm edits. Verify which unrelated inputs
+  and outputs stayed untouched.
+
+## Writing Blood
+
+Follow the [Blood style guide](https://github.com/anomalyco/blood/blob/HEAD/docs/style.md).
+Check the installed API with `blood map` and `blood show`.
+
+- Use searchable domain names and explicit units such as `yaw_degrees` and
+  `edit_us`. Prefer the standard library and typed errors.
+- Borrow by default. Use `move` to transfer ownership and `.clone()` for a
+  second owner.
+- Advance simulation on fixed ticks. Sampling a pose or rendering a frame
+  must leave simulation state and replay results unchanged.
+- Reserve stdout for the requested report or byte stream. Send diagnostics to
+  stderr. Identify invalid inputs by file, part and field where available.
