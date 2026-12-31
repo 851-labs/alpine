@@ -1,0 +1,91 @@
+namespace atelier
+
+priv fn paired_take(leak:bool) -> FacePairReport fails { Issue } {
+    let marks=[FacePoint{name:"corner",weights:[Weight{bone:"head",amount:1.0}]},
+               FacePoint{name:"chin",weights:[Weight{bone:"head",amount:1.0}]}]
+    if leak {
+        marks[1].weights=[Weight{bone:"head",amount:0.5},Weight{bone:"collar",amount:0.375},
+                          Weight{bone:"trim",amount:0.125}]
+    }
+    let frames:Vec<FacePair> = []
+    for i in 0..3 {
+        let body=identity().child(v(2.0,0.8,0.1),V{z:15.0})
+        let turn=i.to_f64()*10.0
+        let head=body.child(V{y:0.6},V{y:turn})
+        let parent=body.child(V{y:0.6},V{})
+        // The expression changes every tick. Only the turning head should
+        // change X and Z. Both passes include the same authored expression.
+        let chin=v(0.0,-0.08-0.01*i.to_f64(),0.09)
+        let corner=head.point(v(0.02,0.0,0.07))
+        let correct=head.point(chin)
+        let posed=V{}
+        for w in marks[1].weights {
+            let joint=if w.bone=="head" { head } else { parent }
+            posed=posed.add(joint.point(chin).scale(w.amount))
+        }
+        frames.push(FacePair{tick:10*i,head,posed:[corner,posed],locked:[corner,correct]})
+    }
+    face_pair("head",marks,frames,0.001)?
+}
+
+test "expression survives a locked-head reference and the worst neighbor is reported" {
+    let fault=paired_take(true)?
+    assert !fault.drift.pass && fault.drift.failed==2 && fault.drift.checked==6
+    assert fault.drift.point=="chin" && fault.drift.first_tick==10 && fault.drift.tick==20
+    assert (fault.drift.worst-0.01562833599002373).abs()<1e-9
+    assert fault.neighbor=="collar" && fault.amount==0.375
+    let corrected=paired_take(false)?
+    assert corrected.drift.pass && corrected.drift.worst<1e-10 && corrected.neighbor.is_empty()
+}
+
+test "lid travel normalizes different rest heights and ignores only authored winks" {
+    let a=LidTravel{open:10.0,closed:2.0}
+    let b=LidTravel{open:17.0,closed:5.0}
+    let samples=[LidHeights{tick:1,left:10.0,right:17.0},LidHeights{tick:2,left:6.0,right:17.0},
+                 LidHeights{tick:3,left:2.0,right:5.0},LidHeights{tick:4,left:10.0,right:5.0,wink:true}]
+    let fault=blink_sync(a,b,samples,0.05)?
+    assert !fault.pass && fault.failed==1 && fault.first_tick==2 && fault.worst_gap==0.5
+    samples[1].right=11.0
+    let corrected=blink_sync(a,b,samples,0.05)?
+    assert corrected.pass && corrected.checked==3 && corrected.worst_gap==0.0
+    samples[3].wink=false
+    let late=blink_sync(a,b,samples,0.05)?
+    assert !late.pass && late.first_tick==4 && late.worst_gap==1.0
+}
+
+priv fn invalid_travel(a:LidTravel,frames:[LidHeights]) -> bool {
+    try {
+        let unexpected=blink_sync(a,LidTravel{open:1.0,closed:0.0},frames,0.05)?
+        false
+    } catch { Issue.Invalid {..} => true }
+}
+
+test "a wink cannot hide malformed input or stand in for a blink" {
+    let travel=LidTravel{open:1.0,closed:0.0}
+    let blink=LidHeights{tick:1,left:0.0,right:0.0}
+    let wink=LidHeights{tick:2,left:1.0,right:0.0,wink:true}
+    assert invalid_travel(travel,[wink])
+    assert invalid_travel(travel,[wink,blink])
+    assert invalid_travel(LidTravel{open:1.0,closed:1.0},[blink])
+    let overshoot=blink_sync(travel,travel,[LidHeights{tick:1,left:-0.25,right:0.0}],0.05)?
+    assert !overshoot.pass && overshoot.worst_gap==0.25
+}
+
+priv fn invalid_pair(points:[FacePoint],frames:[FacePair]) -> bool {
+    try {
+        let unexpected=face_pair("head",points,frames,0.001)?
+        false
+    } catch { Issue.Invalid {..} => true }
+}
+
+test "paired face checks reject malformed influences and incomplete locked frames" {
+    let marks=[FacePoint{name:"chin",weights:[Weight{bone:"head",amount:0.5}]}]
+    let take=[FacePair{tick:1,head:identity(),posed:[V{}],locked:[V{}]}]
+    assert invalid_pair(marks,take)
+    marks[0].weights.push(Weight{bone:"head",amount:0.5})
+    assert invalid_pair(marks,take)
+    marks[0].weights[1].bone="collar"
+    assert !invalid_pair(marks,take)
+    take[0].locked=[]
+    assert invalid_pair(marks,take)
+}

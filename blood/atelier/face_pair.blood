@@ -1,0 +1,78 @@
+namespace atelier
+
+pub struct FacePoint { name:str, weights:Vec<Weight> }
+pub struct FacePair {
+    tick:u64, head:Pose
+    posed:Vec<V>, locked:Vec<V>
+}
+pub struct FacePairReport {
+    drift:FaceReport
+    neighbor:str="", amount:f64=0.0
+}
+
+// Evaluate the same facial controls twice. In the locked pass all palette
+// entries use the head's skinning matrix. Both sets of points must already
+// be in the same world frame. The strongest neighbor is a clue, not proof
+// of which joint caused the observed movement.
+pub fn face_pair(head:str,marks:[FacePoint],frames:[FacePair],limit:f64) -> FacePairReport fails { Issue } {
+    need(!head.trim().is_empty(),"empty head joint")?
+    let take=FaceTake{limit,landmarks:[],samples:[]}
+    for mark in marks {
+        need(mark.weights.len()>0 && mark.weights.len()<=4,"expected 1..4 weights at ${mark.name}")?
+        let sum=0.0
+        let names=Set.new<str>()
+        for w in mark.weights {
+            need(!w.bone.trim().is_empty() && names.insert(w.bone.clone()),
+                 "invalid joint at ${mark.name}")?
+            need(w.amount>0.0 && w.amount<=1.0,"invalid joint weight at ${mark.name}")?
+            sum=sum+w.amount
+        }
+        need((sum-1.0).abs()<=1e-6,"invalid weight sum at ${mark.name}")?
+        take.landmarks.push(FaceLandmark{name:mark.name.clone(),neutral:V{}})
+    }
+    for frame in frames {
+        need(frame.locked.len()==marks.len(),"missing locked points at tick ${frame.tick}")?
+        let target=Vec.with_capacity<V>(marks.len())
+        for p in frame.locked {
+            target.push(frame.head.unrotate(p.sub(frame.head.p)))
+        }
+        take.samples.push(FaceSample{tick:frame.tick,head:frame.head,
+            points:frame.posed.clone(),target:move target})
+    }
+    let drift=take.check()?
+    let result=FacePairReport{drift:move drift}
+    for mark in marks {
+        if mark.name!=result.drift.point { continue }
+        for w in mark.weights {
+            if w.bone!=head && w.amount>result.amount {
+                result.neighbor=w.bone.clone()
+                result.amount=w.amount
+            }
+        }
+    }
+    result
+}
+
+@derive(Copy)
+pub struct LidTravel { open:f64, closed:f64 }
+@derive(Copy)
+pub struct LidHeights { tick:u64, left:f64, right:f64, wink:bool=false }
+
+// Use each lid's own travel. Leave overshoot visible. Winks are explicitly
+// authored and never inferred from the magnitude of an observed gap.
+pub fn blink_sync(left:LidTravel,right:LidTravel,frames:[LidHeights],limit:f64) -> FaceSyncReport fails { Issue } {
+    let l=left.closed-left.open
+    let r=right.closed-right.open
+    need(l!=0.0 && r!=0.0 && face_magnitude(l.abs()) && face_magnitude(r.abs()),
+         "invalid eyelid travel")?
+    let pairs=Vec.with_capacity<FaceControlPair>(frames.len())
+    for i in 0..frames.len() {
+        let f=frames[i]
+        need(i==0 || f.tick>frames[i-1].tick,"unordered blink tick ${f.tick}")?
+        need(face_magnitude(f.left.abs()) && face_magnitude(f.right.abs()),"invalid eyelid height at ${f.tick}")?
+        if !f.wink {
+            pairs.push(FaceControlPair{tick:f.tick,left:(f.left-left.open)/l,right:(f.right-right.open)/r})
+        }
+    }
+    face_sync(pairs,limit)?
+}
