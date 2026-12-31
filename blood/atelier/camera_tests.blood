@@ -1,0 +1,54 @@
+namespace atelier
+
+test "a rejected camera matrix preserves the previously accepted frame" {
+    let m=Vec.filled<f32>(16,0.0)
+    let up=V{y:1.0}
+    let target=V{z:-1.0}
+    assert camera_clip(V{},target,up,90.0,1.0,1.0,16.0,mut m)
+    let good=m.clone()
+    // Finite inputs but the horizontal coefficient exceeds the upload range.
+    assert !camera_clip(V{},target,up,90.0,1e-31,1.0,16.0,mut m)
+    for i in 0..16 { assert m[i]==good[i] }
+}
+
+priv fn projected_row(m:[f32],row:u64,p:V) -> f64 {
+    m[row].to_f64()*p.x+m[row+4].to_f64()*p.y+m[row+8].to_f64()*p.z+m[row+12].to_f64()
+}
+
+test "a packed camera and its world rays agree at the near and far planes" {
+    for side in [-1.0f64,1.0f64] {
+        let eye=v(5.0,-2.0,1.0)
+        let pose=Pose{p:eye,x:v(0.0,0.0,side),y:v(0.0,1.0,0.0),z:v(1.0,0.0,0.0)}
+        let cam=perspective(pose,320,180,72.0,1.0)?
+        let grid=cam.rays()?
+        let m=Vec.filled<f32>(16,0.0)
+        assert cam.clip(32.0,mut m)
+        for sample in [v(0.5,0.5,1.0),v(319.5,179.5,32.0),v(64.5,92.5,4.0)] {
+            let p=eye.add(grid.ray(sample.x,sample.y).scale(sample.z))
+            let w=projected_row(m,3,p)
+            assert (w-sample.z).abs()<1e-6
+            let x=160.0*(1.0+projected_row(m,0,p)/w)
+            let y=90.0*(1.0-projected_row(m,1,p)/w)
+            let depth=projected_row(m,2,p)/w
+            assert (x-sample.x).abs()<0.0001 && (y-sample.y).abs()<0.0001
+            assert (depth-32.0/31.0*(1.0-1.0/sample.z)).abs()<1e-6
+        }
+    }
+}
+
+test "square perspective camera matches vertical FOV and rejects a turntable or invalid depth" {
+    let cam=perspective(identity(),128,128,60.0,0.125)?
+    let m=Vec.filled<f32>(16,0.0)
+    assert cam.clip(100.0,mut m)
+    let shifted=Vec.filled<f32>(16,0.0)
+    assert camera_clip(V{},V{z:-1.0},V{y:1.0},60.0,1.0,0.125,100.0,mut shifted)
+    for i in 0..16 {
+        let expected=if i==10 || i==11 { -shifted[i] } else { shifted[i] }
+        assert (m[i]-expected).abs()<1e-6
+    }
+    let good=m.clone()
+    let short=Vec.filled<f32>(15,1.0)
+    assert !cam.clip(50.0,mut short) && short[0]==1.0
+    assert !cam.clip(0.125,mut m) && !lens(30.0).clip(50.0,mut m)
+    for i in 0..16 { assert m[i]==good[i] }
+}

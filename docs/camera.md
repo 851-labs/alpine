@@ -41,6 +41,31 @@ vectors to a fullscreen shader or sample fractional coordinates directly.
 Rays have unit forward depth. Normalize only when you need a direction
 or a distance along the ray. Turntable previews have no perspective grid.
 
+## Use the same perspective on a GPU
+
+Keep the lens that generated the rays. Pass the far plane in the same
+units as the near plane. This also preserves roll and the handedness
+of the original frame.
+
+```blood
+let matrix=Vec.filled<f32>(16,0.0)
+if !cam.clip(420.0,mut matrix) { return false }
+```
+
+Upload the 16 floats in column-major order. Multiply by a world position
+with W = 1. After dividing XYZ by clip W, X and Y span [−1, 1] with Y
+pointing up. The near plane has depth zero and the far plane has depth
+one. Use a top-left viewport to match `cam.project`. Its reciprocal
+forward depth corresponds to **1 / clip W**. The GPU depth channel stores
+clip Z divided by clip W.
+
+If you have a vertical field of view and a look-at target, the existing
+`atelier.camera_clip` entry point still accepts those directly. Check
+the boolean before submitting either matrix. A failed call leaves the
+destination unchanged, so you can explicitly keep the last good frame.
+Turntable cameras, short buffers and a far plane at or before the near
+plane fail. Both APIs reject coefficients outside ±1e30.
+
 ## A horizon that follows the world
 
 Use the world's up direction and a few color stops. This example puts

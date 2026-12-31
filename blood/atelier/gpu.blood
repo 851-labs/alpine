@@ -35,13 +35,27 @@ pub fn camera_clip(eye:V,target:V,up:V,fov:f64,aspect:f64,near:f64,far:f64,
     let scale=angle.cos()/angle.sin()
     let x=right.scale(scale/aspect)
     let y=right.cross(forward).scale(scale)
-    let z=forward.scale(far/(far-near))
-    column(mut dst,0,v(x.x,y.x,z.x),forward.x)
-    column(mut dst,4,v(x.y,y.y,z.y),forward.y)
-    column(mut dst,8,v(x.z,y.z,z.z),forward.z)
-    column(mut dst,12,v(-eye.dot(x),-eye.dot(y),-eye.dot(z)-near*far/(far-near)),-eye.dot(forward))
-    for i in 0..16 {
-        if !(dst[i].abs()<=1e30) { return false }
+    write_clip(eye,x,y,forward,near,far,mut dst)
+}
+
+// Camera-space axes already carry the handedness and the roll.
+// Preserve the projection chosen for CPU rendering, including its FOV.
+pub fn Lens.clip(cam:Lens,far:f64,mut dst:[f32]) -> bool {
+    if cam.frame is .Some(frame) {
+        if cam.width==0 || cam.height==0 || !(cam.focal>0.0) { return false }
+        let x=frame.x.scale(2.0*cam.focal/cam.width.to_f64())
+        let y=frame.y.scale(2.0*cam.focal/cam.height.to_f64())
+        return write_clip(frame.p,x,y,frame.z,cam.near_plane,far,mut dst)
     }
+    false
+}
+
+priv fn write_clip(eye:V,x:V,y:V,forward:V,near:f64,far:f64,mut dst:[f32]) -> bool {
+    if dst.len()!=16 || !(near>0.0 && far>near) { return false }
+    let z=forward.scale(far/(far-near))
+    let data=[x.x,y.x,z.x,forward.x,x.y,y.y,z.y,forward.y,x.z,y.z,z.z,forward.z,
+              -eye.dot(x),-eye.dot(y),-eye.dot(z)-near*far/(far-near),-eye.dot(forward)]
+    for value in data { if !(value.abs()<=1e30) { return false } }
+    for i in 0..16 { dst[i]=data[i].to_f32() }
     true
 }
