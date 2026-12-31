@@ -46,6 +46,8 @@ For a native game with its own transport, run `make native-client` to [test pers
 
 [Check a packed animated character](docs/runner.md) with `make runner-cycle`. Blood renders a full CPU cycle. An independent decoder checks vertices, silhouette and depth. The offscreen Metal check passed four poses and a modified input on an Apple M4 Max. Tick 18 had three outline differences within tolerance.
 
+Use `make runner-stream` to [change visibility between frames](docs/runner.md#stream-indexed-sections) without rebuilding the mesh. The three-slot host has a separate Metal check pending hardware validation.
+
 Run `make atelier-test` to [check facial landmarks](docs/face.md) on a four-weight mask. The test follows a turning head and an authored jaw opening, then locates a lip pulled sideways during idle. Use [facecheck](docs/facecheck.md) to check evaluated points, compare two skinning passes or measure blink symmetry from a file or stdin.
 
 Run `make footing` for [foot placement checks on two different rigs](docs/footing.md). Use `build/footing/footing check FILE.json` with the posed foot markers from your own game. Use `build/footing/footing profile FILE.json` to [isolate a bad stance](docs/footing.md#find-a-single-bad-stance) and compare it with typical plant motion.

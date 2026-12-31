@@ -119,9 +119,12 @@ struct Frame {
             samples.data(),samples.size())==1;
     }
 
-    void pose(double phase) {
+    void pose(double phase, float shift=0) {
         require(runner_frame(phase,controls.data(),controls.size(),palette.data(),palette.size(),
                              camera.data(),camera.size())==1,"frame");
+        // Optional off-axis projection for the host-side stream challenge.
+        // Add a fraction of clip W to clip X, before either evaluator runs.
+        if (shift!=0) for (int i=0;i<4;++i) camera[4*i]+=shift*camera[4*i+3];
         require(evaluate(),"evaluate");
         for (size_t i=0; i<vertices.size(); ++i)
             require(runner_ref::evaluate(reinterpret_cast<const unsigned char*>(&vertices[i]),
@@ -250,9 +253,28 @@ struct Frame {
     }
 };
 
+#include "runner_queue.hpp"
+#include "runner_stream.hpp"
+
 int main(int argc,char **argv) {
     std::setvbuf(stdout,nullptr,_IOLBF,0);
     const bool cycle=argc==3 && std::string(argv[2])=="--cycle";
+    if (argc==3 && std::string(argv[2])=="--stream") {
+        check_readbacks();
+        Frame f;
+        f.pose(0);
+#ifdef ALPINE_METAL_STREAM
+        auto stream=alpine::metal::open_stream("platform/metal/packed.metal",f.packet(),640,480);
+        require(bool(stream),"open stream");
+        check_stream(*stream,f,argv[1]);
+        std::puts("PASS Metal Runner stream");
+#else
+        SoftwareQueue stream(f);
+        check_stream(stream,f,argv[1]);
+        std::puts("PASS CPU Runner stream");
+#endif
+        return 0;
+    }
     if (argc!=2 && !cycle) return 2;
     check_readbacks();
     Frame f;

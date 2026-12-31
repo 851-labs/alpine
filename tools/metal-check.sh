@@ -4,23 +4,29 @@
 set -eu
 cd "$(dirname "$0")/.."
 scene=${3:-pennant}
+driver=$scene
+backend=probe
+flag=-DALPINE_METAL
 case "$scene" in
     pennant) frames=(0 1) ;;
     runner) frames=(0 6 12 18) ;;
-    *) echo 'Expected pennant or runner' >&2; exit 2 ;;
+    stream) frames=(0 1 2); driver=runner; backend=stream; flag=-DALPINE_METAL_STREAM ;;
+    *) echo 'Expected pennant, runner or stream' >&2; exit 2 ;;
 esac
-lib=${1:-build/$scene}
+lib=${1:-build/$driver}
 out=${2:-build/metal}
 if [[ $(uname -s) != Darwin ]]; then
-    echo "Metal validation requires macOS. Use make $scene for the CPU check." >&2
+    cpu=$scene
+    if [[ $scene == stream ]]; then cpu=runner-stream; fi
+    echo "Metal validation requires macOS. Use make $cpu for the CPU check." >&2
     exit 2
 fi
 if ! xcode-select -p >/dev/null 2>&1; then
     echo "An existing Apple developer toolchain is required." >&2
     exit 2
 fi
-test -s "$lib/$scene.a" && test -s "$lib/$scene.h" || {
-    echo "Expected the matching $scene.a and $scene.h in $lib" >&2
+test -s "$lib/$driver.a" && test -s "$lib/$driver.h" || {
+    echo "Expected the matching $driver.a and $driver.h in $lib" >&2
     exit 2
 }
 mkdir -p "$out"
@@ -28,10 +34,14 @@ TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/$scene.XXXXXXXX")
 export TMPDIR
 trap 'rm -rf -- "$TMPDIR"' EXIT
 export CLANG_MODULE_CACHE_PATH="$TMPDIR/modules"
-xcrun clang++ -arch arm64 -mmacosx-version-min=15.0 -std=c++17 -O2 -Wall -Wextra -fobjc-arc -DALPINE_METAL \
-    -I"$lib" "tests/$scene.cpp" platform/metal/probe.mm "$lib/$scene.a" \
+xcrun clang++ -arch arm64 -mmacosx-version-min=15.0 -std=c++17 -O2 -Wall -Wextra -fobjc-arc "$flag" \
+    -I"$lib" "tests/$driver.cpp" "platform/metal/$backend.mm" "$lib/$driver.a" \
     -framework Foundation -framework Metal -o "$TMPDIR/probe"
-"$TMPDIR/probe" "$TMPDIR"
+if [[ $scene == stream ]]; then
+    "$TMPDIR/probe" "$TMPDIR" --stream
+else
+    "$TMPDIR/probe" "$TMPDIR"
+fi
 for n in "${frames[@]}"; do
     test -s "$TMPDIR/$scene-$n.ppm"
 done

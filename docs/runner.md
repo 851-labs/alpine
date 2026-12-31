@@ -151,3 +151,80 @@ uploads buffers, encodes commands, waits and reads back each draw. Shader code
 is hand-written MSL and verification is C++17. The probe recreates resources
 per draw. It does not test frame scheduling, shadows, texture sampling,
 presentation, performance or integration into a game.
+
+## Stream indexed sections
+
+Run `make runner-test runner-stream` for a headless test of a multi-frame
+host. The CPU consumer deliberately delays deformation until readback.
+It uses a snapshot of each submission, so overwriting the caller's buffers
+or reading another slot first must leave the image unchanged.
+
+### Build a draw list in Blood
+
+Use [`atelier.indexed_draws`](../blood/atelier/draws.blood) with a triangle
+index buffer split into ordered, non-overlapping sections. Mark each section
+with a bit mask. Bits can stand for visibility sets or render passes. A section
+is drawn once when any requested bit is present.
+
+```blood
+let sections=[atelier.DrawSection{first:0,count:6,mask:3},
+              atelier.DrawSection{first:6,count:3,mask:1},
+              atelier.DrawSection{first:9,count:3,mask:2}]
+let pairs=Vec.filled<u32>(6,0)
+let n=atelier.indexed_draws(12,sections,2,mut pairs)
+```
+
+This produces two commands, (0, 6) and (9, 3). Both numbers count indices.
+Only the first `2*n` words belong to the current pass. Zero is a valid
+clear-only pass. Negative means the input or output capacity failed
+validation. The entire destination stays untouched on refusal. Check
+`blood_last_trap_code()` immediately after native calls, since a trap can
+also return zero. Never submit the previous contents after a failed call.
+
+[Runner](../examples/runner/draws.blood) assigns one bit to each of its
+sixteen shells. `runner_draws(mask, pairs, capacity_in_words)` accepts a
+16-bit mask and returns the number of commands. Use 32 words for the
+largest list. The test independently expands each selected shell into
+triangles to verify the offsets, shading, coverage and depth.
+
+### Host contract
+
+[Stream](../platform/metal/stream.hpp) uses one encoding thread, a fixed
+target size and one immutable packed mesh. The native backend creates the
+device, command queue, pipelines and three slots once. It stages vertices,
+indices and shape records in private GPU buffers. Each slot has its own
+palette, controls, camera, targets and readback buffers. Use the same rigid
+transforms and finite inputs as the single-draw probe.
+
+1. Open a stream with `open_stream`. The mesh must pass `PackedMesh::valid()`.
+2. Choose a free slot from 0 to 2. Submit a strictly increasing positive
+   ticket with the palette, camera, controls and draw list. Input lengths
+   count floats or words. The host can reuse those arrays when submit returns.
+3. Read a specific slot with its matching ticket into 12 floats per vertex,
+   one float per depth pixel and four bytes per color pixel. The read waits
+   for that slot's command. A rejected request leaves the slot unchanged.
+   A failed GPU completion retires the slot and invalidates the output.
+   Destroying the stream waits for outstanding work.
+
+The [schedule](../tests/runner_stream.hpp) fills all slots, retires them out
+of order and reuses each one. The harness varies horizontal projection as
+well as pose and visibility. It zeroes the submitted arrays immediately.
+An empty pass must clear all 307,200 depth and alpha samples. The next
+submission to that slot must restore the character. Captures 0, 1 and 2
+come from tickets 1, 4 and 7.
+
+### Separate Apple check
+
+**Hardware validation pending for the stream.** Use `make runner-stream-metal`
+on an isolated Apple silicon host with the requirements above. With a
+matching prebuilt arm64 archive and header, use
+
+```sh
+MTL_DEBUG_LAYER=1 bash tools/metal-check.sh build/apple/runner build/metal-stream stream
+```
+
+Require exit 0, no Metal validation errors and `PASS Metal Runner stream`.
+Compare the three RGB captures only after a successful run. The Metal test
+reuses Runner's MSL and verification thresholds. It exercises offscreen
+encoding and inspection. It does not measure throughput or cover presentation,
+resizing, shadow passes, material textures or game integration.

@@ -42,7 +42,14 @@ priv fn triangle(a:PixelVertex,b:PixelVertex,c:PixelVertex,mut rgba:[u8],mut dep
 
 @export("runner_preview")
 pub fn preview(vertices:[atelier.SkinVertex],indices:[u32],samples:[f32],mut rgba:[u8],mut depth:[f32]) -> i32 {
-    if vertices.len()!=1152 || indices.len()!=6720 || samples.len()!=13824 ||
+    if indices.len()!=6720 { return 0 }
+    subset(vertices,indices,samples,mut rgba,mut depth)
+}
+
+// The independent host supplies the expected visible triangles in draw order.
+@export("runner_subset")
+pub fn subset(vertices:[atelier.SkinVertex],indices:[u32],samples:[f32],mut rgba:[u8],mut depth:[f32]) -> i32 {
+    if vertices.len()!=1152 || indices.len()>6720 || indices.len()%3!=0 || samples.len()!=13824 ||
        rgba.len()!=1228800 || depth.len()!=307200 { return 0 }
     let points=Vec.with_capacity<PixelVertex>(vertices.len())
     for i in 0..vertices.len() {
@@ -78,7 +85,7 @@ pub fn preview(vertices:[atelier.SkinVertex],indices:[u32],samples:[f32],mut rgb
             depth[i]=1.0
         }
     }
-    for i in 0..2240 {
+    for i in 0..(indices.len()/3) {
         let a=indices[i*3].to_u64()
         let b=indices[i*3+1].to_u64()
         let c=indices[i*3+2].to_u64()

@@ -1,0 +1,21 @@
+namespace runner
+
+// A mask bit selects each shell. Positions in the index buffer never change.
+@export("runner_draws")
+pub fn draws(visible:u32,mut pairs:[u32]) -> i32 {
+    if visible>65535 { return -1 }
+    let sections=Vec.with_capacity<atelier.DrawSection>(16)
+    let bit=1u32
+    for i in 0..16 {
+        sections.push(atelier.DrawSection{first:(420*i).to_u32(),count:420,mask:bit})
+        bit=bit*2
+    }
+    atelier.indexed_draws(6720,sections,visible,mut pairs)
+}
+
+test "one pass can hide the visor without repacking the index buffer" {
+    let words=Vec.filled<u32>(32,88)
+    assert draws(65527,mut words)==15
+    assert words[4]==840 && words[6]==1680 && words[28]==6300
+    assert draws(65536,mut words)== -1 && words[6]==1680
+}

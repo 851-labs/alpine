@@ -1,0 +1,56 @@
+namespace atelier
+
+// A triangle list is split into nonoverlapping sections in index order.
+// The caller assigns bits for views, passes or other visibility decisions.
+@derive(Copy)
+pub struct DrawSection { first:u32,count:u32,mask:u32 }
+
+// Emit pairs of UInt32 index offsets and counts into caller-owned storage.
+// Return the number of draws. A valid empty pass returns zero. Reject the
+// entire request before writing any command if even a hidden range is bad.
+pub fn indexed_draws(elements:u32,sections:[DrawSection],visible:u32,mut pairs:[u32]) -> i32 {
+    if elements%3!=0 || pairs.len()%2!=0 { return -1 }
+    let end=0u32
+    let n=0u64
+    for part in sections {
+        if part.first<end || part.first%3!=0 || part.count==0 || part.count%3!=0 ||
+           part.first>elements || part.count>elements-part.first { return -1 }
+        end=part.first+part.count
+        if (part.mask&visible)!=0 { n=n+1 }
+    }
+    if n>pairs.len()/2 { return -1 }
+    let at=0u64
+    for part in sections {
+        if (part.mask&visible)!=0 {
+            pairs[at]=part.first
+            pairs[at+1]=part.count
+            at=at+2
+        }
+    }
+    n.to_i32()
+}
+
+test "a visible section after a gap retains its original index offset" {
+    let sections=[DrawSection{first:0,count:6,mask:3},DrawSection{first:9,count:3,mask:1},
+                  DrawSection{first:12,count:6,mask:2}]
+    let dst=[99u32,99,99,99,99,99]
+    assert indexed_draws(18,sections,2,mut dst)==2
+    assert dst[0]==0 && dst[1]==6 && dst[2]==12 && dst[3]==6 && dst[4]==99
+    assert indexed_draws(18,sections,0,mut dst)==0 && dst[2]==12
+    assert indexed_draws(18,sections,3,mut dst)==3 && dst[2]==9 && dst[4]==12
+}
+
+test "a bad late section leaves the entire output untouched" {
+    let sections=[DrawSection{first:0,count:6,mask:1},DrawSection{first:6,count:3,mask:2}]
+    let dst=[99u32,99]
+    assert indexed_draws(9,sections,3,mut dst)== -1
+    assert indexed_draws(6,sections,1,mut dst)== -1
+    sections[1].first=3
+    assert indexed_draws(9,sections,1,mut dst)== -1
+    sections[1].first=7
+    assert indexed_draws(12,sections,1,mut dst)== -1
+    sections[1].first=6
+    sections[1].count=4294967295u32
+    assert indexed_draws(4294967295u32,sections,1,mut dst)== -1
+    assert dst[0]==99 && dst[1]==99
+}
