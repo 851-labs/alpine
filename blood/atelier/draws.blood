@@ -9,19 +9,39 @@ pub struct DrawSection { first:u32,count:u32,mask:u32 }
 // Return the number of draws. A valid empty pass returns zero. Reject the
 // entire request before writing any command if even a hidden range is bad.
 pub fn indexed_draws(elements:u32,sections:[DrawSection],visible:u32,mut pairs:[u32]) -> i32 {
+    collect_draws(elements,sections,visible,.None,[],mut pairs)
+}
+
+pub fn Frustum.draws(view:Frustum,elements:u32,sections:[DrawSection],bounds:[Bounds],
+                     visible:u32,mut pairs:[u32]) -> i32 {
+    if bounds.len()!=sections.len() { return -1 }
+    for box in bounds { if !box.ordered() { return -1 } }
+    collect_draws(elements,sections,visible,.Some(view),bounds,mut pairs)
+}
+
+priv fn selected(mask:u32,visible:u32,view:Option<Frustum>,bounds:[Bounds],i:u64) -> bool {
+    if (mask&visible)==0 { return false }
+    if view is .Some(frustum) { return frustum.may_see(bounds[i]) }
+    true
+}
+
+priv fn collect_draws(elements:u32,sections:[DrawSection],visible:u32,view:Option<Frustum>,
+                      bounds:[Bounds],mut pairs:[u32]) -> i32 {
     if elements%3!=0 || pairs.len()%2!=0 { return -1 }
     let end=0u32
     let n=0u64
-    for part in sections {
+    for i in 0..sections.len() {
+        let part=sections[i]
         if part.first<end || part.first%3!=0 || part.count==0 || part.count%3!=0 ||
            part.first>elements || part.count>elements-part.first { return -1 }
         end=part.first+part.count
-        if (part.mask&visible)!=0 { n=n+1 }
+        if selected(part.mask,visible,view,bounds,i) { n=n+1 }
     }
     if n>pairs.len()/2 { return -1 }
     let at=0u64
-    for part in sections {
-        if (part.mask&visible)!=0 {
+    for i in 0..sections.len() {
+        let part=sections[i]
+        if selected(part.mask,visible,view,bounds,i) {
             pairs[at]=part.first
             pairs[at+1]=part.count
             at=at+2

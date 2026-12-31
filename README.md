@@ -175,6 +175,8 @@ The [integration test](tests/orbit.cpp) links two independent Blood packages in 
 
 Drive a [Blood camera and directional shadows](docs/camera.md) from the same sampled pose. Run `make atelier-test` for the screen coordinates, depth and a side-lit wall.
 
+Run `make lookout-test lookout` for [separate camera and shadow draw lists](docs/camera.md#choosing-sections-for-each-pass). Check the same indexed scene against moving camera and light projections, including offscreen casters.
+
 Use [shared Blood collision queries](docs/queries.md) for projectiles, upright capsules and clearance checks across many readers. Run `make queries-test` for a [separate Blood game](tests/queries) and `make queries` for a native host with 300 boxes.
 
 Include `<alpine/collision.hpp>` from `Alpine::Core`. Use a consistent length unit, seconds, +Y up and camera-local +Z forward. The box list and moving state belong to the host.

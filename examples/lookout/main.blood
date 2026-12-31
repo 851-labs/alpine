@@ -1,0 +1,22 @@
+namespace lookout
+pub fn main() {}
+
+priv fn point(values:[f32],i:u64) -> atelier.V {
+    atelier.v(values[i].to_f64(),values[i+1].to_f64(),values[i+2].to_f64())
+}
+
+// Example bridge for hosts with flat section tables. Blood scenes retain
+// the typed arrays and share them across passes.
+@export("lookout_draws")
+pub fn draws(elements:u32,words:[u32],boxes:[f32],visible:u32,matrix:[f32],mut pairs:[u32]) -> i32 {
+    if words.len()%3!=0 || boxes.len()!=words.len()*2 { return -1 }
+    let view=atelier.frustum(matrix) catch { _ => return -1 }
+    let count=words.len()/3
+    let sections=Vec.with_capacity<atelier.DrawSection>(count)
+    let bounds=Vec.with_capacity<atelier.Bounds>(count)
+    for i in 0..count {
+        sections.push(atelier.DrawSection{first:words[3*i],count:words[3*i+1],mask:words[3*i+2]})
+        bounds.push(atelier.Bounds{low:point(boxes,6*i),high:point(boxes,6*i+3)})
+    }
+    view.draws(elements,sections,bounds,visible,mut pairs)
+}

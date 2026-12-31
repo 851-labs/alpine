@@ -1,0 +1,47 @@
+namespace lookout
+
+priv fn cube(low:f64,high:f64) -> atelier.Bounds {
+    atelier.Bounds{low:atelier.v(low,-0.5,2.0),high:atelier.v(high,0.5,3.0)}
+}
+
+test "a shadow caster outside the eye keeps its index range in the light pass" {
+    let cam=atelier.perspective(atelier.identity(),160,100,90.0,1.0)?
+    let matrix=Vec.filled<f32>(16,0.0)
+    assert cam.clip(20.0,mut matrix)
+    let eye=atelier.frustum(matrix)?
+    let sun=atelier.sun_view(atelier.v(6.0,0.0,2.5),atelier.V{y:1.0},atelier.V{x:1.0},8,8,0.5)?
+    assert sun.clip(-3.0,3.0,mut matrix)
+    let light=atelier.frustum(matrix)?
+    let sections=[atelier.DrawSection{first:0,count:3,mask:3},atelier.DrawSection{first:9,count:6,mask:3}]
+    let boxes=[cube(-0.5,0.5),cube(5.5,6.5)]
+    let words=[77u32,77]
+    assert eye.draws(15,sections,boxes,1,mut words)==1 && words[0]==0 && words[1]==3
+    assert light.draws(15,sections,boxes,2,mut words)==1 && words[0]==9 && words[1]==6
+    assert eye.draws(15,sections,boxes,4,mut words)==0 && words[0]==9
+    boxes[1]=cube(8.0,4.0)
+    assert eye.draws(15,sections,boxes,4,mut words)== -1 && words[0]==9
+}
+
+test "near and far depth use homogeneous coordinates and touching planes stay visible" {
+    let cam=atelier.perspective(atelier.identity(),64,64,90.0,1.0)?
+    let matrix=Vec.filled<f32>(16,0.0)
+    assert cam.clip(32.0,mut matrix)
+    let eye=atelier.frustum(matrix)?
+    assert eye.may_see(cube(3.0,4.0))
+    assert eye.may_see(cube(3.0000001,4.0))
+    assert !eye.may_see(cube(3.001,4.0))
+    assert !eye.may_see(atelier.Bounds{low:atelier.V{z:-3.0},high:atelier.V{z:0.99}})
+    assert eye.may_see(atelier.Bounds{low:atelier.V{z:-3.0},high:atelier.V{z:1.0}})
+    assert eye.may_see(atelier.Bounds{low:atelier.V{z:32.0},high:atelier.V{z:33.0}})
+    assert !eye.may_see(atelier.Bounds{low:atelier.V{z:33.0},high:atelier.V{z:34.0}})
+    // No box corner is inside, but the center crosses the whole viewport.
+    assert eye.may_see(cube(-8.0,8.0))
+}
+
+test "malformed clip W leaves a staged draw list untouched" {
+    let pairs=[88u32,99]
+    let matrix=Vec.filled<f32>(16,0.0)
+    let boxes=[0.0f32,0.0,0.0,1.0,1.0,1.0]
+    assert draws(3,[0u32,3,1],boxes,1,matrix,mut pairs)== -1
+    assert pairs[0]==88 && pairs[1]==99
+}

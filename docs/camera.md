@@ -93,6 +93,56 @@ The gradient leaves depth untouched and rejects invalid input before
 writing any pixels. The ordinary `canvas` background stays available.
 Run `make atelier-test` for the projection and sky checks.
 
+## Choosing sections for each pass
+
+Run `make lookout-test lookout` from the repository root. The
+[Blood example](../examples/lookout/visibility_tests.blood) places a
+shadow caster outside the camera frustum and keeps its original index
+range in the light pass. The [native test](../tests/lookout.cpp)
+compares the draw lists against an independent eight-corner check on
+80 boxes across 64 camera views and 64 light views.
+
+Build a clip volume from the exact 16 floats uploaded for each pass.
+Use a separate output for each list. A camera can lose sight of a
+caster while its shadow still crosses a visible path.
+
+```blood
+let matrix=Vec.filled<f32>(16,0.0)
+if !cam.clip(420.0,mut matrix) { return false }
+let eye=atelier.frustum(matrix)?
+if !sun_view.clip(-25.0,25.0,mut matrix) { return false }
+let light=atelier.frustum(matrix)?
+let main_count=eye.draws(elements,sections,boxes,1,mut main_pairs)
+let shadow_count=light.draws(elements,sections,boxes,2,mut shadow_pairs)
+if main_count<0 || shadow_count<0 { return false }
+```
+
+- Use one world-space `atelier.Bounds{low,high}` per
+  `atelier.DrawSection{first,count,mask}`. Track the full deformed mesh.
+  For a rotated box, transform all eight local corners and extend the
+  bounds around them. Taking just the minimum and maximum corners can
+  lose a visible limb. Include all casters in the light depth range.
+- The example assigns bit 1 to the camera and bit 2 to the light. A
+  mask of 3 allows both. Offsets and lengths count indices. Keep
+  nonoverlapping triangle ranges in index order. Gaps are allowed.
+- Provide room for two unsigned 32-bit words per surviving section.
+  The result counts pairs. Zero is an empty pass. A negative result
+  leaves that list untouched, including for a malformed hidden range
+  or inverted box. Validate both counts before submitting the frame.
+- For custom submission use `eye.may_see(box)`. It rejects a box only
+  when one clip plane excludes the entire box. It retains exact contact,
+  a small rounding margin and malformed bounds. This conservative test
+  can keep extra geometry. It does no occlusion testing.
+
+The matrix uses column vectors and clip depth from zero to W. Supply
+a valid projection. The constructor checks length, coefficient range
+and a nonzero W row. For the [native example](../examples/lookout/main.blood),
+flatten section triples to UInt32 and bounds to six floats per box in
+minimum XYZ, maximum XYZ order. Slice lengths count scalars. Check
+`blood_last_trap_code()` immediately after `lookout_draws` even for an
+empty pass. The bridge converts flat tables on each call. A Blood
+renderer can retain the typed tables and reuse its command buffers.
+
 ## Casting a directional shadow
 
 Use a separate orthographic map to test whether the sun reaches each surface.

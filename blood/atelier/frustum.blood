@@ -1,0 +1,79 @@
+namespace atelier
+
+// Inward half spaces in world units. The normals need not have unit length.
+@derive(Copy)
+pub struct ClipPlane { axis:V, offset:f64 }
+
+@derive(Copy)
+pub struct Frustum {
+    left:ClipPlane, right:ClipPlane, bottom:ClipPlane, top:ClipPlane
+    near:ClipPlane, far:ClipPlane, magnitude:ClipPlane
+}
+
+priv fn clip_row(m:[f32],i:u64) -> ClipPlane {
+    ClipPlane{axis:v(m[i].to_f64(),m[i+4].to_f64(),m[i+8].to_f64()),offset:m[i+12].to_f64()}
+}
+
+priv fn plane_sum(a:ClipPlane,b:ClipPlane,sign:f64) -> ClipPlane {
+    ClipPlane{axis:a.axis.add(b.axis.scale(sign)),offset:a.offset+sign*b.offset}
+}
+
+priv fn largest(m:[f32],i:u64) -> f64 {
+    let result=0.0
+    for j in i..(i+4) { result=std.num.max(result,m[j].to_f64().abs()) }
+    result
+}
+
+// Read the exact column-major upload. Clip inequalities are -W <= X,Y <= W
+// and 0 <= Z <= W. There is no perspective divide before the near test.
+pub fn frustum(matrix:[f32]) -> Frustum fails { Issue } {
+    need(matrix.len()==16,"expected 16 clip coefficients")?
+    for value in matrix { need(value.abs()<=1e30,"invalid clip coefficient")? }
+    let x=clip_row(matrix,0)
+    let y=clip_row(matrix,1)
+    let z=clip_row(matrix,2)
+    let w=clip_row(matrix,3)
+    need(w.axis.dot(w.axis)>0.0 || w.offset!=0.0,"clip W cannot be identically zero")?
+    let magnitude=ClipPlane{axis:v(largest(matrix,0),largest(matrix,4),largest(matrix,8)),
+                            offset:largest(matrix,12)}
+    Frustum{left:plane_sum(w,x,1.0),right:plane_sum(w,x,-1.0),
+            bottom:plane_sum(w,y,1.0),top:plane_sum(w,y,-1.0),
+            near:z,far:plane_sum(w,z,-1.0),magnitude}
+}
+
+priv fn valid_extent(lo:f64,hi:f64) -> bool {
+    lo>= -1e30 && lo<=hi && hi<=1e30
+}
+
+pub fn Bounds.ordered(box:Bounds) -> bool {
+    valid_extent(box.low.x,box.high.x) && valid_extent(box.low.y,box.high.y) &&
+        valid_extent(box.low.z,box.high.z)
+}
+
+priv fn extreme(axis:f64,low:f64,high:f64) -> f64 {
+    if axis>=0.0 { high } else { low }
+}
+
+// Keep the box if its most inward corner is on or inside each plane.
+// A different corner may support each plane. This is conservative.
+priv fn overlaps(plane:ClipPlane,box:Bounds,margin:f64) -> bool {
+    let n=plane.axis
+    let p=v(extreme(n.x,box.low.x,box.high.x),extreme(n.y,box.low.y,box.high.y),
+            extreme(n.z,box.low.z,box.high.z))
+    n.dot(p)+plane.offset>= -margin
+}
+
+pub fn Frustum.may_see(view:Frustum,box:Bounds) -> bool {
+    if !box.ordered() { return true }
+    // Bound float dot-product error before subtracting the clip rows.
+    // Near cancellation can leave a very small normal at the far plane.
+    let span=v(std.num.max(box.low.x.abs(),box.high.x.abs()),
+               std.num.max(box.low.y.abs(),box.high.y.abs()),
+               std.num.max(box.low.z.abs(),box.high.z.abs()))
+    let scale=view.magnitude.axis.dot(span)+view.magnitude.offset
+    if scale>1e37 { return true }
+    let margin=scale*1e-6+1e-35
+    overlaps(view.near,box,margin) && overlaps(view.far,box,margin) &&
+        overlaps(view.left,box,margin) && overlaps(view.right,box,margin) &&
+        overlaps(view.bottom,box,margin) && overlaps(view.top,box,margin)
+}

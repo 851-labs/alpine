@@ -1,0 +1,6 @@
+Package {
+    name: "lookout"
+    entry: "lookout.main"
+    deps: [Dep { name: "atelier" }]
+    ffi: Ffi { symbols: ["lookout_*"] }
+}

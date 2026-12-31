@@ -187,6 +187,13 @@ sixteen shells. `runner_draws(mask, pairs, capacity_in_words)` accepts a
 largest list. The test independently expands each selected shell into
 triangles to verify the offsets, shading, coverage and depth.
 
+[Lookout](camera.md#choosing-sections-for-each-pass) adds
+world-space bounds and produces independent lists for two projections.
+The current offscreen Runner stream accepts one list per submission.
+Both passes use that list. Keep all required casters in it, including
+objects outside the camera. A host with separate encoders can use the
+two Lookout lists directly.
+
 ### Host contract
 
 [Stream](../platform/metal/stream.hpp) uses one encoding thread, a fixed
@@ -205,6 +212,12 @@ transforms and finite inputs as the single-draw probe.
    for that slot's command. A rejected request leaves the slot unchanged.
    A failed GPU completion retires the slot and invalidates the output.
    Destroying the stream waits for outstanding work.
+
+The application owns presentation, resize, minimization and window
+occlusion. Stop submitting when a drawable is unavailable. To change
+the size of these fixed targets, retire the outstanding tickets and
+open a new stream with the new dimensions. Destruction can block.
+There is no latency guarantee for window transitions in this probe.
 
 The [schedule](../tests/runner_stream.hpp) fills all slots, retires them out
 of order and reuses each one. The harness varies horizontal projection as
