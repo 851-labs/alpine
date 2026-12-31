@@ -1,0 +1,84 @@
+namespace stance
+
+@derive(std.Json)
+pub struct Medians { slide:f64, hover:f64, sink:f64 }
+
+@derive(std.Json)
+pub struct PlantMetric { median:f64, worst:f64, failed:u64 }
+
+@derive(std.Json)
+pub struct PlantStance {
+    foot:str, start_tick:u64, end_tick:u64, count:u64
+    slide:PlantMetric, hover:PlantMetric, sink:PlantMetric
+}
+
+@derive(std.Json)
+pub struct Profile {
+    report:atelier.ContactReport, typical:Option<Medians>, stances:Vec<PlantStance>
+}
+
+priv struct PlantValues {
+    slide:Vec<f64> = [], hover:Vec<f64> = [], sink:Vec<f64> = []
+}
+
+priv fn PlantValues.add(mut v:PlantValues,r:atelier.ContactReport) {
+    v.slide.push(r.slide.worst)
+    v.hover.push(r.hover.worst)
+    v.sink.push(r.sink.worst)
+}
+
+priv fn median(mut values:Vec<f64>) -> f64 {
+    values.sort()
+    let n=values.len()
+    (values[(n-1)/2]+values[n/2])*0.5
+}
+
+priv fn summarize(mut values:Vec<f64>,limit:f64) -> PlantMetric {
+    let mid=median(mut values)
+    let failed=0u64
+    for value in values { if value>limit { failed=failed+1 } }
+    PlantMetric{median:mid,worst:values[values.len()-1],failed}
+}
+
+priv struct PlantRun { foot:str, start:u64, end_tick:u64, values:PlantValues }
+
+pub fn profile(take:atelier.ContactTake) -> Profile fails { atelier.Issue } {
+    let report=take.check()?
+    let all=PlantValues{}
+    let runs:Vec<PlantRun> = []
+    let latest=Map.new<str,u64>()
+    for s in take.samples {
+        if s.mode!="plant" { continue }
+        // Validation guarantees one sample per foot per tick. A nonplant
+        // for this foot therefore also leaves a gap between plant ticks.
+        let index=runs.len()
+        if latest.lookup(s.foot) is .Some(i) {
+            if s.tick-runs[i].end_tick==1 { index=i }
+        }
+        if index==runs.len() {
+            latest.insert(s.foot.clone(),index)
+            runs.push(PlantRun{foot:s.foot.clone(),start:s.tick,end_tick:s.tick,values:PlantValues{}})
+        }
+        let single=atelier.ContactTake{version:take.version,name:take.name.clone(),
+            limits:take.limits,samples:[s.clone()]}
+        let sample=single.check()?
+        all.add(sample)
+        runs[index].end_tick=s.tick
+        runs[index].values.add(sample)
+    }
+    let typical:Option<Medians> = .None
+    if report.plants>0 {
+        typical = .Some(Medians{slide:median(mut all.slide),hover:median(mut all.hover),
+            sink:median(mut all.sink)})
+    }
+    let stances:Vec<PlantStance> = []
+    for i in 0..runs.len() {
+        let count=runs[i].values.slide.len()
+        stances.push(PlantStance{foot:runs[i].foot.clone(),start_tick:runs[i].start,
+            end_tick:runs[i].end_tick,count,
+            slide:summarize(mut runs[i].values.slide,take.limits.slide),
+            hover:summarize(mut runs[i].values.hover,take.limits.hover),
+            sink:summarize(mut runs[i].values.sink,take.limits.sink)})
+    }
+    Profile{report:move report,typical:move typical,stances:move stances}
+}

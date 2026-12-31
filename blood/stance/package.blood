@@ -1,0 +1,4 @@
+Package {
+    name: "stance"
+    deps: [Dep { name: "atelier" }]
+}

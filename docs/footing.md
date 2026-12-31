@@ -62,7 +62,51 @@ movement. It compares the solved and unadjusted positions **at the same
 tick**. Large intended travel between frames is unrestricted. During
 a jump, mark the actual liftoff and landing contacts explicitly. Include
 the compression after landing. Use a separate marker if the contact
-changes from toe to heel.
+changes from toe to heel, or carry the target across the sole as below.
+
+### Allow the sole to roll
+
+Keep the same marker name throughout the stance. Seed the target at
+touchdown, then apply the support's motion. Evaluate **both** the old
+contact point and the new one in the **current** boot pose. Carry only
+the difference parallel to the ground into the next target.
+
+```blood
+let previous_now=boot.point(old_local)
+let current_now=boot.point(new_local)
+target=stance.carry(target,previous_now,current_now,normal)?
+```
+
+Export `current_now` as the plant point and save `new_local` for the
+next tick. Using last tick's world point for `previous_now` would carry
+the character's translation into the target and hide real drag. Reset
+on a new touchdown. The [moving slope test](../blood/stance/roll_tests.blood)
+switches contact twice. A fixed marker would report 200 mm of false slide.
+The carried reference removes it and still detects injected 25 mm drag
+or 15 mm lift. The game chooses contact intent and local markers. No
+correction is applied by this helper.
+
+### Find a single bad stance
+
+```sh
+tool=build/footing/footing
+"$tool" emit compact-run | "$tool" profile -
+"$tool" profile run.json turn.json landing.json
+```
+
+`profile` takes the same input and exit codes as `check`. Each line has
+the unchanged `report`, `typical` medians over all planted samples and a
+`stances` array in first-sample order. Each stance identifies a foot,
+inclusive tick range and count. Its slide, hover and sink metrics each
+include median, worst and number over the corresponding limit. An even
+number of samples uses the mean of the middle two. A gap or nonplant
+tick ends that foot's stance. Intentional slides still count toward
+the original hover and sink checks. They do not enter plant medians.
+With no plants, `typical` is null and `stances` is empty.
+
+The Blood equivalents are [stance.profile](../blood/stance/profile.blood)
+and [stance.carry](../blood/stance/roll.blood). Add both `stance` and
+`atelier` to the calling package's dependencies.
 
 ## Interpret the report
 

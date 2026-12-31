@@ -1,0 +1,37 @@
+namespace stance
+
+priv fn roll_take(fixed:bool,drag:f64,lift:f64) -> atelier.ContactReport fails { atelier.Issue } {
+    let take=atelier.ContactTake{version:1,name:"roll",
+        limits:atelier.ContactLimits{slide:0.001,hover:0.001,sink:0.001},samples:[]}
+    let target=atelier.v(1.0,0.0,0.0)
+    let normal=atelier.v(0.0,3.0,4.0)
+    for tick in 0..3 {
+        // Support translates 10 mm per tick. Each marker change advances
+        // 100 mm uphill and leaves the previous marker 20 mm above the plane.
+        let k=tick.to_f64()
+        let point=atelier.v(1.0+0.01*k,0.08*k,-0.06*k)
+        if tick>0 {
+            target=target.add(atelier.v(0.01,0.0,0.0))
+            if tick==2 { point=point.add(atelier.v(drag,0.6*lift,0.8*lift)) }
+            let previous_now=point.add(atelier.v(0.0,-0.068,0.076))
+            if !fixed { target=carry(target,previous_now,point,normal)? }
+        }
+        take.samples.push(atelier.ContactSample{tick,foot:"sole",mode:"plant",
+            point:[point.x,point.y,point.z],target:[target.x,target.y,target.z],
+            normal:[normal.x,normal.y,normal.z]})
+    }
+    take.check()?
+}
+
+test "rolling contact removes apparent slip and preserves real drag and hover" {
+    let fixed=roll_take(true,0.0,0.0)?
+    assert !fixed.pass && fixed.slide.failed==2 && (fixed.slide.worst-0.2).abs()<1e-9
+    let clean=roll_take(false,0.0,0.0)?
+    assert clean.pass && clean.plants==3 && clean.slide.worst<1e-9
+    let drag=roll_take(false,0.025,0.0)?
+    assert !drag.pass && drag.slide.failed==1 && drag.slide.first_tick==2
+    assert (drag.slide.worst-0.025).abs()<1e-9 && drag.hover.failed==0
+    let lifted=roll_take(false,0.0,0.015)?
+    assert !lifted.pass && lifted.hover.failed==1 && lifted.hover.first_tick==2
+    assert (lifted.hover.worst-0.015).abs()<1e-9 && lifted.slide.failed==0
+}

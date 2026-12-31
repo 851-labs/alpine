@@ -34,7 +34,7 @@ For a native game with its own transport, run `make native-client` to [test pers
 
 ## Check a skinned character in motion
 
-Run `make footing` for [foot placement checks on two different rigs](docs/footing.md). Use `build/footing/footing check FILE.json` with the posed foot markers from your own game.
+Run `make footing` for [foot placement checks on two different rigs](docs/footing.md). Use `build/footing/footing check FILE.json` with the posed foot markers from your own game. Use `build/footing/footing profile FILE.json` to [isolate a bad stance](docs/footing.md#find-a-single-bad-stance) and compare it with typical plant motion.
 
 Run `make stride-capture` for a [side-by-side run and jump](docs/stride.md). The headless workflow builds two editable takes and checks the moving scarf against the tail before rendering.
 

@@ -1,0 +1,43 @@
+namespace stance
+
+priv fn profile_marker(tick:u64,foot:str,mode:str,x:f64,y:f64) -> atelier.ContactSample {
+    atelier.ContactSample{tick,foot:foot.clone(),mode:mode.clone(),point:[x,y,0.0],target:[0.0,0.0,0.0]}
+}
+
+priv fn profile_take(samples:Vec<atelier.ContactSample>) -> atelier.ContactTake {
+    atelier.ContactTake{version:1,name:"steps",samples:samples.clone(),
+        limits:atelier.ContactLimits{slide:2.0,hover:1.0,sink:1.0}}
+}
+
+test "interleaved plants retain separate runs and sample weighted medians" {
+    let take=profile_take([
+        profile_marker(0,"L","plant",6.0,4.0),profile_marker(0,"R","plant",2.0,-1.0),
+        profile_marker(1,"L","plant",2.0,-2.0),profile_marker(1,"R","slide",50.0,50.0),
+        profile_marker(2,"L","free",80.0,80.0),profile_marker(2,"R","plant",8.0,1.0),
+        profile_marker(4,"R","plant",1.0,0.0)])
+    let p=profile(take)?
+    assert std.json.encode(p.report)==std.json.encode(take.check()?)
+    assert p.report.hover.worst==50.0 && p.stances.len()==4
+    let left=p.stances[0]
+    assert left.foot=="L" && left.start_tick==0 && left.end_tick==1 && left.count==2
+    assert left.slide.median==4.0 && left.slide.worst==6.0 && left.slide.failed==1
+    assert left.hover.median==2.0 && left.hover.worst==4.0 && left.hover.failed==1
+    assert left.sink.median==1.0 && left.sink.worst==2.0 && left.sink.failed==1
+    assert p.stances[1].count==1 && p.stances[2].start_tick==2 && p.stances[3].start_tick==4
+    if p.typical is .Some(m) {
+        assert m.slide==2.0 && m.hover==0.0 && m.sink==0.0
+    } else { assert false }
+}
+
+test "slide only has no plant statistics and duplicate samples remain invalid" {
+    let take=profile_take([profile_marker(8,"toe","slide",3.0,2.0)])
+    let p=profile(take)?
+    assert !p.report.pass && p.stances.is_empty()
+    assert p.typical is .None
+    take.samples.push(profile_marker(8,"toe","plant",0.0,0.0))
+    let rejected=try {
+        profile(take)?
+        false
+    } catch { atelier.Issue.Invalid {reason} => reason.contains("duplicate marker") }
+    assert rejected
+}

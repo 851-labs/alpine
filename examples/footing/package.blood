@@ -1,5 +1,5 @@
 Package {
     name: "footing"
     entry: "footing.main"
-    deps: [Dep { name: "atelier" }]
+    deps: [Dep { name: "atelier" }, Dep { name: "stance" }]
 }

@@ -1,0 +1,15 @@
+namespace stance
+
+// Keep one target per foot. Seed it at touchdown and apply any support
+// motion before calling carry. Evaluate both sole markers in world space
+// with the current boot pose, including the marker selected last tick.
+pub fn carry(target:atelier.V,previous_now:atelier.V,current_now:atelier.V,normal:atelier.V)
+    -> atelier.V fails { atelier.Issue } {
+    let size=normal.length()
+    atelier.need(size>0.0 && size<=1.7976931348623157e308,"invalid stance normal")?
+    let axis=normal.scale(1.0/size)
+    // Shared boot translation cancels here, leaving drag in the measured point.
+    let step=current_now.sub(previous_now)
+    let tangent=step.sub(axis.scale(step.dot(axis)))
+    target.add(tangent)
+}
