@@ -44,7 +44,7 @@ For a native game with its own transport, run `make native-client` to [test pers
 
 [Check a four-weight mesh and camera for Metal](docs/metal.md) with `make pennant-test pennant`. Pennant passed both offscreen poses on an Apple M4 Max with Metal API validation enabled.
 
-[Check a packed animated character](docs/runner.md) with `make runner-cycle`. Blood renders a full CPU cycle. An independent decoder checks vertices, silhouette and depth. The separate `make runner-metal` probe adds a GPU lighting comparison and awaits Apple validation.
+[Check a packed animated character](docs/runner.md) with `make runner-cycle`. Blood renders a full CPU cycle. An independent decoder checks vertices, silhouette and depth. The offscreen Metal check passed four poses and a modified input on an Apple M4 Max. Tick 18 had three outline differences within tolerance.
 
 Run `make atelier-test` to [check facial landmarks](docs/face.md) on a four-weight mask. The test follows a turning head and an authored jaw opening, then locates a lip pulled sideways during idle. Use [facecheck](docs/facecheck.md) to check evaluated points, compare two skinning passes or measure blink symmetry from a file or stdin.
 

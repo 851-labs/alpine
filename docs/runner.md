@@ -70,10 +70,30 @@ and a small depth change on the slope must still pass.
 
 ## Offscreen Metal check
 
-**Apple validation pending.** The [Pennant result](metal.md) covers a
-different mesh, shader and host revision. Runner runs in isolation. Use
-Apple silicon, macOS 15 or newer and an existing macOS 15 or newer SDK.
-With Blood and GNU Make on that host, run `make runner-metal`.
+**Verified on Apple M4 Max.** The isolated arm64 probe at `35dd9e6` passed
+four poses and the modified-input challenge on macOS 27.2.1 with SDK 27.2
+and Metal API Validation enabled. The kit used the Blood sources from
+`1090b6d`. Its SHA-256 was
+`f3f9d94c3a442d499b85e6d819f5b49c38fb80f954a1b8b5e0089fd741bd5e2e`.
+
+| Draw | RGB samples | Depth samples | Outline differences | Maximum checked depth error |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 24,109 | 26,150 | 0 | 3.4186915e-7 |
+| 6 | 23,349 | 25,173 | 0 | 2.3824757e-7 |
+| 12 | 22,998 | 24,867 | 0 | 2.0453787e-7 |
+| 18 | 26,026 | 28,061 | 3 | 1.5523352e-6 |
+| 6 with edits | 23,352 | 25,176 | 0 | 2.3824757e-7 |
+
+All three outline differences at tick 18 fell inside the allowed band.
+The verifier reported zero bad RGB or depth samples, missing or extra
+pixels outside tolerance, or invalid pixels. The original four captures
+passed independent SHA-256 checks after transfer. The result is specific
+to these five offscreen draws. [Pennant](metal.md) has its own hardware check.
+
+### Repeat the check
+
+Use Apple silicon, macOS 15 or newer and an existing macOS 15 or newer
+SDK. With Blood and GNU Make on that host, run `make runner-metal`.
 
 To prepare a standalone library elsewhere, follow the
 [cross-build requirements](metal.md) and run
