@@ -1,0 +1,5 @@
+Package {
+    name: "crew"
+    entry: "crew.main"
+    ffi: Ffi { symbols: ["crew_blocked"] }
+}

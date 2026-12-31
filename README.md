@@ -151,6 +151,11 @@ using Simulation = alpine::World<Command, Distance>;
 
 ## Work in parallel
 
+Run `make crew-demo` to compare four edits to one film using two worker
+slots and one compiled input. [Crew](docs/crew.md) lets local agents
+reserve resources, see why a job is waiting and edit a private copy of
+just the file they need.
+
 Own a rule and its tests together in one Blood file. Orbit separates [steering](examples/orbit/rules/pilot.blood), [pulse timing and contacts](examples/orbit/rules/pulse.blood) and [scoring](examples/orbit/rules/score.blood). New files in the package are discovered automatically. Agree on exported signatures before splitting work. Keep host wiring in the composition unit and presentation in the window client. Run `make rules` during edits and `make test` before merging.
 
 This is an early source interface. Pin a revision in downstream builds. No public license has been selected.
@@ -217,4 +222,5 @@ play and animated filmmaking in Blood. See what has run on each platform
 and how the two Seedlight examples share a character, prop and animation.
 
 [Play Seedlight offline](docs/seedlight.md) with keyboard controls, a 3D
-scene and contact sound. Run `make seedlight-wasm` for the local module.
+scene and contact sound. Switch to film preview to scrub the same actors
+and change the camera cut. Run `make seedlight-wasm` for the local module.

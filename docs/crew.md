@@ -1,0 +1,109 @@
+# Crew · run independent jobs together
+
+Use one private local pool per team. Agents share a compiled input, launch
+commands in separate working directories and see which resources are busy.
+The [Blood policy](../examples/crew/main.blood) decides which requests fit.
+The [host](../tools/crew.py) owns OS locks and process lifetimes.
+
+## Try a real edit
+
+Use a local POSIX filesystem with advisory locks, atomic hard links,
+Python 3.11+, Node and the [Seedlight build tools](seedlight.md).
+Run these from the repository root on a machine with free build capacity.
+Point `OUT` and `TMPDIR` at approved locations. Use the same `OUT` for
+the two commands. Only one owner builds the modules.
+
+```sh
+make crew-test
+make crew-demo
+```
+
+[The demo](../tests/crew-demo.py) submits four film cuts to a two-slot pool.
+Each worker reads the same verified Wasm inode and compares all 240 frame
+packets against the original cut. It checks which cameras changed, hashes
+every packet and compares each job to its serial run. Times include command
+and runtime startup, verification and scratch retirement. Compilation and
+initial publication are excluded. The byte count estimates file copies
+avoided if four workers would otherwise each have staged one copy. Each
+WebAssembly instance still uses its own memory.
+
+## Use the launcher
+
+Initialize once in an empty, owner-only, real directory. Use an absolute,
+physical path without symlinks. Use only trusted modules and commands.
+The following pool keeps half a core and 256 MB of RAM free for other work.
+
+```sh
+pool=$(mktemp -d "${TMPDIR:-/tmp}/crew.XXXXXXXX")
+pool=$(cd "$pool" && pwd -P)
+alpine_crew() { python3 -B tools/crew.py --root "$pool" "$@"; }
+alpine_crew init --policy build/crew/crew.wasm \
+    --limit 2500,1056000000,1,4000000000,500000000,1000000000 \
+    --reserve 500,256000000,0,0,0,0 --min-free 2000000000
+key=$(alpine_crew put build/seedlight/seedlight.wasm)
+alpine_crew run --read "$key" --need 1000,160000000,0,0,0,65536 --wait 10 \
+    -- node "$PWD/tests/seedlight-shot.mjs" --shared 108
+alpine_crew status
+```
+
+Share the pool path and digest. A second agent can run the last two
+commands with another cut. Supply absolute paths to scripts since each
+worker starts in its own scratch directory. The six columns always mean
+CPU millicores, working RAM bytes, GPU slots, VRAM bytes, shared write
+bytes and private scratch bytes. A slot is a unit of concurrency agreed by
+the team. One slot can mean exclusive use of a device. Set limits from the
+host allowance and include subprocess peaks. Reserve room for the host,
+coordination and work outside this pool. Set a free-space floor for the
+pool filesystem in bytes. In-flight scratch reservations are conservatively
+charged against current free space even if partially written.
+
+- `run` returns the worker exit code. Invalid requests return 64. Busy
+  requests return 75 immediately by default. `--wait` enables bounded
+  backoff in seconds. The wait budget applies to retries, excluding time
+  inside a contended lock or in-flight policy call. No strict FIFO order.
+- The launcher writes JSON events to stderr, including every blocking
+  dimension in `reasons`. A child inherits its own stdout and stderr.
+  Use `status` to read active counts and charged totals, including retained
+  scratch. A retained event calls for owner inspection.
+- `put` publishes a read-only SHA-256 snapshot. `--read` verifies it and
+  supplies `ALPINE_ARTIFACT`. To edit just one file, use
+  `alpine_crew edit "$key" "$new_path"` with a fresh destination in a private
+  directory. Linked parents and occupied destinations are refused. Edit
+  that private copy and publish the new digest separately. Keep the store
+  private. Read-only mode is cooperative for processes of the same owner.
+- `ALPINE_SCRATCH`, `TMPDIR`, `TMP` and `TEMP` point at disposable scratch.
+  Keep its hidden ownership marker. Configure tool-specific caches explicitly.
+  Put durable results outside scratch and verify them **before the worker
+  exits**. No command collects the object store or removes source assets.
+
+## Failure boundaries
+
+The portable Blood function accepts 24 signed 64-bit words in four rows
+of six. Pass limits, headroom, active charges and the request. A bit per
+column identifies all shortages. A negative result rejects malformed data.
+The [Node bridge](../tools/crew-policy.mjs) uses BigInt to preserve byte
+counts. The Python host permits one policy runtime at a time per pool,
+separate from the lock for publishing reservations and inspecting leases.
+No broker or network service is required.
+
+The worker inherits a locked descriptor. If the launcher dies, a live worker
+still holds its reservation. After the final holder exits, the next admission,
+completion or status check can reclaim it. Send TERM or INT to the launcher
+to cancel its process group. Use foreground workers that preserve the lease
+descriptor and wait for their children. Detached work and tools that close
+the lease can escape this model. A crash during initial staging may leave an
+unpublished draft requiring owner review.
+
+Only verified, released scratch qualifies for removal. A changed root,
+missing marker, nested mount or excessive traversal retains scratch and its
+charge. Linux checks mount IDs through procfs. Cleanup checks at most
+4096 entries per worker and limits depth to 32. Symlinks are never followed.
+Use a trusted private pool without concurrent external filesystem changes.
+
+This first host has been tested on Linux. It accounts for declared peaks.
+It does not enforce OS quotas, sample live system utilization, isolate
+hostile processes, select physical GPUs or meter persistent output.
+Reserve the **combined** envelope through the host first. Include object
+publication, immutable inputs, temporary staging and durable storage in
+that outer budget. Keep bulk writes paused whenever required by the host.
+See the [roadmap](roadmap.md) for native adapters and remaining work.

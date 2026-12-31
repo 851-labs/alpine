@@ -1,0 +1,77 @@
+namespace crew
+
+pub fn main() {}
+
+// Four rows of six values each hold limits, reserves, usage and requests.
+// Bits 1, 2, 4, 8, 16 and 32 follow CPU millicores, RAM bytes, GPU slots,
+// VRAM bytes, shared bytes and scratch bytes in that order.
+@export("crew_blocked")
+pub fn blocked(values:[i64]) -> i32 {
+    if values.len()!=24 { return -1 }
+    let mask:i32=0
+    let bit:i32=1
+    for i in 0..6 {
+        let limit=values[i]
+        let reserve=values[6+i]
+        let used=values[12+i]
+        let need=values[18+i]
+        if limit<0 || reserve<0 || used<0 || need<0 { return -1 }
+
+        // Only subtract a charge once it fits in the remaining budget.
+        if reserve>limit || used>limit-reserve || need>limit-reserve-used {
+            mask=mask | bit
+        }
+        bit=bit*2
+    }
+    mask
+}
+
+test "exact fits pass and each shortage sets its own bit" {
+    let q=Vec.filled<i64>(24,0)
+    assert blocked(q)==0
+    for i in 0..6 {
+        q[i]=10
+        q[6+i]=2
+        q[12+i]=5
+        q[18+i]=3
+    }
+    assert blocked(q)==0
+    let bit:i32=1
+    for i in 0..6 {
+        q[18+i]=4
+        assert blocked(q)==bit
+        q[18+i]=3
+        bit=bit*2
+    }
+    q[6]=11
+    q[14]=9
+    q[23]=4
+    assert blocked(q)==37
+}
+
+test "maximum charges never wrap and all shortages survive" {
+    let high:i64=9223372036854775807
+    let q=Vec.filled<i64>(24,high)
+    assert blocked(q)==63
+    for i in 0..6 {
+        q[6+i]=high-2
+        q[12+i]=1
+        q[18+i]=1
+    }
+    assert blocked(q)==0
+    q[19]=2
+    assert blocked(q)==2
+}
+
+test "bad lengths and negative fields override any shortages" {
+    let short_row=Vec.filled<i64>(23,0)
+    let extra=Vec.filled<i64>(25,0)
+    assert blocked(short_row)== -1
+    assert blocked(extra)== -1
+    let q=Vec.filled<i64>(24,1)
+    for i in 0..24 {
+        q[i]= -1
+        assert blocked(q)== -1
+        q[i]=1
+    }
+}

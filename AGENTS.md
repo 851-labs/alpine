@@ -18,6 +18,17 @@ work on the same scene.
 
 ## Work in parallel
 
+- Give every independent edit or review one owner. Keep a queue of useful
+  checks, reserve their **combined** peak with the host, and leave headroom
+  for unrelated work. Use measured CPU time against the process quota,
+  working memory and pressure, device utilization, VRAM and both disks.
+  Respect the host's admission and storage rules even when a project fits.
+- See [Crew](docs/crew.md) for local process reservations, private scratch
+  and read-only, content-addressed inputs. Run `make crew-test` for changes
+  to admission or storage and `make crew-demo` for serial vs concurrent
+  film edits. Compare outputs before timings. Never run filler work or
+  disguise contention as a performance result.
+
 - Check `git status` first. Agree on shared names, units and interfaces. Commit
   only your files. Remove your own worktree with `git worktree remove PATH`
   once its work is on main. Leave other agents’ worktrees and builds alone.
@@ -45,7 +56,7 @@ for native dependencies. Pick the checks that cover your change.
 
 | Changed area | Check |
 | --- | --- |
-| [Seedlight in a browser](docs/seedlight.md) | `make seedlight-wasm` for the linked exports, then `node tests/seedlight-browser.cjs` with an existing Playwright Chromium for live input, drawing and sound |
+| [Seedlight in a browser](docs/seedlight.md) | `make seedlight-wasm` for the linked exports, then `node tests/seedlight-browser.cjs` with an existing Playwright Chromium for live input, drawing and sound. Use the [hardware check](docs/seedlight.md) for rendered edits |
 | [Playable buildings](docs/lantern.md) | `make lantern-test` for swept collision and glass, `make lantern-proof` for edits, `make lantern` for the replay and `make lantern-play` for controls |
 | [Prisms and sloping joints](docs/eaves.md) | `make eaves-test` for geometry and shading, `make eaves-proof` for local edits and fit, `make eaves-draft` for a preview, `make eaves-capture` for motion |
 | [Modular buildings](docs/workshop.md) | `make workshop-test` for geometry and ray queries, `make workshop-proof` for independent edits and failed joins, `make workshop-draft` to preview, `make workshop-capture` for motion |

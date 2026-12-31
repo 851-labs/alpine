@@ -29,6 +29,23 @@ instances an [indexed hull](../blood/atelier/shell.blood). The
 [clock](../blood/atelier/frame_time.blood) maps absolute frame numbers to
 tick, fractional phase and first audio sample without accumulating deltas.
 
+## Parallel production
+
+Treat agent concurrency as a shared runtime problem. A model change, a
+different cut and a gameplay test should be able to run together without
+copying the project or silently changing another agent's inputs.
+
+| Owner | Verified first step | Next gate |
+| --- | --- | --- |
+| Echo and engine lead | [Crew](crew.md) checks six resource dimensions in Blood and reserves a whole vector atomically across local processes | Carry typed jobs, queue order, live host pressure and aggregate telemetry into Blood. Record peak usage and prevent starvation under contention |
+| Reed | Concurrent publishers converge on one immutable snapshot. Private edits have independent inodes | Bind build keys to toolchain, flags and dependency digests. Verify interruption recovery and reader-safe retention across machines |
+| Quinn | Real contention, cancellation, crash recovery and disk-pressure regressions on Linux | Exercise large queues and late cancellations on each native host, including child programs that close inherited descriptors |
+| Engine lead | Four concurrent Seedlight edit requests on two slots matched all serial packet hashes using one Wasm file | Measure queue and startup costs separately, including losses. Port the Python POSIX adapter and Node ABI bridge, verify native Windows and Apple locking and test a browser worker backend |
+
+Admission counts declared resources. The host still enforces its own
+limits. The current pool is local and cooperative. Use `make crew-test`
+and `make crew-demo` for the reproducible cases.
+
 ## Evidence and next gates
 
 At `4813cfd`, Blood 0.0.25 passed all 13 Seedlight VM tests. The Linux
@@ -41,7 +58,7 @@ build stopped because the manifest lacked the two exported symbol names.
 | Linux native | Existing x86-64 Blood and C++ [embedding](embedding.md), simulation replay and [terminal play](lantern.md) | Build a standalone binary. Play in a real window, check device audio, persist a save across process restart and record GPU work |
 | macOS native | Isolated arm64 [Runner](runner.md) Metal verification on M4 Max within tolerance at `35dd9e6`, including three allowed outline differences on tick 18 | Prove a native Blood build, then a signed app with window, Metal presentation, input, audio and replay on hardware |
 | Windows native | No native result. Blood 0.0.25's local FFI guide lists Linux and Apple static library targets | Establish compiler, object format, runtime and linker support before testing a native executable, graphics, saves and installer on Windows |
-| Browser local | Offline Chromium passed the replay probe and [interactive WebGL 2 test](seedlight.md) with keyboard input, collision, animation and Web Audio | Check hardware graphics, audible output, persistent saves and a second browser engine |
+| Browser local | Offline Chromium passed the replay probe and [interactive WebGL 2 test](seedlight.md) with keyboard input, collision, animation, hardware RGB readback and Web Audio graph checks | Check window presentation, audible output, persistent saves and a second browser engine |
 | Other targets | No support inferred | Record CPU, ABI, graphics and input capabilities per port. Run the same installed-game checks on each device |
 
 Record the source revision, host OS, browser or graphics driver, hardware,
@@ -72,7 +89,12 @@ The two-symbol fix at `61e9bdd` reproduced the original module byte for
 byte. The extended [local player](seedlight.md) adds a keyboard and a
 fixed-step scheduler in JavaScript, WebGL 2 with GLSL and user-activated
 Web Audio. The interactive check ran on SwiftShader with muted output.
-Hardware validation, WebGPU and persistent browser saves are open.
+Iris verified hardware WebGL 2 rendering in headless Linux Chromium using
+ANGLE Vulkan on an RTX 5090. Two edits of the shared film produced
+identical RGB in 228 frame pairs, with visible differences in all twelve
+frames of the shifted cut. The restored playable view matched its original
+RGB before input. This is same-session readback. WebGPU, presentation,
+cross-device comparisons and persistent browser saves are open.
 Native bridges still include C++ hosts, Objective-C++
 and Metal shaders. Bash, Make, CMake, Python checks and external media
 encoders remain outside Blood. Inventory each new adapter and replace it
