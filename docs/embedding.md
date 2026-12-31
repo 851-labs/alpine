@@ -55,3 +55,64 @@ The optional helper needs Bash, Blood 0.0.25 and a native static archive target 
 - Set `TMPDIR` to an existing directory supporting private permissions. Each tool creates and removes its own child there. On shared filesystems that force public modes, select a private local temporary directory before building.
 - Use `make OUT=build/agent-a test` for the Make workflow. Use a different OUT per simultaneous job and avoid spaces in Make output names. For CMake, use distinct `-B` paths. Reuse each job's directory for incremental builds.
 - Run `SECOND_CXX=clang++ bash tools/consumer-test.sh` with Ninja to test two consumers at once. It runs the embedded and relocated SDK forms, links two Blood packages in each, replays the same simulation, checks unchanged rebuilds, and verifies temporary cleanup.
+
+## Choose how to handle a Blood trap
+
+Use the generated C function directly when the host owns recovery. A refused
+entry returns a zero sentinel. A successful export can also return zero.
+Read the **matching runtime's** trap code immediately on the calling thread,
+before any other Blood call. C++17 hosts can use the header-only
+[`try_blood`](../include/alpine/blood.hpp) helper. It needs no exceptions.
+
+```cpp
+#include <alpine/blood.hpp>
+#include <alpine_collision.h>
+
+const auto result = alpine::try_blood<alpine_collision_last_trap_code>(
+    alpine_collision_floor, 0.5, -1.0, 0.5, 0.0, 0.0);
+if (!result) {
+    // Record result.trap and discard this call's output.
+} else {
+    // result.value == 0.0 here. Contact at the start is a valid hit.
+}
+```
+
+A true result means there was no runtime trap. Still interpret normal
+refusals using the export's own contract. The helper also accepts functions
+returning records or `void`. For `void` only `trap` is present. Saved codes
+survive later calls. No mutable state is rolled back. If the host must
+discard a tick, use scratch state and commit only after success.
+
+In C, store the return value, then store the result of the matching
+`*_last_trap_code()` on the next line. For a library without a runtime
+prefix the function is `blood_last_trap_code`. If a message is needed, copy
+`*_last_trap_msg()` before reentering Blood.
+
+Keep the raw generated header available. A wrapper that throws on every trap
+removes the call site's choice. Give the throwing wrapper a separate name or
+bind the raw function pointer before defining a wrapper macro. Never pass a
+throwing wrapper to `try_blood`, which is `noexcept`.
+
+Run `make blood-call` to check a real entry trap, another thread's call,
+a normal refusal and a valid zero. The test passes a null pointer with a
+nonzero length only to exercise the generated slice guard.
+
+## Check a record with fixed arrays
+
+Run `make parcel-test parcel` to link [Parcel](../examples/parcel/main.blood)
+with a [native caller](../tests/parcel.cpp). The example rotates three
+records and four signed integers across the C boundary by value and via
+a mutable pointer. All fields are checked after each of 12 rotations.
+The host reports record size, alignment, field offsets and strides in bytes.
+
+Use `decltype(Record::field)` to check the declared array type including its
+extent. An array passed to a function can decay to a pointer. Check each
+element record too. Replacing three eight-byte slots and four integers
+with two slots and six integers preserves the 48-byte total while moving
+the integer array from byte 32 to 24. Parcel rejects both incorrect counts
+and the wrong offset during host compilation.
+
+These checks exercise the generated header and the linked target. They
+do not describe hidden return pointers, register allocation or compiler
+lowering on another platform. Rebuild the pair and run the probe on
+each target that consumes the ABI.

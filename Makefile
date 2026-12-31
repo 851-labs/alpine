@@ -105,3 +105,10 @@ queries-test:
 	bash tools/blood.sh blood/collision $(queries_dir) alpine_collision test
 queries: $(queries_dir)/collision-host
 	$(queries_dir)/collision-host
+
+# Test calls that let each host choose its own trap policy.
+$(queries_dir)/blood-call: tests/blood_call.cpp include/alpine/blood.hpp $(queries_lib).a $(queries_lib).h
+	$(compile) -pthread -I$(queries_dir) $< $(queries_lib).a -o $@
+.PHONY: blood-call
+blood-call: $(queries_dir)/blood-call
+	$(queries_dir)/blood-call

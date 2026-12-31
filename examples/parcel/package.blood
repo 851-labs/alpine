@@ -1,0 +1,6 @@
+Package {
+    name: "parcel"
+    version: "0.1.0"
+    entry: "parcel.main"
+    ffi: Ffi { symbols: ["alpine_parcel_*"] }
+}

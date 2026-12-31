@@ -1,0 +1,38 @@
+namespace parcel
+
+pub fn main() {}
+
+@repr(C) @derive(Copy)
+pub struct ParcelSlot {
+    label:u32, count:i32
+}
+
+@repr(C) @derive(Copy)
+pub struct Parcel {
+    batch:u64, slots:[ParcelSlot; 3], bins:[i32; 4]
+}
+
+// Rotate a small manifest, exercising every record and every scalar.
+// Both the by-value and mutable exports use exactly the same operation.
+@export("alpine_parcel_rotate")
+pub fn rotate(move input:Parcel) -> Parcel {
+    Parcel{batch:input.batch,
+        slots:[input.slots[1],input.slots[2],input.slots[0]],
+        bins:[input.bins[3],input.bins[0],input.bins[1],input.bins[2]]}
+}
+
+@export("alpine_parcel_shift")
+pub fn shift(mut packet:Parcel) {
+    let copy=packet
+    packet=rotate(move copy)
+}
+
+test "rotating a parcel preserves the batch and wraps both arrays" {
+    let a=ParcelSlot{label:11,count:2}
+    let b=ParcelSlot{label:22,count:3}
+    let c=ParcelSlot{label:33,count:5}
+    let p=Parcel{batch:9,slots:[a,b,c],bins:[-4,2,3,8]}
+    shift(mut p)
+    assert p.batch==9 && p.slots[0].label==22 && p.slots[2].count==2
+    assert p.bins[0]==8 && p.bins[1] == -4
+}
