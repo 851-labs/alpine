@@ -13,10 +13,10 @@ tool=build/facecheck/facecheck
 ```
 
 Use Blood 0.0.25. `make facecheck-build` builds only the tool. `make facecheck`
-checks the exit codes for both fixtures and malformed stdin. The final
+checks exit codes for all four fixtures and malformed stdin. The final
 standalone command above intentionally exits 1.
 
-## One version 1 object per file or stdin
+## Check a version 1 take against explicit targets
 
 Start with [turn.json](../examples/facecheck/turn.json). All coordinate
 buffers are flat XYZ triples. Use one length unit throughout and remove
@@ -51,3 +51,44 @@ lip remains 2 mm low at tick 11 and 5 mm low at tick 14. Expect two failures,
 
 A clean capture covers only the supplied points and stage. If a visible
 artifact persists, compare the same ticks at the next available stage.
+
+## Compare two evaluations from a renderer
+
+Use a pair when expressions vary and the landmarks should follow the head.
+For each tick run the same deformation stage with identical face controls
+and disable secondary motion and body correctives. Export the usual positions
+in `points`. Repeat with every palette entry replaced by the head skin matrix
+and export those positions in `locked`. Both arrays are in scene space.
+Supply the same rigid `head` transform as for `check`.
+
+```sh
+build/facecheck/facecheck pair examples/facecheck/pair.json
+```
+
+[The fixture](../examples/facecheck/pair.json) contains a deliberate
+weight leak and exits 1. Its `head_joint` names the expected joint.
+Write one list of positive `bone` and `amount` weights per entry of `names`.
+Include at most four influences per point, with a total of one.
+The output puts the usual point report in `drift`. Look for the chin at
+tick 20, about 15.628 mm from the reference. The largest non-head influence
+at that point is `neighbor` collar with `amount` 0.5. Retest a corrected
+binding using new evaluated points. Editing the weights in a recorded file
+only changes attribution.
+
+## Compare two eyelids
+
+```sh
+build/facecheck/facecheck blink - < examples/facecheck/blink.json
+```
+
+Supply `open` and `closed` as pairs of head-local heights in left, right
+order. Each sample supplies both heights at one tick. An explicit
+`"wink": true` exempts that sample from symmetry checks. The limit is
+a fraction of each lid's own travel. The [fixture](../examples/facecheck/blink.json)
+checks three ticks and passes. Delaying the right lid by keeping its
+height at 17 on tick 2 produces `worst_gap` 0.5 and exit 1. The output
+includes counts, first failure and the tick of the largest gap.
+
+All three commands accept a path or `-` and use the same exit codes.
+Only export points and weights you need for a particular comparison.
+[How the checks work](face.md) describes their limits.

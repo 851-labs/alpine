@@ -1,0 +1,29 @@
+namespace facecheck
+
+test "paired head and expression controls use the same world frame" {
+    let data=r#"{"version":1,"limit":1,"head_joint":"crown","names":["lip"],"weights":[[{"bone":"crown","amount":1}]],"samples":[{"tick":7,"head":[100,40,-20,0,0,-1,0,1,0,1,0,0],"points":[108,24,-22],"locked":[108,24,-22]}]}"#
+    let result=pair(data)?
+    assert result.drift.pass && result.drift.checked==1 && result.drift.worst==0.0
+    assert result.neighbor.is_empty() && result.amount==0.0
+}
+
+test "asymmetric closure catches a delay and excludes an explicit wink" {
+    let data=r#"{"version":1,"limit":0.05,"open":[10,17],"closed":[2,5],"samples":[{"tick":3,"left":6,"right":17},{"tick":4,"left":2,"right":17,"wink":true}]}"#
+    let result=blink(data)?
+    assert !result.pass && result.checked==1 && result.worst_gap==0.5 && result.first_tick==3
+}
+
+test "the capture format must match the chosen command" {
+    let bad=r#"{"samples":[{"tick":1,"left":1,"right":0,"winks":true}]}"#
+    let reason=try {
+        let value=blink(bad)?
+        ""
+    } catch { atelier.Issue.Invalid {reason} => reason.clone() }
+    assert reason.contains("winks")
+    let wrong=r#"{"samples":[{"tick":1,"target":[0,0,0]}]}"#
+    let problem=try {
+        let value=pair(wrong)?
+        ""
+    } catch { atelier.Issue.Invalid {reason} => reason.clone() }
+    assert problem.contains("target")
+}

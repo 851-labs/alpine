@@ -12,7 +12,7 @@ priv struct Take {
 
 // Typed decoding skips unknown fields. In particular, a misspelled target
 // would silently compare an expression to the neutral face.
-priv fn inspect_samples(array:std.json.Cursor) fails { std.json.Bad,atelier.Issue } {
+priv fn inspect_samples(array:std.json.Cursor,mode:str) fails { std.json.Bad,atelier.Issue } {
     let samples=array
     let i=0u64
     loop {
@@ -20,8 +20,10 @@ priv fn inspect_samples(array:std.json.Cursor) fails { std.json.Bad,atelier.Issu
             let sample=item
             loop {
                 if sample.next_field()? is .Some(f) {
-                    if !f.key_eq("tick") && !f.key_eq("head") &&
-                        !f.key_eq("points") && !f.key_eq("target") {
+                    let common=mode!="blink" && (f.key_eq("head") || f.key_eq("points"))
+                    let lids=mode=="blink" && (f.key_eq("left") || f.key_eq("right") || f.key_eq("wink"))
+                    let reference=(mode=="check" && f.key_eq("target")) || (mode=="pair" && f.key_eq("locked"))
+                    if !f.key_eq("tick") && !common && !lids && !reference {
                         fail .Invalid("sample $i unknown field ${std.json.encode(f.key_str()?)}")
                     }
                 } else { break }
@@ -31,13 +33,37 @@ priv fn inspect_samples(array:std.json.Cursor) fails { std.json.Bad,atelier.Issu
     }
 }
 
-priv fn inspect(text:str) fails { std.json.Bad,atelier.Issue } {
+priv fn inspect_weights(array:std.json.Cursor) fails { std.json.Bad,atelier.Issue } {
+    let lists=array
+    loop {
+        if lists.next_elem()? is .Some(list) {
+            let weights=list
+            loop {
+                if weights.next_elem()? is .Some(item) {
+                    let weight=item
+                    loop {
+                        if weight.next_field()? is .Some(f) {
+                            if !f.key_eq("bone") && !f.key_eq("amount") {
+                                fail .Invalid("unknown weight field ${std.json.encode(f.key_str()?)}")
+                            }
+                        } else { break }
+                    }
+                } else { break }
+            }
+        } else { break }
+    }
+}
+
+priv fn inspect(text:str,mode:str) fails { std.json.Bad,atelier.Issue } {
     let root=std.json.Cursor.new(text)
     loop {
         if root.next_field()? is .Some(f) {
-            if f.key_eq("samples") { inspect_samples(f.value)? }
+            if f.key_eq("samples") { inspect_samples(f.value,mode)? }
+            else if mode=="pair" && f.key_eq("weights") { inspect_weights(f.value)? }
             else if !f.key_eq("version") && !f.key_eq("limit") &&
-                !f.key_eq("names") && !f.key_eq("neutral") {
+                !(mode=="check" && (f.key_eq("names") || f.key_eq("neutral"))) &&
+                !(mode=="pair" && (f.key_eq("names") || f.key_eq("head_joint"))) &&
+                !(mode=="blink" && (f.key_eq("open") || f.key_eq("closed"))) {
                 fail .Invalid("unknown field ${std.json.encode(f.key_str()?)}")
             }
         } else { break }
@@ -75,7 +101,7 @@ priv fn evaluate(data:Take) -> atelier.FaceReport fails { atelier.Issue } {
 
 pub fn check(text:str) -> atelier.FaceReport fails { atelier.Issue } {
     try {
-        inspect(text)?
+        inspect(text,"check")?
         evaluate(std.json.decode<Take>(text)?)?
     } catch {
         std.json.Bad {at,expected,..} => fail .Invalid("expected $expected at byte $at")

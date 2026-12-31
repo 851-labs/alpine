@@ -1,0 +1,73 @@
+namespace facecheck
+
+@derive(std.Json)
+priv struct DualSample {
+    tick:u64, head:Vec<f64>, points:Vec<f64>, locked:Vec<f64>
+}
+@derive(std.Json)
+priv struct DualTake {
+    version:u64, limit:f64, head_joint:str, names:Vec<str>
+    weights:Vec<Vec<atelier.Weight>>, samples:Vec<DualSample>
+}
+
+priv fn dual_evaluate(data:DualTake) -> atelier.FacePairReport fails { atelier.Issue } {
+    atelier.need(data.version==1,"expected facecheck version 1")?
+    let count=data.names.len()
+    let width=count*3
+    atelier.need(data.weights.len()==count,"expected $count lists of weights")?
+    let marks=Vec.with_capacity<atelier.FacePoint>(count)
+    for i in 0..count {
+        marks.push(atelier.FacePoint{name:data.names[i].clone(),weights:data.weights[i].clone()})
+    }
+    let frames=Vec.with_capacity<atelier.FacePair>(data.samples.len())
+    for s in data.samples {
+        let tick=s.tick
+        atelier.need(s.head.len()==12,"head needs 12 values at tick $tick")?
+        atelier.need(s.points.len()==width,"expected $width coordinates in points at tick $tick")?
+        atelier.need(s.locked.len()==width,"expected $width coordinates in locked at tick $tick")?
+        let head=atelier.Pose{p:xyz(s.head,0),x:xyz(s.head,3),y:xyz(s.head,6),z:xyz(s.head,9)}
+        let frame=atelier.FacePair{tick,head,posed:[],locked:[]}
+        for i in 0..count {
+            frame.posed.push(xyz(s.points,i*3))
+            frame.locked.push(xyz(s.locked,i*3))
+        }
+        frames.push(move frame)
+    }
+    atelier.face_pair(data.head_joint,marks,frames,data.limit)?
+}
+
+pub fn pair(text:str) -> atelier.FacePairReport fails { atelier.Issue } {
+    try {
+        inspect(text,"pair")?
+        dual_evaluate(std.json.decode<DualTake>(text)?)?
+    } catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("expected $expected at byte $at")
+        atelier.Issue.Invalid {reason} => fail .Invalid(reason.clone())
+    }
+}
+
+@derive(std.Json)
+priv struct Heights { tick:u64, left:f64, right:f64, wink:bool=false }
+@derive(std.Json)
+priv struct BlinkTake {
+    version:u64, limit:f64, open:Vec<f64>, closed:Vec<f64>, samples:Vec<Heights>
+}
+
+pub fn blink(text:str) -> atelier.FaceSyncReport fails { atelier.Issue } {
+    try {
+        inspect(text,"blink")?
+        let data=std.json.decode<BlinkTake>(text)?
+        atelier.need(data.version==1,"expected facecheck version 1")?
+        atelier.need(data.open.len()==2 && data.closed.len()==2,"expected left and right heights in open and closed")?
+        let left=atelier.LidTravel{open:data.open[0],closed:data.closed[0]}
+        let right=atelier.LidTravel{open:data.open[1],closed:data.closed[1]}
+        let frames=Vec.with_capacity<atelier.LidHeights>(data.samples.len())
+        for s in data.samples {
+            frames.push(atelier.LidHeights{tick:s.tick,left:s.left,right:s.right,wink:s.wink})
+        }
+        atelier.blink_sync(left,right,frames,data.limit)?
+    } catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("expected $expected at byte $at")
+        atelier.Issue.Invalid {reason} => fail .Invalid(reason.clone())
+    }
+}

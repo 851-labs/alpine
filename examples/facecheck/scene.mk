@@ -12,3 +12,5 @@ facecheck: $(facecheck)
 	$(facecheck) check examples/facecheck/turn.json
 	@status=0; $(facecheck) check - < examples/facecheck/drift.json || status=$$?; test "$$status" = 1
 	@status=0; printf '{' | $(facecheck) check - || status=$$?; test "$$status" = 2
+	@status=0; $(facecheck) pair examples/facecheck/pair.json || status=$$?; test "$$status" = 1
+	$(facecheck) blink - < examples/facecheck/blink.json

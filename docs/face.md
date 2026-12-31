@@ -107,5 +107,5 @@ frames. A take must contain at least one ordinary frame.
 Run `make facecheck-test` to reproduce the [paired regressions](../blood/atelier/face_pair_tests.blood).
 The public fixture turns a head with a moving chin. Restoring the chin's
 weights to the head removes 15.628 mm of drift. The eyelid fixture corrects
-a half-travel delay while keeping an authored wink. These are Blood library
-checks. The facecheck JSON input still takes explicit point targets.
+a half-travel delay while keeping an authored wink. Use [facecheck pair and blink](facecheck.md) to replay the same checks
+from JSON without linking a renderer.

@@ -6,29 +6,54 @@ priv struct Report {
     point:str, tick:u64, worst:f64
 }
 
-priv fn run(path:str) -> bool needs { std.sys.Fs,std.sys.Stdio }
+@derive(std.Json)
+priv struct DualReport { drift:Report, neighbor:str, amount:f64 }
+@derive(std.Json)
+priv struct BlinkReport {
+    pass:bool, checked:u64, failed:u64, first_tick:Option<u64>, tick:u64, worst_gap:f64
+}
+
+priv fn report(r:atelier.FaceReport) -> Report {
+    Report{pass:r.pass,checked:r.checked,failed:r.failed,
+        first_tick:if r.pass { .None } else { .Some(r.first_tick) },
+        point:r.point.clone(),tick:r.tick,worst:r.worst}
+}
+
+priv fn run(mode:str,path:str) -> bool needs { std.sys.Fs,std.sys.Stdio }
     fails { atelier.Issue,std.sys.IoError,std.Malformed } {
     let text=if path=="-" { std.sys.Stdio.read_all_bytes(67108864)?.to_str()? }
              else { std.sys.Fs.read_text(path)? }
-    let r=check(text)?
-    let report=Report{pass:r.pass,checked:r.checked,failed:r.failed,
-        first_tick:if r.pass { .None } else { .Some(r.first_tick) },
-        point:r.point.clone(),tick:r.tick,worst:r.worst}
-    std.sys.Stdio.write_out(std.json.encode(report))?
+    let passed=false
+    if mode=="pair" {
+        let r=pair(text)?
+        passed=r.drift.pass
+        let result=DualReport{drift:report(r.drift),neighbor:r.neighbor.clone(),amount:r.amount}
+        std.sys.Stdio.write_out(std.json.encode(result))?
+    } else if mode=="blink" {
+        let r=blink(text)?
+        passed=r.pass
+        let result=BlinkReport{pass:r.pass,checked:r.checked,failed:r.failed,
+            first_tick:if r.pass { .None } else { .Some(r.first_tick) },tick:r.tick,worst_gap:r.worst_gap}
+        std.sys.Stdio.write_out(std.json.encode(result))?
+    } else {
+        let r=check(text)?
+        passed=r.pass
+        std.sys.Stdio.write_out(std.json.encode(report(r)))?
+    }
     std.sys.Stdio.write_out("\n")?
-    r.pass
+    passed
 }
 
 pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
     provide { std.sys.Host } {
         let args=std.os.args()
-        if args.len()!=2 || args[0]!="check" {
-            std.sys.Stdio.eprintln("usage: facecheck check FILE|-")
+        if args.len()!=2 || (args[0]!="check" && args[0]!="pair" && args[0]!="blink") {
+            std.sys.Stdio.eprintln("usage: facecheck check|pair|blink FILE|-")
             std.sys.Process.exit(2)
             return
         }
         let path=args[1]
-        let passed=run(path) catch {
+        let passed=run(args[0],path) catch {
             atelier.Issue.Invalid {reason} => {
                 std.sys.Stdio.eprintln("$path $reason")
                 std.sys.Process.exit(2)
