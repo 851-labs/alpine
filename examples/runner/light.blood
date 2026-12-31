@@ -1,0 +1,63 @@
+namespace runner
+
+priv fn sample_point(samples:[f32],i:u64) -> atelier.V {
+    let j=i*12
+    atelier.v(samples[j].to_f64(),samples[j+1].to_f64(),samples[j+2].to_f64())
+}
+
+// Use the same pinhole and top-left pixel centers as the packed character.
+// Reconstruct the floor in world space so the shadow follows the pose.
+priv fn light_floor(map:atelier.SunMap,mut rgba:[u8]) {
+    let eye=atelier.v(3.15,1.36,2.35)
+    let look=atelier.v(0.0,0.95,0.08).sub(eye)
+    let forward=look.scale(1.0/look.length())
+    let side=forward.cross(atelier.V{y:1.0})
+    let right=side.scale(1.0/side.length())
+    let up=right.cross(forward)
+    let angle=16.0f64*0.017453292519943295
+    let slope=angle.sin()/(240.0*angle.cos())
+    for y in 0..480 {
+        let row=forward.add(up.scale((239.5-y.to_f64())*slope))
+        if row.y>= -1e-8 { continue }
+        let t=(-0.08-eye.y)/row.y
+        let origin=eye.add(row.scale(t))
+        for x in 0..640 {
+            let at=4*(y*640+x)
+            if rgba[at+3]!=0 { continue }
+            let p=origin.add(right.scale((x.to_f64()-319.5)*slope*t))
+            let sun=map.visibility_on(p,atelier.V{y:1.0},0.002)
+            rgba[at]=(34.5+100.0*sun).to_u8()
+            rgba[at+1]=(50.5+115.0*sun).to_u8()
+            rgba[at+2]=(66.5+128.0*sun).to_u8()
+        }
+    }
+}
+
+// Caller supplies evaluated world positions and a current character preview.
+// This diagnostic keeps the whole character inside the orthographic volume.
+@export("runner_light")
+pub fn light(phase:f64,samples:[f32],indices:[u32],mut matrix:[f32],
+             mut shadow:[f32],mut rgba:[u8]) -> i32 {
+    if !(phase>=0.0 && phase<=1.0) || samples.len()!=13824 || indices.len()>6720 ||
+       indices.len()%3!=0 || matrix.len()!=16 || shadow.len()!=65536 || rgba.len()!=1228800 { return 0 }
+    let turn=6.283185307179586*phase
+    let view=atelier.sun_view(atelier.V{y:0.9},atelier.v(turn.cos(),1.35,turn.sin()),
+                             atelier.V{x:1.0},256,256,3.0/256.0) catch { _ => return 0 }
+    let map=view.canvas()
+    for i in 0..1152 {
+        let relative=sample_point(samples,i).sub(view.frame.p)
+        if !(relative.dot(view.frame.x).abs()<=1.5 && relative.dot(view.frame.y).abs()<=1.5 &&
+             relative.dot(view.frame.z).abs()<=2.0) { return 0 }
+    }
+    for i in 0..(indices.len()/3) {
+        let a=indices[i*3].to_u64()
+        let b=indices[i*3+1].to_u64()
+        let c=indices[i*3+2].to_u64()
+        if a>=1152 || b>=1152 || c>=1152 { return 0 }
+        map.cast(atelier.Triangle{a:sample_point(samples,a),b:sample_point(samples,b),
+                 c:sample_point(samples,c),color:atelier.V{}})
+    }
+    if !view.clip(-2.0,2.0,mut matrix) || !map.depth01(-2.0,2.0,mut shadow) { return 0 }
+    light_floor(map,mut rgba)
+    1
+}

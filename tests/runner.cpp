@@ -255,9 +255,19 @@ struct Frame {
 
 #include "runner_queue.hpp"
 #include "runner_stream.hpp"
+#ifdef ALPINE_RUNNER_LIGHT
+#include "runner_light.hpp"
+#endif
 
 int main(int argc,char **argv) {
     std::setvbuf(stdout,nullptr,_IOLBF,0);
+#ifdef ALPINE_RUNNER_LIGHT
+    if (argc==3 && std::string(argv[2])=="--light") {
+        Frame f;
+        check_light(f,argv[1]);
+        return 0;
+    }
+#endif
     const bool cycle=argc==3 && std::string(argv[2])=="--cycle";
     if (argc==3 && std::string(argv[2])=="--stream") {
         check_readbacks();

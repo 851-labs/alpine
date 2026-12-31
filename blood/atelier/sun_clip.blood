@@ -1,0 +1,50 @@
+namespace atelier
+
+priv fn depth_span(back:f64,front:f64) -> bool {
+    front>back && front.abs()<=1e12 && back.abs()<=1e12 && front-back>=1e-12
+}
+
+// Column-major orthographic transform. The CPU map increases Y down the
+// texture and stores larger distances toward the light. The clip transform
+// inverts Y for a top-left viewport and maps the nearest plane to depth 0.
+pub fn SunView.clip(view:SunView,back:f64,front:f64,mut dst:[f32]) -> bool {
+    if dst.len()!=16 || !depth_span(back,front) || view.texel<1e-12 { return false }
+    let frame=view.frame
+    let x=frame.x.scale(2.0/(view.width.to_f64()*view.texel))
+    let y=frame.y.scale(-2.0/(view.height.to_f64()*view.texel))
+    let z=frame.z.scale(-1.0/(front-back))
+    let data=[x.x,y.x,z.x,0.0,x.y,y.y,z.y,0.0,x.z,y.z,z.z,0.0,
+              -frame.p.dot(x),-frame.p.dot(y),front/(front-back)-frame.p.dot(z),1.0]
+    for value in data { if !(value.abs()<=1e30) { return false } }
+    for i in 0..16 { dst[i]=data[i].to_f32() }
+    true
+}
+
+// Empty pixels read 1. Caller must fit all participating geometry between
+// the planes. Refuse an out-of-range stored sample before writing any depth.
+pub fn SunMap.depth01(map:SunMap,back:f64,front:f64,mut dst:[f32]) -> bool {
+    if !depth_span(back,front) || dst.len()!=map.buffer.depth.len() { return false }
+    for d in map.buffer.depth {
+        if d!= -1e30 && !(d>=back && d<=front) { return false }
+    }
+    for i in 0..dst.len() {
+        let d=map.buffer.depth[i]
+        dst[i]=if d== -1e30 { 1.0f32 } else { ((front-d)/(front-back)).to_f32() }
+    }
+    true
+}
+
+test "top-left depth and a translated nonsquare light projection use the same axes" {
+    let view=sun_view(v(2.0,3.0,4.0),v(0.0,0.0,2.0),v(1.0,0.0,0.0),8,4,0.5)?
+    let m=Vec.filled<f32>(16,99.0)
+    assert !view.clip(2.0,2.0,mut m) && m[0]==99.0
+    assert view.clip(-2.0,6.0,mut m)
+    assert m[0]==0.5 && m[5]== -1.0 && m[10]== -0.125 && m[15]==1.0
+    assert m[12]== -1.0 && m[13]==3.0 && m[14]==1.25
+    let map=view.canvas()
+    map.cast(Triangle{a:v(1.0,2.0,5.0),b:v(3.0,2.0,5.0),c:v(2.0,3.0,5.0),color:V{}})
+    let z=Vec.filled<f32>(32,99.0)
+    assert !map.depth01(-2.0,0.5,mut z) && z[0]==99.0
+    assert map.depth01(-2.0,6.0,mut z)
+    assert z[3]==0.625 && z[27]==1.0
+}

@@ -161,8 +161,12 @@ pub struct SunMap {
     frame:Pose,width:u64,height:u64,texel:f64,buffer:Buffer
 }
 
-pub fn sun_map(center:V,toward:V,across:V,width:u64,height:u64,texel:f64)
-        -> SunMap fails { Issue } {
+// A host can build a light camera without allocating a CPU depth texture.
+@derive(Copy)
+pub struct SunView { frame:Pose,width:u64,height:u64,texel:f64 }
+
+pub fn sun_view(center:V,toward:V,across:V,width:u64,height:u64,texel:f64)
+        -> SunView fails { Issue } {
     need(width>0 && height>0 && width<=4096 && height<=4096 &&
          texel>0.0 && texel<=1e12 && center.dot(center)<=1e24,"invalid sun map extent")?
     let len=toward.length()
@@ -173,8 +177,18 @@ pub fn sun_map(center:V,toward:V,across:V,width:u64,height:u64,texel:f64)
     need(span>=1e-9 && span<=1e12,"expected independent light axes")?
     let y=up.scale(1.0/span)
     let frame=Pose{p:center,x:y.cross(z),y,z}
-    let buffer=Buffer{rgb:[],depth:Vec.filled<f64>(width*height,-1e30)}
-    SunMap{frame,width,height,texel,buffer:move buffer}
+    SunView{frame,width,height,texel}
+}
+
+pub fn SunView.canvas(view:SunView) -> SunMap {
+    let buffer=Buffer{rgb:[],depth:Vec.filled<f64>(view.width*view.height,-1e30)}
+    SunMap{frame:view.frame,width:view.width,height:view.height,texel:view.texel,buffer:move buffer}
+}
+
+pub fn sun_map(center:V,toward:V,across:V,width:u64,height:u64,texel:f64)
+        -> SunMap fails { Issue } {
+    let view=sun_view(center,toward,across,width,height,texel)?
+    view.canvas()
 }
 
 priv fn SunMap.location(map:SunMap,p:V) -> V {

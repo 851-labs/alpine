@@ -66,3 +66,33 @@ blocker. Use the geometric face normal before applying any normal map.
 At grazing incidence the plane estimate becomes less reliable. A normal
 with a component below 0.000001 in magnitude along the light direction
 falls back to a constant test depth.
+
+## Sharing a light projection
+
+Build a `SunView` once per light pose. A renderer can take its clip matrix
+without allocating a depth texture on the CPU. For a reference image,
+allocate a map from the same view and cast the same world-space triangles.
+
+```blood
+let view=atelier.sun_view(center,toward_light,across,1024,512,0.02)?
+let matrix=Vec.filled<f32>(16,0.0)
+let matrix_ok=view.clip(-2.0,2.0,mut matrix)
+let map=view.canvas()
+for tri in geometry { map.cast(tri) }
+let depth=Vec.filled<f32>(1024*512,1.0)
+let depth_ok=map.depth01(-2.0,2.0,mut depth)
+```
+
+Check both booleans before using the outputs. Multiply the column-major
+matrix by `(world.x, world.y, world.z, 1)`. Clip X and Y span −1 to 1.
+The top-left texel begins at (−1, 1). Read depth row by row from the top.
+Both plane arguments are signed distances from `center` along the unit
+light direction. Here the front plane at +2 maps to 0 and the back plane
+at −2 maps to 1. Clear to 1 and keep the smaller depth. Leave space at the
+back because it has the same depth as an empty texel.
+
+Fit all casters inside the volume. The CPU rasterizer keeps the nearest
+surface without clipping against these planes. `depth01` rejects an
+out-of-range stored sample before writing any output. An occluded point
+can still lie outside the interval. See the [moving caster test](runner.md#check-a-moving-shadow-on-cpu)
+for a check of every vertex before the pass.

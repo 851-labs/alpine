@@ -228,3 +228,31 @@ Compare the three RGB captures only after a successful run. The Metal test
 reuses Runner's MSL and verification thresholds. It exercises offscreen
 encoding and inspection. It does not measure throughput or cover presentation,
 resizing, shadow passes, material textures or game integration.
+
+## Check a moving shadow on CPU
+
+Run `make runner-test runner-light`. Inspect `build/runner/light/runner-light-{0,60,120,180}.ppm`
+for four quarter turns of the light. The harness repeats the 24-pose cycle
+ten times under one orbit of the light, checking 240 sequential frames.
+Use the same `OUT` for both targets if you override the build directory.
+
+The [Blood example](../examples/runner/light.blood) takes the evaluated
+character and the current preview. It builds a [light projection](camera.md#sharing-a-light-projection)
+over a three-metre square and casts the indexed mesh into a 256 × 256
+map. It projects camera rays onto a floor at Y = −0.08 m and tests the
+receiver plane with a 2 mm bias. Only the floor receives this shadow.
+The body retains its original shading. Alpha still marks the character
+so view the RGB channels for the composited image.
+
+The [independent check](../tests/runner_light.hpp) reconstructs the light
+axes, projects all 1,152 vertices per frame and rasterizes the reference
+depth. It compares coverage and depth using Runner's edge tolerances.
+Every fourth pixel in both axes is a candidate for a floor probe. The
+check requires both lit and shadowed samples in every frame, away from
+ambiguous edges. It checks every alpha value and all character colors.
+At tick 48 the same pose has a different light. Reusing tick 0 depth
+must fail. A vertically flipped map must also fail. Invalid phase, short
+depth output and an invalid final index must leave all outputs untouched.
+
+This is a CPU reference for two passes. It runs independently of the
+three-slot stream and does not exercise Metal shadow rendering.
