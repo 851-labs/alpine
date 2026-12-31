@@ -1,0 +1,55 @@
+namespace sim
+
+test "rollback keeps a shared effect and reports changes in command and id order" {
+    let dust=EventId{command:40,id:1,kind:3}
+    let spark=EventId{command:40,id:2,kind:4}
+    let sound=EventId{command:40,id:3,kind:5}
+    let flash=EventId{command:40,id:4,kind:6}
+    let later=EventId{command:41,id:1,kind:3}
+    let predicted=[dust,sound,flash]
+    let revised=[spark,sound,later]
+    let changes=reconcile_events(predicted,revised,3)?
+    assert changes.retired.len()==2 && changes.added.len()==2
+    assert changes.retired[0]==dust && changes.retired[1]==flash
+    assert changes.added[0]==spark && changes.added[1]==later
+    let again=reconcile_events(revised,revised,3)?
+    assert again.retired.len()==0 && again.added.len()==0
+}
+
+test "empty windows and both event limits" {
+    let empty:Vec<EventId> = []
+    let one=[EventId{command:0,id:0,kind:0}]
+    let none=reconcile_events(empty,empty,0)?
+    assert none.added.len()==0 && none.retired.len()==0
+    let start=reconcile_events(empty,one,1)?
+    let stop=reconcile_events(one,empty,1)?
+    assert start.added.len()==1 && stop.retired.len()==1
+    let over_old=try {
+        let changes=reconcile_events(one,empty,0)?
+        false
+    } catch { EventError {..} => true }
+    let over_new=try {
+        let changes=reconcile_events(empty,one,0)?
+        false
+    } catch { EventError {..} => true }
+    assert over_old && over_new
+}
+
+test "ambiguous identities and unordered commands reject the whole comparison" {
+    let a=EventId{command:8,id:1,kind:4}
+    let b=EventId{command:9,id:1,kind:4}
+    let other=EventId{command:9,id:1,kind:5}
+    let conflict=try {
+        let changes=reconcile_events([a,b],[other],2)?
+        false
+    } catch { EventError {command,id,..} => command==9 && id==1 }
+    let duplicate=try {
+        let changes=reconcile_events([a,a],[a],2)?
+        false
+    } catch { EventError {command,..} => command==8 }
+    let unordered=try {
+        let changes=reconcile_events([a],[b,a],2)?
+        false
+    } catch { EventError {command,..} => command==8 }
+    assert conflict && duplicate && unordered
+}

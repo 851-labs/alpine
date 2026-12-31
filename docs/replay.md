@@ -35,6 +35,8 @@ priv fn reconcile(mut live:sim.History<Kart,Pedal>,step:u64,snapshot:Kart)
 
 For an existing C or C++ host, see the [native handle contract](native-client.md) and run `make native-client`.
 
+Use [event reconciliation](events.md) to keep unchanged effects playing and replace only the effects that differ after a correction.
+
 ## Running across updates
 
 - Map the snapshot to a local simulation step in game code. Keep server
