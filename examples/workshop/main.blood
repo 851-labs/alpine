@@ -1,0 +1,72 @@
+namespace workshop
+
+@derive(std.Json)
+priv struct Report { blocks:u64,contacts:u64,finishes:u64 }
+
+priv fn load(paths:[str]) -> kit.Part needs { std.sys.Fs } fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    let parts:Vec<kit.Part> = []
+    for path in paths {
+        let text=std.sys.Fs.read_text(path)?
+        let p=std.json.decode<kit.Part>(text) catch {
+            std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+        }
+        parts.push(move p)
+    }
+    parts.push(lights())
+    kit.assemble(parts)?
+}
+
+priv fn integer(s:str) -> u64 fails { atelier.Issue } {
+    std.num.parse_u64(s) catch { _ => fail .Invalid("expected number $s") }
+}
+
+priv fn run(args:[str]) needs { std.sys.Fs,std.sys.Stdio }
+    fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    atelier.need(args.len()>=2,"expected operation and parts")?
+    let op=args[0]
+    if op=="part" && args.len()==4 {
+        let name=args[1]
+        let path=args[2]
+        let p=if name=="window" { window(path)? }
+            else if name=="finishes" { finishes(path)? }
+            else if name=="shell" { shell(path)? }
+            else { fail .Invalid("unknown recipe $name") }
+        p.owner="$name.part.json"
+        std.sys.write_text(args[3],std.json.encode(p))?
+        return
+    }
+    let first=if op=="preview" { 4u64 } else { 1u64 }
+    atelier.need(args.len()>first,"preview OUT.ppm TICK WIDTH PARTS...")?
+    let a=load(args[first..args.len()])?
+    if op=="check" {
+        let report=Report{blocks:a.blocks.len(),contacts:a.contacts.len(),finishes:a.finishes.len()}
+        std.sys.Stdio.write_out(std.json.encode(report))?
+        std.sys.Stdio.write_out("\n")?
+        return
+    }
+    let scene=kit.scene(a)?
+    if op=="film" {
+        for tick in 0..96 { std.sys.Stdio.write_out(render(scene,tick,960))? }
+        return
+    }
+    atelier.need(op=="preview" && args[1].ends_with(".ppm"),"expected check, preview or film")?
+    let w=integer(args[3])?
+    atelier.need(w>=160 && w<=2560 && w%16==0,"width must be a multiple of 16 in 160..2560")?
+    let h=w*9/16
+    let data=std.bytes.Bytes.new()
+    data.push_str("P6\n$w $h\n255\n")
+    data.push_bytes(render(scene,integer(args[2])?,w))
+    std.sys.Fs.write(args[1],data.into_vec())?
+}
+
+pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    provide { std.sys.Host } {
+        run(std.os.args()) catch {
+            atelier.Issue.Invalid {reason} => {
+                std.sys.Stdio.eprintln(std.json.encode(atelier.Error{error:reason.clone()}))
+                std.sys.Process.exit(2)
+            }
+            _ => ?
+        }
+    }
+}

@@ -1,0 +1,88 @@
+namespace workshop
+
+@derive(Copy)
+priv struct Shot {
+    eye:atelier.V,forward:atelier.V,right:atelier.V,up:atelier.V,key:atelier.V,focal:f64
+}
+
+priv fn shot(tick:u64,width:u64) -> Shot {
+    let phase=(tick%96).to_f64()*6.283185307179586/96.0
+    let t=(1.0-phase.cos())*0.5
+    let yaw=0.51+0.25*t+0.32*phase.sin()
+    let f=surface.unit(atelier.v(-yaw.sin(),-0.11-0.18*t,-yaw.cos()))
+    let r=atelier.v(yaw.cos(),0.0,-yaw.sin())
+    let target=atelier.v(-0.89,1.84,-0.89).mix(atelier.v(-0.57,1.34,0.08),t)
+    let eye=target.sub(f.scale(9.09-5.96*t))
+    let key=surface.unit(atelier.v(-0.88+1.63*t,0.59,0.66))
+    Shot{eye,forward:f,right:r,up:r.cross(f),key,focal:width.to_f64()*0.96}
+}
+
+priv fn lamplight(p:atelier.V,x:f64) -> f64 {
+    let d=atelier.v(x,1.66,0.25).sub(p)
+    1.0/(1.0+17.0*d.dot(d))
+}
+
+priv fn color(scene:kit.Scene,c:Shot,ray:atelier.V) -> atelier.V {
+    let hit=scene.trace(c.eye,ray,false)
+    if hit.distance>32.0 { return nook.landscape(c.eye,ray) }
+    let b=scene.solids[hit.index]
+    let p=c.eye.add(ray.scale(hit.distance))
+    let n=hit.normal
+    let eye=ray.scale(-1.0)
+    let mat=b.tile.material
+    let width=hit.distance/c.focal/std.num.max(0.1,eye.dot(n))
+    let s=b.sample(p,n,width,0.012)
+    if b.emission>0.0 { return s.base.scale(b.emission) }
+    let start=p.add(n.scale(0.0001))
+    let direct=n.dot(c.key)>0.0 && scene.trace(start,c.key,true).distance>1e10
+    let sun=if direct { atelier.v(3.98,2.74,1.75) } else { atelier.V{} }
+    let contact=scene.contact(p,n,0.133)
+    let lamp=lamplight(p,0.834)+lamplight(p,-2.99)
+    let warm=atelier.v(2.54,0.88,0.18).scale(lamp)
+    let sky=atelier.v(0.21,0.29,0.49).scale(0.86+0.44*n.y)
+    let reflection=surface.reflection(eye,s.normal)
+    let env=atelier.v(0.27,0.37,0.54).scale(0.87+0.54*reflection.y)
+    let through=atelier.V{}
+    if mat.transmission>0.0 && ray.z< -0.01 {
+        through=nook.interior(p,ray).scale(1.06)
+        env=nook.landscape(p,reflection).scale(2.2)
+    }
+    if mat.metallic>0.5 {
+        let stripe=(reflection.y-0.20)*7.0
+        env=nook.landscape(p,reflection).add(atelier.v(1.6,1.08,0.68).scale(0.37+1.2/(1.0+stripe*stripe)))
+    }
+    let l=surface.Lighting{eye,key:c.key,radiance:sun,fill:sky.add(warm).scale(contact),
+        reflected:env.add(warm).scale(contact),through}
+    let lit=surface.shade(mat,s,l).scale(0.36+0.64*contact)
+    let result=lit.add(warm.scale(0.108))
+    if hit.distance<12.0 { return result }
+    result.mix(nook.landscape(c.eye,ray),nook.smooth((hit.distance-12.0)/10.0))
+}
+
+pub fn render(scene:kit.Scene,tick:u64,w:u64) -> Vec<u8> {
+    let h=w*9/16
+    let c=shot(tick,w)
+    let pixels=Vec.filled<u8>(w*h*3,0)
+    for j in 0..h {
+        let base=c.forward.scale(c.focal).add(c.up.scale(h.to_f64()*0.5-j.to_f64()-0.5))
+        for i in 0..w {
+            let x=i.to_f64()+0.5-w.to_f64()*0.5
+            let y=j.to_f64()+0.5-h.to_f64()*0.5
+            let ray=base.add(c.right.scale(x))
+            let rgb=atelier.V{}
+            if w<=480 { rgb=color(scene,c,surface.unit(ray)) }
+            else {
+                let jitter=c.right.scale(0.24).add(c.up.scale(0.21))
+                let a=color(scene,c,surface.unit(ray.add(jitter)))
+                let b=color(scene,c,surface.unit(ray.sub(jitter)))
+                rgb=a.mix(b,0.5)
+            }
+            rgb=rgb.scale(0.96-0.58*nook.sq(x/w.to_f64())-0.44*nook.sq(y/h.to_f64()))
+            let k=3*(j*w+i)
+            pixels[k]=nook.display(rgb.x)
+            pixels[k+1]=nook.display(rgb.y)
+            pixels[k+2]=nook.display(rgb.z)
+        }
+    }
+    pixels
+}

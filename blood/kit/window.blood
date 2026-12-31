@@ -1,0 +1,122 @@
+namespace kit
+
+// Along-wall coordinates increase with world X on front walls and Z on side walls.
+pub struct WindowStyle {
+    prefix:str, frame:str, pane:str, support:str, accent:str
+    side_wall:bool=false, face_mm:i64=0
+}
+
+priv fn WindowStyle.axis(s:WindowStyle,local:str) -> str {
+    if s.side_wall && local=="z" { return "x" }
+    if s.side_wall && local=="x" { return "z" }
+    local.clone()
+}
+
+priv fn WindowStyle.join(s:WindowStyle,mut p:Part,a:str,b:str,axis:str) {
+    p.contacts.push(touch("${s.prefix}.$a","${s.prefix}.$b",s.axis(axis)))
+}
+
+priv fn WindowStyle.piece(s:WindowStyle,mut p:Part,id:str,material:str,grain:str,tint:f64,
+                     x0:i64,y0:i64,z0:i64,x1:i64,y1:i64,z1:i64) {
+    let name="${s.prefix}.$id"
+    let piece=if s.side_wall {
+        block(name,material,s.face_mm+z0,y0,x0,s.face_mm+z1,y1,x1)
+    } else {
+        block(name,material,x0,y0,s.face_mm+z0,x1,y1,s.face_mm+z1)
+    }
+    piece.grain=s.axis(grain)
+    piece.tint=tint
+    p.blocks.push(move piece)
+}
+
+// Three lights above a clear lower pane. Bars occupy the gaps between panes.
+priv fn window_bay(mut p:Part,s:WindowStyle,id:str,l:i64,r:i64,b:i64,t:i64) {
+    let rail=t-420
+    s.piece(mut p,"$id.lower",s.pane,"x",1.0,l,b,-125,r,rail,-109)
+    s.piece(mut p,"$id.rail",s.frame,"x",1.18,l,rail,-140,r,rail+48,-18)
+    s.join(mut p,"$id.lower","$id.rail","y")
+    for i in 0..3 {
+        let a=l+(r-l)*i.to_i64()/3
+        let c=l+(r-l)*(i.to_i64()+1)/3
+        let left=if i==0 { l } else { a+12 }
+        let right=if i==2 { r } else { c-12 }
+        s.piece(mut p,"$id.upper.$i",s.pane,"x",1.0,left,rail+48,-125,right,t,-109)
+        s.join(mut p,"$id.rail","$id.upper.$i","y")
+        if i>0 {
+            s.piece(mut p,"$id.bar.$i",s.frame,"y",1.3,a-12,rail+48,-136,a+12,t,-48)
+            s.join(mut p,"$id.rail","$id.bar.$i","y")
+        }
+    }
+}
+
+// Opening edges in mm along the wall and up. The sill projects toward +Z or +X.
+pub fn deep_window(mut p:Part,s:WindowStyle,l:i64,b:i64,r:i64,t:i64,sill:i64) {
+    s.piece(mut p,"base",s.frame,"x",0.88,l,b,-160,r,b+84,0)
+    s.piece(mut p,"head",s.frame,"x",0.88,l,t-84,-160,r,t,0)
+    s.piece(mut p,"left",s.frame,"y",1.0,l,b+84,-160,l+84,t-84,0)
+    s.piece(mut p,"right",s.frame,"y",1.0,r-84,b+84,-160,r,t-84,0)
+
+    let span=r-l-168
+    for i in 0..3 {
+        let a=l+84+span*i.to_i64()/3
+        let c=l+84+span*(i.to_i64()+1)/3
+        let left=if i==0 { a } else { a+36 }
+        let right=if i==2 { c } else { c-36 }
+        window_bay(mut p,s,"bay.$i",left,right,b+84,t-84)
+        if i>0 {
+            s.piece(mut p,"mullion.$i",s.frame,"y",0.94,a-36,b+84,-152,a+36,t-84,0)
+            s.piece(mut p,"bead.$i",s.frame,"y",1.32,a-20,b+84,0,a+20,t-84,22)
+        }
+    }
+
+    // Overhanging cap, accent fillet and a deep shelf with a stepped underside.
+    s.piece(mut p,"lintel",s.frame,"x",1.08,l-176,t,0,r+176,t+154,108)
+    s.piece(mut p,"fillet",s.accent,"x",1.48,l-190,t+154,0,r+190,t+170,126)
+    s.piece(mut p,"crown",s.frame,"x",1.28,l-226,t+170,0,r+226,t+228,162)
+    s.piece(mut p,"sill",s.frame,"x",1.25,l-240,b-76,0,r+240,b,sill)
+    s.piece(mut p,"lip",s.accent,"x",1.45,l-214,b-92,0,r+214,b-76,sill-24)
+    s.piece(mut p,"apron",s.frame,"x",0.86,l-186,b-142,0,r+186,b-92,sill-62)
+
+    for i in 0..2 {
+        let x=if i==0 { l-54 } else { r+54 }
+        s.piece(mut p,"case.$i",s.frame,"y",1.04,x-110,b,0,x+110,t,82)
+        s.join(mut p,"sill","case.$i","y")
+        s.join(mut p,"case.$i","lintel","y")
+        s.piece(mut p,"flute.$i",s.frame,"y",1.26,x-70,b+152,82,x+70,t-152,104)
+        s.piece(mut p,"foot.$i",s.frame,"y",0.84,x-114,b,82,x+114,b+152,130)
+        s.piece(mut p,"capital.$i",s.frame,"x",0.84,x-114,t-152,82,x+114,t,130)
+        s.piece(mut p,"knee.$i",s.support,"y",1.1,x-66,b-300,0,x+66,b-214,126)
+        s.piece(mut p,"bracket.$i",s.support,"z",1.2,x-84,b-214,0,x+84,b-142,sill-96)
+        for j in 0..2 {
+            let y=if j==0 { b+76 } else { t-76 }
+            s.piece(mut p,"socket.$i.$j",s.support,"z",0.8,x-40,y-40,130,x+40,y+40,144)
+            s.piece(mut p,"peg.$i.$j",s.accent,"z",1.6,x-23,y-23,144,x+23,y+23,160)
+            s.join(mut p,"socket.$i.$j","peg.$i.$j","z")
+        }
+    }
+}
+
+test "two perpendicular windows assemble with independent names and finishes" {
+    let p=Part{owner:"pair"}
+    for name in ["blue","red"] {
+        p.finishes.push(finish.Design{version:1,name:name.clone(),pattern:"solid",repeat_m:1.0,
+            base_srgb:atelier.V{x:120.0,y:110.0,z:90.0},contrast:0.0,relief:0.0,
+            roughness:0.5,metallic:0.0,transmission:0.0,ior:1.47})
+    }
+    let front=WindowStyle{prefix:"front",frame:"blue",pane:"blue",support:"blue",accent:"blue"}
+    let side=WindowStyle{prefix:"side",frame:"red",pane:"red",support:"red",accent:"red",
+        side_wall:true,face_mm:3000}
+    deep_window(mut p,front,0,800,2000,2600,360)
+    deep_window(mut p,side,0,800,2000,2600,360)
+    let parts:Vec<Part> = []
+    parts.push(move p)
+    let pair=assemble(parts)?
+    assert pair.contacts.len()==52
+    for piece in pair.blocks {
+        if piece.material=="red" {
+            assert piece.id.contains("side.") && piece.lo.x>=2840
+        } else {
+            assert piece.id.contains("front.") && piece.hi.z<=360
+        }
+    }
+}

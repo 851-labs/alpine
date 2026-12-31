@@ -1,0 +1,59 @@
+namespace kit
+
+priv fn wood() -> finish.Design {
+    finish.Design{version:1,name:"oak",pattern:"timber",repeat_m:2.0,base_srgb:atelier.v(180.0,88.0,55.0),
+        contrast:0.25,relief:0.04,roughness:0.63,metallic:0.0,transmission:0.0,ior:1.47}
+}
+
+priv fn frame() -> Part {
+    Part{owner:"frame",blocks:[block("jamb","oak",0,0,-160,100,1800,0)],finishes:[wood()]}
+}
+
+priv fn insert(x:i64) -> Part {
+    Part{owner:"insert",blocks:[block("rail","oak",x,800,-140,500,860,10)],
+        contacts:[touch("jamb","rail","x")]}
+}
+
+priv fn problem(parts:[Part]) -> str {
+    let result=assemble(parts) catch { atelier.Issue.Invalid { reason } => return reason }
+    ""
+}
+
+test "millimetre interference and open joints identify both owners" {
+    let a=frame()
+    let b=insert(100)
+    assert std.json.encode(assemble([a.clone(),b.clone()])?)==std.json.encode(assemble([b.clone(),a.clone()])?)
+    assert problem([a.clone(),insert(99)])=="frame jamb intersects insert rail by 1 x 60 x 140 mm"
+    assert problem([insert(101),a.clone()])=="frame jamb to insert rail on x gap 1 mm"
+    b.blocks[0].lo.z=0
+    assert problem([a.clone(),b.clone()]).contains("no shared face")
+    b.contacts=[]
+    assert problem([a.clone(),b.clone()])==""
+}
+
+test "ownership and missing references fail before rendering" {
+    let b=insert(100)
+    b.finishes.push(wood())
+    assert problem([b.clone(),frame()]).contains("oak claimed by frame and insert")
+    b.finishes=[]
+    b.blocks[0].id="jamb"
+    assert problem([b.clone(),frame()]).contains("jamb claimed by frame and insert")
+    b.blocks[0].id="bar"
+    assert problem([b.clone(),frame()]).contains("missing block rail")
+    b.blocks[0].material="brass"
+    assert problem([b.clone(),frame()]).contains("missing finish brass")
+}
+
+test "a projecting block casts a shadow and darkens contact only nearby" {
+    let s=scene(assemble([frame(),insert(100)])?)?
+    let front=atelier.V{z:1.0}
+    let eye=atelier.v(0.099,0.83,1.0)
+    let hit=s.trace(eye,front.scale(-1.0),false)
+    assert hit.index==0 && hit.distance==1.0 && hit.normal.z==1.0
+    let edge=atelier.v(0.099,0.83,0.0)
+    assert s.contact(edge,front,0.08)<0.4
+    assert s.contact(atelier.v(0.01,0.83,0.0),front,0.08)==1.0
+    let start=edge.add(front.scale(0.0001))
+    assert s.trace(start,atelier.v(0.5,0.0,1.0),true).distance<0.01
+    assert s.trace(start,front,true).distance>10.0
+}

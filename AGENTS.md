@@ -29,7 +29,7 @@ work on the same scene.
   and recovery in [replica](blood/replica), and game-specific state, validation and
   visibility in the example. Use loopback port zero for concurrent tests.
 - Reusable modeling, rigging, animation and rendering belong in
-  [Atelier](blood/atelier). Keep game rules, art and tuning in `examples/<game>/`.
+  [Atelier](blood/atelier). Use [kit](blood/kit) for measured solid assemblies. Keep game rules, art and tuning in `examples/<game>/`.
   Make discovers each example’s `scene.mk` automatically.
 - Split assets into `*.part.json` files. Give each joint, track, mesh and
   material one owner. Resolve references by name. Report both files on a
@@ -45,6 +45,7 @@ for native dependencies. Pick the checks that cover your change.
 
 | Changed area | Check |
 | --- | --- |
+| [Modular buildings](docs/workshop.md) | `make workshop-test` for geometry and ray queries, `make workshop-proof` for independent edits and failed joins, `make workshop-draft` to preview, `make workshop-capture` for motion |
 | [Repeating finishes](docs/nook.md) | `make nook-test` for wrap and motion, `make nook-compare` for six-metre panels, `make nook` for two lighting angles and `make nook-capture` for the window sweep |
 | [Stylized surface shading and maps](docs/glint.md) | `make glint-test` for lighting, detail and color space, `make glint` for the gallery, `make glint-wood` for one material and `make glint-capture` for the moving camera |
 | Asset library, sockets or gear | `make atelier-test` for quick edits, then `make beacon beacon-kits` |

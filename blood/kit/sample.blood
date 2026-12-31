@@ -1,0 +1,28 @@
+namespace kit
+
+// The edge roll only affects shading. Fit and occlusion use exact dimensions.
+priv fn roll(lo:f64,hi:f64,r:f64) -> f64 {
+    let k=surface.sat(1.0-std.num.min(lo,hi)/r)
+    if lo<hi { return -k*k }
+    k*k
+}
+
+pub fn Solid.sample(b:Solid,p:atelier.V,n:atelier.V,footprint:f64,bevel:f64) -> surface.Sample {
+    let tangent=b.grain
+    if n.dot(tangent).abs()>0.5 {
+        tangent=if n.y!=0.0 { atelier.V{z:1.0} } else { atelier.V{y:1.0} }
+    }
+    let up=n.cross(tangent)
+    let s=b.tile.sample(p.dot(tangent),p.dot(up),footprint)
+    let m=s.normal
+    let perturbed=tangent.scale(m.x).add(up.scale(m.y)).add(n.scale(m.z))
+    if bevel>0.0 {
+        let a=p.sub(b.bounds.lo)
+        let c=b.bounds.hi.sub(p)
+        let q=atelier.v(roll(a.x,c.x,bevel),roll(a.y,c.y,bevel),roll(a.z,c.z,bevel))
+        perturbed=perturbed.add(q.sub(n.scale(n.dot(q))).scale(0.8))
+    }
+    s.normal=surface.unit(perturbed)
+    s.base=s.base.scale(b.tint)
+    s
+}

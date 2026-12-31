@@ -1,0 +1,129 @@
+namespace workshop
+
+@derive(std.Json)
+priv struct ShellDesign {
+    sill_mm:i64, snow_mm:i64, relief_mm:i64, tone_spread:f64
+}
+
+priv fn timber(mut part:kit.Part,id:str,material:str,grain:str,tint:f64,
+               x0:i64,y0:i64,z0:i64,x1:i64,y1:i64,z1:i64) {
+    let b=kit.block(id,material,x0,y0,z0,x1,y1,z1)
+    b.grain=grain.clone()
+    b.tint=tint
+    part.blocks.push(move b)
+}
+
+// Keep the backs flush. Recess the narrow bed joints on the weather side.
+priv fn courses(mut part:kit.Part,d:ShellDesign) {
+    for i in 0..14 {
+        let k=i.to_i64()
+        let low=if k<3 { 150+k*215 } else if k==3 { d.sill_mm }
+            else if k<12 { 800+(k-3)*200 } else { 2600+(k-12)*250 }
+        let high=if k<2 { 365+k*215 } else if k==2 { d.sill_mm }
+            else if k<12 { 1000+(k-3)*200 } else { 2850+(k-12)*250 }
+        let y=if k==0 { low } else { low+10 }
+        let tone=1.0+((k*3+1)%5-2).to_f64()*d.tone_spread
+        let face=if k==2 || k==12 || k==6 { 0 } else { -(k%3)*d.relief_mm }
+        let side=1340-((k+1)%3)*d.relief_mm
+        timber(mut part,"wall.side.$i","wood","z",tone,1180,y,-3940,side,high,-260)
+        if k>0 {
+            timber(mut part,"bed.side.$i","post","z",0.82,1180,low,-3940,1300,y,-260)
+        }
+        if k>=3 && k<12 {
+            let left=if k==6 { "wall.left" } else { "wall.left.$i" }
+            let right=if k==6 { "wall.right" } else { "wall.right.$i" }
+            timber(mut part,left,"wood","x",tone,-3450,y,-160,-2400,high,face)
+            timber(mut part,right,"wood","x",tone,340,y,-160,1120,high,face)
+            timber(mut part,"bed.left.$i","post","x",0.82,-3450,low,-160,-2400,y,-40)
+            timber(mut part,"bed.right.$i","post","x",0.82,340,low,-160,1120,y,-40)
+        } else {
+            let id=if k==2 { "wall.below" } else if k==12 { "wall.above" } else { "wall.front.$i" }
+            // The lintel bears directly on both jambs at 2600.
+            let start=if k==12 { low } else { y }
+            timber(mut part,id,"wood","x",tone,-3450,start,-160,1120,high,face)
+            if k>0 && k!=12 {
+                timber(mut part,"bed.front.$i","post","x",0.82,-3450,low,-160,1120,y,-40)
+            }
+        }
+    }
+    part.contacts.push(kit.touch("wall.right","corner.post","x"))
+    part.contacts.push(kit.touch("wall.side.6","corner.post","z"))
+    part.contacts.push(kit.touch("wall.left.11","wall.above","y"))
+    part.contacts.push(kit.touch("wall.right.11","wall.above","y"))
+}
+
+priv fn ironwork(mut part:kit.Part) {
+    timber(mut part,"corner.post","post","y",1.0,1120,150,-260,1430,3100,110)
+    timber(mut part,"corner.front","trim","y",1.0,1120,150,110,1160,3100,128)
+    timber(mut part,"corner.return","trim","y",1.0,1430,150,-260,1448,3100,-220)
+    timber(mut part,"edge.left","trim","y",0.92,-3450,150,0,-3330,3100,62)
+    timber(mut part,"edge.back","trim","y",0.92,1340,150,-3940,1402,3100,-3820)
+    for i in 0..4 {
+        let y:i64=if i==0 { 330 } else if i==1 { 760 } else if i==2 { 2490 } else { 2840 }
+        timber(mut part,"band.front.$i","metal","x",1.0,1160,y,110,1450,y+76,130)
+        timber(mut part,"band.side.$i","metal","z",1.0,1430,y,-220,1450,y+76,110)
+        part.contacts.push(kit.touch("corner.post","band.front.$i","z"))
+        part.contacts.push(kit.touch("corner.post","band.side.$i","x"))
+        for j in 0..2 {
+            let x=1190+j.to_i64()*176
+            let z=-182+j.to_i64()*214
+            timber(mut part,"peg.front.$i.$j","post","z",0.72,x,y+19,130,x+38,y+57,150)
+            timber(mut part,"peg.side.$i.$j","post","x",0.72,1450,y+19,z,1470,y+57,z+38)
+        }
+    }
+    timber(mut part,"foot.front","post","x",1.1,-3330,150,0,1120,302,74)
+    timber(mut part,"foot.side","post","z",1.1,1340,150,-3820,1414,302,-260)
+    timber(mut part,"rail.front","trim","x",1.12,-3330,302,0,1120,344,88)
+    timber(mut part,"rail.side","trim","z",1.12,1340,302,-3820,1428,344,-260)
+    part.contacts.push(kit.touch("foot.front","rail.front","y"))
+    part.contacts.push(kit.touch("foot.side","rail.side","y"))
+}
+
+priv fn cornice(mut part:kit.Part,d:ShellDesign) {
+    for i in 0..7 {
+        let x=-3200+i.to_i64()*686
+        timber(mut part,"tail.front.$i","post","z",1.18,x,2940,0,x+132,3100,360)
+        part.contacts.push(kit.touch("tail.front.$i","roof.deck","y"))
+    }
+    for i in 0..5 {
+        let z=-3650+i.to_i64()*760
+        timber(mut part,"tail.side.$i","post","x",1.18,1340,2940,z,1700,3100,z+132)
+        part.contacts.push(kit.touch("tail.side.$i","roof.deck","y"))
+    }
+    timber(mut part,"roof.deck","wood","x",0.84,-3850,3100,-4340,1740,3180,400)
+    timber(mut part,"roof.fascia","trim","x",1.0,-3890,3180,-4380,1780,3340,440)
+    timber(mut part,"roof.bead","metal","x",1.0,-3904,3340,-4394,1794,3366,454)
+    timber(mut part,"roof.cap","post","x",1.18,-3930,3366,-4420,1820,3430,480)
+    let top=3430+d.snow_mm
+    timber(mut part,"roof.snow","snow","x",1.0,-3960,3430,-4450,1850,top,510)
+    timber(mut part,"roof.crown","snow","x",1.0,-3850,top,-4340,1740,top+65,400)
+    part.contacts.push(kit.touch("corner.post","roof.deck","y"))
+    part.contacts.push(kit.touch("roof.deck","roof.fascia","y"))
+    part.contacts.push(kit.touch("roof.fascia","roof.bead","y"))
+    part.contacts.push(kit.touch("roof.bead","roof.cap","y"))
+    part.contacts.push(kit.touch("roof.cap","roof.snow","y"))
+    part.contacts.push(kit.touch("roof.snow","roof.crown","y"))
+    for i in 0..5 {
+        let x=-3860+i.to_i64()*1140
+        let drop=48+(i.to_i64()*47)%88
+        timber(mut part,"drift.front.$i","snow","x",1.0,x,3430-drop,480,x+510+drop*3,3430,510)
+        part.contacts.push(kit.touch("drift.front.$i","roof.snow","y"))
+    }
+}
+
+pub fn shell(path:str) -> kit.Part needs { std.sys.Fs }
+    fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    let text=std.sys.Fs.read_text(path)?
+    let d=std.json.decode<ShellDesign>(text) catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+    }
+    atelier.need(d.sill_mm>=650 && d.sill_mm<=940,"$path sill_mm outside 650..940")?
+    atelier.need(d.snow_mm>=80 && d.snow_mm<=600,"$path snow_mm outside 80..600")?
+    atelier.need(d.relief_mm>=0 && d.relief_mm<=18,"$path relief_mm outside 0..18")?
+    atelier.need(d.tone_spread>=0.0 && d.tone_spread<=0.2,"$path tone_spread outside 0..0.2")?
+    let part=kit.Part{owner:path.clone()}
+    courses(mut part,d)
+    ironwork(mut part)
+    cornice(mut part,d)
+    part
+}

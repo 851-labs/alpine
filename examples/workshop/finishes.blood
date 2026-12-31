@@ -1,0 +1,18 @@
+namespace workshop
+
+@derive(std.Json)
+priv struct FinishRecipe { finishes:Vec<finish.Design> }
+
+pub fn finishes(path:str) -> kit.Part needs { std.sys.Fs }
+    fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    let text=std.sys.Fs.read_text(path)?
+    let recipe=std.json.decode<FinishRecipe>(text) catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+    }
+    for design in recipe.finishes {
+        let checked=design.tile() catch {
+            atelier.Issue.Invalid {reason} => fail .Invalid("$path ${design.name} $reason")
+        }
+    }
+    kit.Part{owner:path.clone(),finishes:move recipe.finishes}
+}

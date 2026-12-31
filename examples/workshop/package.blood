@@ -1,0 +1,6 @@
+Package {
+    name: "workshop"
+    entry: "workshop.main"
+    deps: [Dep { name: "kit" }, Dep { name: "atelier" }, Dep { name: "surface" },
+           Dep { name: "finish" }, Dep { name: "nook" }]
+}

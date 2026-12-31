@@ -36,7 +36,7 @@ priv fn camera(tick:u64) -> Shot {
 
 priv fn fract(v:f64) -> f64 { v-v.floor() }
 
-priv fn landscape(p:atelier.V,d:atelier.V) -> atelier.V {
+pub fn landscape(p:atelier.V,d:atelier.V) -> atelier.V {
     let point=p.add(d.scale(19.0))
     let u=point.x*0.93-point.z*0.22
     let h=point.y

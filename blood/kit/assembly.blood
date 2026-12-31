@@ -1,0 +1,120 @@
+namespace kit
+
+// Exact model coordinates. Face contact is legal, positive common volume is not.
+@derive(std.Json,Copy)
+pub struct Point { x:i64, y:i64, z:i64 }
+@derive(std.Json)
+pub struct Block {
+    id:str, material:str, lo:Point, hi:Point, grain:str="x", tint:f64=1.0, emission:f64=0.0
+}
+@derive(std.Json)
+pub struct Contact { a:str,b:str,axis:str }
+@derive(std.Json)
+pub struct Part {
+    owner:str, blocks:Vec<Block> = [], contacts:Vec<Contact> = [], finishes:Vec<finish.Design> = []
+}
+
+pub fn block(id:str,material:str,x0:i64,y0:i64,z0:i64,x1:i64,y1:i64,z1:i64) -> Block {
+    Block{id:id.clone(),material:material.clone(),lo:Point{x:x0,y:y0,z:z0},hi:Point{x:x1,y:y1,z:z1}}
+}
+
+// The positive face of a must bear against the negative face of b.
+pub fn touch(a:str,b:str,axis:str) -> Contact {
+    Contact{a:a.clone(),b:b.clone(),axis:axis.clone()}
+}
+
+priv fn claim(mut owners:Map<str,str>,id:str,file:str) fails { atelier.Issue } {
+    atelier.need(!id.is_empty(),"empty name in $file")?
+    if owners.lookup(id) is .Some(other) { fail .Invalid("$id claimed by $other and $file") }
+    owners.insert(id.clone(),file.clone())
+}
+
+priv fn Point.valid(p:Point) -> bool {
+    p.x>= -10000000 && p.x<=10000000 && p.y>= -10000000 && p.y<=10000000 &&
+    p.z>= -10000000 && p.z<=10000000
+}
+priv fn axis(s:str) -> bool { s=="x" || s=="y" || s=="z" }
+
+priv fn overlap(a:Block,b:Block) -> Point {
+    Point{x:std.num.min(a.hi.x,b.hi.x)-std.num.max(a.lo.x,b.lo.x),
+          y:std.num.min(a.hi.y,b.hi.y)-std.num.max(a.lo.y,b.lo.y),
+          z:std.num.min(a.hi.z,b.hi.z)-std.num.max(a.lo.z,b.lo.z)}
+}
+
+priv fn index_of(parts:[Block],name:str,file:str) -> u64 fails { atelier.Issue } {
+    for i in 0..parts.len() { if parts[i].id==name { return i } }
+    fail .Invalid("$file references missing block $name")
+}
+
+pub fn assemble(parts:[Part]) -> Part fails { atelier.Issue } {
+    let names:Vec<str> = []
+    let files=Map.new<str,str>()
+    for p in parts {
+        claim(mut files,p.owner,p.owner)?
+        names.push(p.owner.clone())
+    }
+    names.sort()
+    let combined=Part{owner:"assembly"}
+    let blocks=Map.new<str,str>()
+    let finishes=Map.new<str,str>()
+    let source:Vec<str> = []
+    let requests:Vec<str> = []
+    for name in names {
+        for p in parts {
+            if p.owner!=name { continue }
+            for d in p.finishes {
+                claim(mut finishes,d.name,name)?
+                let tile=d.tile() catch {
+                    atelier.Issue.Invalid {reason} => fail .Invalid("$name $reason")
+                }
+                combined.finishes.push(d.clone())
+            }
+            for b in p.blocks {
+                claim(mut blocks,b.id,name)?
+                atelier.need(b.lo.valid() && b.hi.valid() && b.lo.x<b.hi.x &&
+                    b.lo.y<b.hi.y && b.lo.z<b.hi.z,"$name ${b.id} invalid bounds in mm")?
+                atelier.need(axis(b.grain) && b.tint>=0.0 && b.tint<=8.0 && b.emission>=0.0 && b.emission<=64.0,
+                    "$name ${b.id} invalid grain, tint or emission")?
+                combined.blocks.push(b.clone())
+                source.push(name.clone())
+            }
+            for c in p.contacts {
+                combined.contacts.push(c.clone())
+                requests.push(name.clone())
+            }
+        }
+    }
+    atelier.need(!combined.blocks.is_empty(),"empty assembly")?
+    for i in 0..combined.blocks.len() {
+        let a=combined.blocks[i]
+        if finishes.lookup(a.material) is .None {
+            fail .Invalid("${source[i]} ${a.id} missing finish ${a.material}")
+        }
+        for j in 0..i {
+            let b=combined.blocks[j]
+            let o=overlap(a,b)
+            if o.x>0 && o.y>0 && o.z>0 {
+                fail .Invalid("${source[j]} ${b.id} intersects ${source[i]} ${a.id} by ${o.x} x ${o.y} x ${o.z} mm")
+            }
+        }
+    }
+    for k in 0..combined.contacts.len() {
+        let c=combined.contacts[k]
+        let i=index_of(combined.blocks,c.a,requests[k])?
+        let j=index_of(combined.blocks,c.b,requests[k])?
+        atelier.need(i!=j && axis(c.axis),"${requests[k]} invalid contact ${c.a} ${c.axis} ${c.b}")?
+        let a=combined.blocks[i]
+        let b=combined.blocks[j]
+        let o=overlap(a,b)
+        let gap=b.lo.x-a.hi.x
+        let area=o.y>0 && o.z>0
+        if c.axis=="y" { gap=b.lo.y-a.hi.y; area=o.x>0 && o.z>0 }
+        if c.axis=="z" { gap=b.lo.z-a.hi.z; area=o.x>0 && o.y>0 }
+        if gap!=0 || !area {
+            let pair="${source[i]} ${a.id} to ${source[j]} ${b.id} on ${c.axis}"
+            if gap>0 { fail .Invalid("$pair gap $gap mm") }
+            fail .Invalid("$pair no shared face")
+        }
+    }
+    combined
+}

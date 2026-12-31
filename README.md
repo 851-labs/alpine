@@ -2,6 +2,10 @@
 
 Alpine is building one fully headless game engine and 3D creation platform in Blood. The goal is to let independent contributors model, rig, animate, simulate, render, playtest and ship a game from reproducible commands. Every feature should be inspectable through data and, where visible, a real rendered frame.
 
+## Build a scene together
+
+Run `make -j3 workshop-draft` to [assemble a timber building from three independent Blood recipes](docs/workshop.md). Edit the shell, window or finishes and check for clashes before rendering. `make workshop-proof` verifies locality and injects two bad joints. `make workshop-capture` records a close pass over the sill.
+
 ## Inspect stylized materials
 
 Run `make nook` to [check repeating materials at building scale](docs/nook.md) on a timber corner under two lighting angles. `make nook-wood` exports one material and a six-metre panel. `make nook-capture` records the window and interior as the camera moves.

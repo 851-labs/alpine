@@ -1,0 +1,28 @@
+namespace workshop
+
+pub fn lights() -> kit.Part {
+    let p=kit.Part{owner:"lights.blood"}
+    // Lanterns are independent solids so their cast shadows move with them.
+    for i in 0..2 {
+        let x=if i==0 { -2990i64 } else { 834i64 }
+        p.blocks.push(kit.block("mount.$i","post",x-75,1480,0,x+75,1940,72))
+        p.blocks.push(kit.block("arm.$i","metal",x-24,1860,72,x+24,1908,294))
+        p.blocks.push(kit.block("hat.$i","post",x-128,1816,122,x+128,1860,378))
+        p.blocks.push(kit.block("top.$i","metal",x-108,1790,142,x+108,1816,358))
+        let flame=kit.block("flame.$i","glow",x-88,1530,162,x+88,1790,338)
+        flame.emission=4.0
+        p.blocks.push(move flame)
+        p.blocks.push(kit.block("base.$i","metal",x-108,1496,142,x+108,1530,358))
+        p.blocks.push(kit.block("tail.$i","post",x-74,1450,176,x+74,1496,324))
+        for j in 0..2 {
+            let offset=if j==0 { -98i64 } else { 88i64 }
+            p.blocks.push(kit.block("guard.$i.$j","post",x+offset,1530,148,x+offset+10,1790,352))
+        }
+        p.contacts.push(kit.touch("mount.$i","arm.$i","z"))
+        p.contacts.push(kit.touch("hat.$i","arm.$i","y"))
+        p.contacts.push(kit.touch("flame.$i","top.$i","y"))
+    }
+    p.blocks.push(kit.block("ground","snow",-30000,0,-30000,30000,150,30000))
+    p.contacts.push(kit.touch("ground","corner.post","y"))
+    p
+}

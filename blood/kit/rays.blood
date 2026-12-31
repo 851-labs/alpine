@@ -1,0 +1,129 @@
+namespace kit
+
+// A flat bounding tree for repeated camera, shadow and contact queries.
+// Distances in the preview API are metres. Leaf indices match Part.blocks.
+@derive(Copy)
+pub struct Box { lo:atelier.V,hi:atelier.V }
+@derive(Copy)
+pub struct Solid { bounds:Box,tile:finish.Tile,grain:atelier.V,tint:f64,emission:f64 }
+@derive(Copy)
+priv struct Node { box:Box,skip:u64,index:u64 }
+pub struct Scene { solids:Vec<Solid> = [], priv nodes:Vec<Node> = [] }
+
+priv fn metres(p:Point) -> atelier.V { atelier.v(p.x.to_f64(),p.y.to_f64(),p.z.to_f64()).scale(0.001) }
+priv fn lower(a:atelier.V,b:atelier.V) -> atelier.V {
+    atelier.v(std.num.min(a.x,b.x),std.num.min(a.y,b.y),std.num.min(a.z,b.z))
+}
+priv fn upper(a:atelier.V,b:atelier.V) -> atelier.V {
+    atelier.v(std.num.max(a.x,b.x),std.num.max(a.y,b.y),std.num.max(a.z,b.z))
+}
+priv fn extent(b:Box) -> atelier.V { b.hi.sub(b.lo) }
+
+priv fn center(b:Box,axis:u64) -> f64 {
+    if axis==0 { return b.lo.x+b.hi.x }
+    if axis==1 { return b.lo.y+b.hi.y }
+    b.lo.z+b.hi.z
+}
+
+priv fn branch(mut scene:Scene,mut order:Vec<u64>,start:u64,end:u64) {
+    let index=order[start]
+    let bounds=scene.solids[index].bounds
+    for i in start+1..end {
+        let b=scene.solids[order[i]].bounds
+        bounds=Box{lo:lower(bounds.lo,b.lo),hi:upper(bounds.hi,b.hi)}
+    }
+    let pos=scene.nodes.len()
+    scene.nodes.push(Node{box:bounds,skip:pos+1,index})
+    if end==start+1 { return }
+    let size=extent(bounds)
+    let axis=if size.x>=size.y && size.x>=size.z { 0u64 } else if size.y>=size.z { 1u64 } else { 2u64 }
+    for i in start+1..end {
+        let id=order[i]
+        let value=center(scene.solids[id].bounds,axis)
+        let j=i
+        while j>start && center(scene.solids[order[j-1]].bounds,axis)>value {
+            order[j]=order[j-1]
+            j=j-1
+        }
+        order[j]=id
+    }
+    let mid=(start+end)/2
+    branch(mut scene,mut order,start,mid)
+    branch(mut scene,mut order,mid,end)
+    let after=scene.nodes.len()
+    scene.nodes[pos].skip=after
+}
+
+pub fn scene(assembly:Part) -> Scene fails { atelier.Issue } {
+    let out=Scene{}
+    let order:Vec<u64> = []
+    for b in assembly.blocks {
+        let grain=if b.grain=="x" { atelier.V{x:1.0} }
+            else if b.grain=="y" { atelier.V{y:1.0} } else { atelier.V{z:1.0} }
+        for d in assembly.finishes {
+            if d.name==b.material {
+                order.push(order.len())
+                out.solids.push(Solid{bounds:Box{lo:metres(b.lo),hi:metres(b.hi)},tile:d.tile()?,grain,tint:b.tint,emission:b.emission})
+            }
+        }
+    }
+    let count=order.len()
+    atelier.need(count>0 && count==assembly.blocks.len(),"expected assembled solids")?
+    branch(mut out,mut order,0,count)
+    out
+}
+
+@derive(Copy)
+pub struct Hit { index:u64=0, distance:f64=1e12, normal:atelier.V=atelier.V{} }
+
+priv fn inverse(x:f64) -> f64 {
+    if x.abs()<1e-15 { return 1e20 }
+    1.0/x
+}
+
+// Outside-in rays. Shadow queries stop at the first opaque blocker.
+pub fn Scene.trace(s:Scene,p:atelier.V,d:atelier.V,shadow:bool) -> Hit {
+    let inv=atelier.v(inverse(d.x),inverse(d.y),inverse(d.z))
+    let result=Hit{}
+    let i=0u64
+    while i<s.nodes.len() {
+        let node=s.nodes[i]
+        let a=surface.product(node.box.lo.sub(p),inv)
+        let b=surface.product(node.box.hi.sub(p),inv)
+        let near=lower(a,b)
+        let far=upper(a,b)
+        let enter=std.num.max(near.x,std.num.max(near.y,near.z))
+        let leave=std.num.min(far.x,std.num.min(far.y,far.z))
+        if leave<std.num.max(0.0,enter) || enter>=result.distance { i=node.skip; continue }
+        i=i+1
+        if node.skip!=i || enter<=0.0 { continue }
+        if shadow && s.solids[node.index].tile.material.transmission>0.0 { continue }
+        let n=atelier.V{}
+        if enter==near.x { n.x=if d.x>0.0 { -1.0 } else { 1.0 } }
+        else if enter==near.y { n.y=if d.y>0.0 { -1.0 } else { 1.0 } }
+        else { n.z=if d.z>0.0 { -1.0 } else { 1.0 } }
+        result=Hit{index:node.index,distance:enter,normal:n}
+        if shadow { return result }
+    }
+    result
+}
+
+// Ambient approximation from nearby geometry above the hit plane. Ignore
+// coplanar neighbors so adjoining panels don't acquire dark drawn borders.
+pub fn Scene.contact(s:Scene,p:atelier.V,n:atelier.V,radius:f64) -> f64 {
+    if radius<=0.0 { return 1.0 }
+    let closest=radius*radius
+    let i=0u64
+    while i<s.nodes.len() {
+        let node=s.nodes[i]
+        let a=node.box.lo.sub(p)
+        let b=node.box.hi.sub(p)
+        let v=upper(a,atelier.V{}).add(lower(b,atelier.V{}))
+        let dist=v.dot(v)
+        if dist>=closest || std.num.max(a.dot(n),b.dot(n))<=0.00001 { i=node.skip; continue }
+        i=i+1
+        if node.skip==i && s.solids[node.index].tile.material.transmission==0.0 { closest=dist }
+    }
+    let t=closest.sqrt()/radius
+    0.36+0.64*t*(2.0-t)
+}

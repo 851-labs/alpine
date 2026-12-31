@@ -1,0 +1,24 @@
+namespace workshop
+
+@derive(std.Json)
+priv struct WindowConfig { sill_projection_mm:i64 }
+
+pub fn window(path:str) -> kit.Part needs { std.sys.Fs }
+    fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    let text=std.sys.Fs.read_text(path)?
+    let cfg=std.json.decode<WindowConfig>(text) catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+    }
+    atelier.need(cfg.sill_projection_mm>=260 && cfg.sill_projection_mm<=500,
+        "$path sill_projection_mm needs 260..500")?
+    let part=kit.Part{owner:path.clone()}
+    let style=kit.WindowStyle{prefix:"window",frame:"trim",pane:"glass",support:"post",accent:"metal"}
+    kit.deep_window(mut part,style,-2400,800,340,2600,cfg.sill_projection_mm)
+    part.contacts.push(kit.touch("wall.below","${style.prefix}.sill","z"))
+    part.contacts.push(kit.touch("wall.above","${style.prefix}.lintel","z"))
+    part.contacts.push(kit.touch("wall.below","${style.prefix}.base","y"))
+    part.contacts.push(kit.touch("${style.prefix}.head","wall.above","y"))
+    part.contacts.push(kit.touch("wall.left","${style.prefix}.left","x"))
+    part.contacts.push(kit.touch("${style.prefix}.right","wall.right","x"))
+    part
+}
