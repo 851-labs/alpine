@@ -152,3 +152,79 @@ identify the first bad stage, part and time in text before rendering.
 | Echo | Hair, cloth, particles and procedural effects, shot layers, linear color, render passes, compositing, antialiasing, motion blur and high-quality offline output |
 | Alpine lead | Headless inspectors, agent-safe incremental builds, schema and extension versioning, deterministic imports, ownership diagnostics and testable plug-in interfaces |
 | Quinn | Portability matrix, automated tests, profiling and independent reviews. Match cameras, resolution, effects and visible work before alternating standalone trials. Report distributions, hitches, CPU, GPU, memory, load and edit time |
+
+## Seedlight inspector acceptance
+
+The Alpine lead owns the trace contract. Echo owns the reach and independent
+artistic targets, Reed the identical native and browser input, and Quinn
+the first blind review. Use the existing inspector and `seedlight.reach`
+with cut 96. Keep one take, rig, camera path and sample clock. Do not add
+another demo or run a separate scene per schedule.
+
+**Evidence so far.** An independent reviewer identified the three faults
+and the control from the [synthetic text](../examples/seedlight/scrub/inspection.txt)
+alone. The review led to explicit shared timestamps and independent root
+and sleeve targets. These rows are authored test data. The inspector
+currently emits whole film frames and part IDs. Live stage traces,
+deformed surface checks and native/browser comparison remain open.
+The [clock and shot tests](../examples/seedlight/inspection_tests.blood)
+belong to the existing `make seedlight-test` and await execution.
+
+### What a reviewer gets
+
+Give a fresh reviewer just the text with opaque case IDs. Withhold the
+injection code, answer key, previous diagnoses and images. Require the
+first observed error by stage and stable landmark ID, the last good and
+first bad sample, seconds, expected and actual value, signed delta, units,
+coverage gaps and the clean control. Separate measured symptoms from
+possible causes. A still may confirm appearance after the diagnosis.
+
+Capture clip, body adjustments, skin, correctives, final landmarks and
+camera solve. Carry the input seed, initial state, take revision, cut and
+reset events, LOD, source ticks and blend fraction. Resolve IDs by name
+at each LOD. Missing points or stages mean incomplete coverage. Report
+contributions from joints, expressions and correctives. Isolate a stage
+with a local bypass at the offending instant. Keep earlier stages fixed.
+Compare the jaw to rest plus intended expression independently of any
+locked pass. Test signed sleeve distance along the outward body normal.
+
+### Answer key for the first synthetic window
+
+The window spans samples 48000–52800 inclusive at 48000 Hz. Use 0.1 mm
+absolute tolerance. First means first sampled divergence. Continuous
+onset can lie anywhere after the last passing sample.
+
+| Case | Earliest bad stage and ID | Last good → first bad | Diagnosis |
+| --- | --- | --- | --- |
+| H4 | None in scope | All 14 instants pass | Intended 2 mm expression, +2 mm clearance, moving root and current camera |
+| T6 | Skin · `gardener.jaw.corner.R` | 49200 → 49600 (1.033333 s) | 8 mm down instead of 2 mm. Neck weight 0.25 explains the extra 6 mm from the 24 mm separation |
+| Q1 | Corrective · `gardener.sleeve.edge.R` | 49600 → 50000 (1.041667 s) | +2 mm after skin becomes −1 mm. Both pose keys clear. The midpoint penetrates by 1 mm |
+| N8 | Camera · `camera.wide.eye` | 51200 → 51600 (1.075 s) | Held X −297.554 mm vs −296.667 mm, source 8.333 ms stale. `gardener.root` advances 2.748 mm. Lag reaches one tick at 52000 |
+
+### One sample set, two readings
+
+Key observations by take, case, sample, stage, landmark and LOD. Form
+the sorted union of 24, 60, 120 Hz and the listed irregular refresh times.
+Collect each distinct instant once per case and host. Retain which
+schedules actually presented it. First report how each cadence alone
+would see the fault. Then compare all 14 shared instants, including the
+extra seeks. Never count a diagnostic seek as a presented frame.
+
+| First visible sample | Jaw | Sleeve | Camera |
+| --- | ---: | ---: | ---: |
+| 24 Hz | 50000 | 50000 | 52000 |
+| 60 Hz | 49600 | Missed | 52000 |
+| 120 Hz | 49600 | 50000 | 51600 |
+| Irregular | 49600 | 50000 | 51600 |
+| Shared probes | 49600 | 50000 | 51600 |
+
+Check actual elapsed time for velocity, repeated positions and jumps in
+speed. Reset history at explicit cuts or teleports. Report unsampled
+intervals, coordinates, regions, detail levels and absent screen-space
+evidence. This fixture covers one axis at four landmarks on LOD 0 only.
+
+When real hosts are available, compare their saved text by the same keys.
+Require exact times, source indices, IDs and coverage, positions within
+0.1 mm and identical first failures. Verify shuffled seeks against the
+saved linear trace, restoring any stateful motion first. Identify the
+first differing stage and time. A missing host remains unverified.

@@ -1,0 +1,91 @@
+Seedlight inspector v1   take seedlight.reach   cut 96   no cut or reset here
+Synthetic acceptance text, no platform run. All sample times are absolute at 48000 Hz.
+Window [48000,52800] inclusive. Compare each schedule on its own timestamps before
+adding the shared probes. Display schedules 24, 60 and 120 Hz start at sample 0.
+Shared probes use every time in the sample table, the sorted union of all four schedules.
+Irregular 48000 48640 49600 50000 50400 51200 51600 52000 52800
+Coverage LOD 0, four landmarks, one coordinate each. No claims about other times,
+LODs, regions, surface extent, screen projection, hardware or platform parity.
+All distances in mm. Tolerance 0.1 mm. Order clip > body > skin > corrective > final.
+J gardener.jaw.corner.R head-local down, rest 0 plus authored expression 2.
+Head-only 2 and neck-only 26. w is the fraction of neck contribution, rest head.
+S gardener.sleeve.edge.R signed outward clearance from the body, inside negative.
+S target +2 mm throughout, with pose keys at 49600 and 50400.
+The jaw and sleeve retain the last listed value to final.
+R gardener.root world X after body through final, shared by all cases.
+Independent R target in mm is -720 + 330*u*u*(3-2*u), u=(sample-14400)/72000.
+C camera.wide.eye world X after camera solve. No intended lag. Source is a sample index.
+
+sample R C_authored
+48000 -571.476 -304.472
+48400 -568.736 -303.624
+48640 -567.09 -303.113
+48800 -565.993 -302.772
+49200 -563.247 -301.914
+49600 -560.499 -301.052
+50000 -557.75 -300.185
+50400 -555 -299.313
+50800 -552.25 -298.436
+51200 -549.501 -297.554
+51600 -546.753 -296.667
+52000 -544.007 -295.776
+52400 -541.264 -294.88
+52800 -538.524 -293.979
+
+case sample J_body w J_skin S_skin S_corrective C_source C_solved
+N8 48000 2 0 2 2 2 48000 -304.472
+H4 48000 2 0 2 2 2 48000 -304.472
+Q1 48000 2 0 2 2 2 48000 -304.472
+T6 48000 2 0 2 2 2 48000 -304.472
+N8 48400 2 0 2 2 2 48400 -303.624
+H4 48400 2 0 2 2 2 48400 -303.624
+Q1 48400 2 0 2 2 2 48400 -303.624
+T6 48400 2 0 2 2 2 48400 -303.624
+N8 48640 2 0 2 2 2 48640 -303.113
+H4 48640 2 0 2 2 2 48640 -303.113
+Q1 48640 2 0 2 2 2 48640 -303.113
+T6 48640 2 0 2 2 2 48640 -303.113
+N8 48800 2 0 2 2 2 48800 -302.772
+H4 48800 2 0 2 2 2 48800 -302.772
+Q1 48800 2 0 2 2 2 48800 -302.772
+T6 48800 2 0 2 2 2 48800 -302.772
+N8 49200 2 0 2 2 2 49200 -301.914
+H4 49200 2 0 2 2 2 49200 -301.914
+Q1 49200 2 0 2 2 2 49200 -301.914
+T6 49200 2 0 2 2 2 49200 -301.914
+N8 49600 2 0 2 2 2 49600 -301.052
+H4 49600 2 0 2 2 2 49600 -301.052
+Q1 49600 2 0 2 2 2 49600 -301.052
+T6 49600 2 0.25 8 2 2 49600 -301.052
+N8 50000 2 0 2 2 2 50000 -300.185
+H4 50000 2 0 2 2 2 50000 -300.185
+Q1 50000 2 0 2 2 -1 50000 -300.185
+T6 50000 2 0.25 8 2 2 50000 -300.185
+N8 50400 2 0 2 2 2 50400 -299.313
+H4 50400 2 0 2 2 2 50400 -299.313
+Q1 50400 2 0 2 2 2 50400 -299.313
+T6 50400 2 0.25 8 2 2 50400 -299.313
+N8 50800 2 0 2 2 2 50800 -298.436
+H4 50800 2 0 2 2 2 50800 -298.436
+Q1 50800 2 0 2 2 2 50800 -298.436
+T6 50800 2 0 2 2 2 50800 -298.436
+N8 51200 2 0 2 2 2 51200 -297.554
+H4 51200 2 0 2 2 2 51200 -297.554
+Q1 51200 2 0 2 2 2 51200 -297.554
+T6 51200 2 0 2 2 2 51200 -297.554
+N8 51600 2 0 2 2 2 51200 -297.554
+H4 51600 2 0 2 2 2 51600 -296.667
+Q1 51600 2 0 2 2 2 51600 -296.667
+T6 51600 2 0 2 2 2 51600 -296.667
+N8 52000 2 0 2 2 2 51200 -297.554
+H4 52000 2 0 2 2 2 52000 -295.776
+Q1 52000 2 0 2 2 2 52000 -295.776
+T6 52000 2 0 2 2 2 52000 -295.776
+N8 52400 2 0 2 2 2 52400 -294.88
+H4 52400 2 0 2 2 2 52400 -294.88
+Q1 52400 2 0 2 2 2 52400 -294.88
+T6 52400 2 0 2 2 2 52400 -294.88
+N8 52800 2 0 2 2 2 52800 -293.979
+H4 52800 2 0 2 2 2 52800 -293.979
+Q1 52800 2 0 2 2 2 52800 -293.979
+T6 52800 2 0 2 2 2 52800 -293.979

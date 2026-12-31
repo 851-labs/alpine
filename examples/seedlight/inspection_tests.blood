@@ -1,0 +1,45 @@
+namespace seedlight
+
+// Anchor the text acceptance window to the existing shot. Keep the
+// authored targets independent from the clip and the camera solver.
+test "inspection window keeps the authored root and eye on the same take" {
+    let root_mm=[-571.476f64,-557.750f64,-544.007f64]
+    let eye_mm=[-304.472f64,-300.185f64,-295.776f64]
+    for i in 0..3 {
+        let shot=film(24+i,96)?
+        assert shot.id==1 && shot.audio_sample==48000+i*2000
+        assert (shot.scene.root.x*1000.0-root_mm[i]).abs()<0.1
+        assert (shot.camera.x*1000.0-eye_mm[i]).abs()<0.1
+    }
+}
+
+// Align by sample number, never by presentation index or nearest tick.
+// This tests the clock only. A shared probe must not count as a live draw.
+test "inspection schedules preserve the half tick hidden by the pose keys" {
+    let irregular:Vec<u64> = [48000,48640,49600,50000,50400,51200,51600,52000,52800]
+    let common:Vec<u64> = [48000,48400,48640,48800,49200,49600,50000,
+        50400,50800,51200,51600,52000,52400,52800]
+    let seen=0u64
+    for sample in common {
+        let probe=atelier.frame_time(sample,48000,60,48000)?
+        let covered=false
+        for hz in [24u64,60u64,120u64] {
+            let span=48000u64/hz
+            if sample%span!=0 { continue }
+            let live=atelier.frame_time(sample/span,hz,60,48000)?
+            assert live.audio_sample==sample && live.tick==probe.tick
+            assert live.fraction==probe.fraction
+            covered=true
+        }
+        if seen<irregular.len() && sample==irregular[seen] {
+            seen=seen+1
+            covered=true
+        }
+        assert covered
+        if sample==50000 {
+            assert probe.tick==62 && probe.fraction==0.5
+            assert sample%800!=0 && sample%2000==0 && sample%400==0
+        }
+    }
+    assert seen==irregular.len()
+}
