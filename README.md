@@ -40,7 +40,7 @@ For a native game with its own transport, run `make native-client` to [test pers
 
 ## Check a skinned character in motion
 
-[Check a four-weight mesh and camera for Metal](docs/metal.md) with `make pennant-test pennant`. Run the separate offscreen Metal probe on a Mac to verify GPU transforms and pixel coverage.
+[Check a four-weight mesh and camera for Metal](docs/metal.md) with `make pennant-test pennant`. Pennant passed both offscreen poses on an Apple M4 Max with Metal API validation enabled.
 
 [Check a packed animated character](docs/runner.md) with `make runner-cycle`. Blood renders a full cycle on the CPU and an independent decoder checks the vertices, silhouette and depth.
 

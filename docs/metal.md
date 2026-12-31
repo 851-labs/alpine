@@ -22,7 +22,25 @@ blank frame, a pixel outside the shape and a hole along an internal edge.
 
 ## Validate on an isolated Mac
 
-The Metal probe is experimental. The first verified run covers the Linux CPU path. Apple hardware validation is pending.
+### Verified hardware result
+
+Pennant [1bece09](https://github.com/851-labs/alpine/commit/1bece09)
+with Blood frame source `4748f94` passed on an Apple M4 Max running
+macOS 27.2.1 with SDK 27.2 and Metal API validation enabled. The isolated
+process exited 0. Both original 640 × 480 RGB captures matched their
+recorded SHA-256 digests.
+
+| Pose | Maximum Metal world error | Maximum clip error | Expected / observed body pixels | Differences within edge band | Outside tolerance |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1.31130218e-8 | 2.92048112e-7 | 23,674 / 23,674 | 0 | 0 |
+| 1 | 1.15599281e-7 | 3.82667781e-7 | 19,305 / 19,304 | 1 | 0 |
+
+The single differing pixel in pose 1 was
+inside the allowed one-pixel silhouette band. These results cover this
+revision's two offscreen poses only. They establish no frame-time or
+game integration result.
+
+### Reproduce the probe
 
 This probe targets Apple silicon, macOS 15 or newer and a macOS 15 SDK.
 It requests [Metal 3.1](https://developer.apple.com/documentation/metal/mtllanguageversion/version3_1)
@@ -48,7 +66,7 @@ Use the same source revision on both hosts. Bring the matching `pennant.a`
 and `pennant.h` to `build/apple/pennant/` on the Mac. From that checkout run
 
 ```sh
-bash tools/metal-check.sh build/apple/pennant build/metal
+MTL_DEBUG_LAYER=1 bash tools/metal-check.sh build/apple/pennant build/metal
 ```
 
 The shell script uses the existing Apple compiler, Foundation and Metal.
