@@ -38,8 +38,12 @@ def vector(text):
 
 def policy(module, *rows):
     args = [str(n) for row in rows for n in row]
-    result = subprocess.run(["node", str(BRIDGE), *args], input=module,
-                            stdout=subprocess.PIPE, timeout=10, check=True)
+    if isinstance(module, Path):
+        result = subprocess.run([str(module), *args], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, timeout=10, check=True)
+    else:
+        result = subprocess.run(["node", str(BRIDGE), *args], input=module,
+                                stdout=subprocess.PIPE, timeout=10, check=True)
     mask = int(result.stdout)
     if not 0 <= mask < 64:
         raise ValueError("invalid crew_blocked result")
@@ -63,15 +67,22 @@ def gate(root):
 def init(root, args):
     if args.min_free < 0 or args.min_free > MAX:
         raise ValueError("invalid scratch free-space floor")
-    module = args.policy.read_bytes()
-    if policy(module, args.limit, args.reserve, ZERO, ZERO):
+    native = args.native_policy is not None
+    source = (args.native_policy or args.policy).absolute()
+    if source.resolve() != source or not source.is_file():
+        raise ValueError("expected a regular policy file without links")
+    if native and not os.access(source, os.X_OK):
+        raise ValueError("native policy must be executable")
+    module = source.read_bytes()
+    if policy(source if native else module, args.limit, args.reserve, ZERO, ZERO):
         raise ValueError("reserve exceeds limit")
     root.mkdir(mode=0o700, exist_ok=True)
     with gate(root):
         if any(root.iterdir()):
             raise ValueError("initialize an empty pool only")
         config = dict(limit=args.limit, reserve=args.reserve, min_free=args.min_free,
-                      policy=artifacts.put(root / "objects", args.policy))
+                      native=native, policy=artifacts.put(root / "objects", source,
+                                                         executable=native))
         if config["policy"] != hashlib.sha256(module).hexdigest():
             raise ValueError("policy changed during initialization")
         with (root / "pool.json").open("x") as out:
@@ -189,7 +200,9 @@ def limits(root, config):
 
 
 def acquire(root, config, args):
-    module = artifacts.read_path(root / "objects", config["policy"]).read_bytes()
+    # Only an explicit native initialization can run an executable.
+    pinned = artifacts.read_path(root / "objects", config["policy"])
+    module = pinned if config.get("native", False) else pinned.read_bytes()
     deadline = time.monotonic() + args.wait
     previous = None
     cached = None
@@ -288,7 +301,9 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     subs = parser.add_subparsers(dest="action", required=True)
     create = subs.add_parser("init")
-    create.add_argument("--policy", type=Path, required=True)
+    runtime = create.add_mutually_exclusive_group(required=True)
+    runtime.add_argument("--policy", type=Path, help="trusted Crew Wasm module")
+    runtime.add_argument("--native-policy", type=Path, help="trusted Blood admit executable")
     create.add_argument("--limit", type=vector, required=True)
     create.add_argument("--reserve", type=vector, default=ZERO)
     create.add_argument("--min-free", type=int, default=0, help="scratch volume floor in bytes")

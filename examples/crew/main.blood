@@ -6,6 +6,8 @@ pub fn main() {}
 // Bits 1, 2, 4, 8, 16 and 32 follow CPU millicores, RAM bytes, GPU slots,
 // VRAM bytes, shared bytes and scratch bytes in that order.
 @export("crew_blocked")
+pub fn export_blocked(values:[i64]) -> i32 { blocked(values) }
+
 pub fn blocked(values:[i64]) -> i32 {
     if values.len()!=24 { return -1 }
     let mask:i32=0

@@ -11,3 +11,14 @@ crew-test: $(crew_policy)
 	CREW_POLICY="$(abspath $(crew_policy))" python3 -B -m unittest discover -s tests -p 'test_crew_*.py' -v
 crew-demo: $(crew_policy) seedlight-wasm
 	python3 -B tests/crew-demo.py $(crew_policy) $(seedlight_dir)/seedlight.wasm
+
+crew_native := $(crew_dir)/admit
+$(crew_native): $(wildcard examples/crew/*.blood examples/crew/native/*.blood) examples/crew examples/crew/native tools/blood.sh
+	bash tools/blood.sh examples/crew/native $(crew_dir) admit exe examples/crew
+
+.PHONY: crew-native crew-native-test crew-native-demo
+crew-native: $(crew_native)
+crew-native-test: $(crew_native) $(crew_policy)
+	CREW_NATIVE="$(abspath $(crew_native))" CREW_POLICY="$(abspath $(crew_policy))" python3 -B -m unittest discover -s tests -p 'test_crew_*.py' -v
+crew-native-demo: $(crew_native) seedlight-wasm
+	python3 -B tests/crew-demo.py --native $(crew_native) $(seedlight_dir)/seedlight.wasm

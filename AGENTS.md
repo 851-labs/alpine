@@ -26,7 +26,8 @@ work on the same scene.
 - See [Crew](docs/crew.md) for local process reservations, private scratch
   and read-only, content-addressed inputs. Run `make crew-test` for changes
   to admission or storage and `make crew-demo` for serial vs concurrent
-  film edits. Compare outputs before timings. Never run filler work or
+  film edits. Use `make crew-native-test` for changes to the native policy
+  or its Wasm boundary. Compare outputs before timings. Never run filler work or
   disguise contention as a performance result.
 
 - Check `git status` first. Agree on shared names, units and interfaces. Commit

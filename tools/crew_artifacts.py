@@ -83,13 +83,13 @@ def _publish(parent, name, stream, stage, mode):
     os.link(stage, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
 
 
-def put(store: Path, source: Path) -> str:
+def put(store: Path, source: Path, *, executable=False) -> str:
     """Publish a read-only snapshot. Concurrent publishers share the winner."""
     with _directory(source.parent) as src, _directory(store, create=True) as dst:
         with _staging(dst) as (tmp, stage):
             digest = _transfer(src, source.name, tmp)
             try:
-                _publish(dst, digest, tmp, stage, 0o444)
+                _publish(dst, digest, tmp, stage, 0o500 if executable else 0o444)
             except FileExistsError:
                 _transfer(dst, digest, verify=True)
             return digest

@@ -1,0 +1,5 @@
+Package {
+    name: "admit"
+    entry: "admit.main"
+    deps: [Dep { name: "crew" }]
+}

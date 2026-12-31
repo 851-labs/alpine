@@ -27,6 +27,31 @@ initial publication are excluded. The byte count estimates file copies
 avoided if four workers would otherwise each have staged one copy. Each
 WebAssembly instance still uses its own memory.
 
+## Use native Blood for admission
+
+On a Linux host with Blood 0.0.25 and a native linker, run
+`make crew-native`. In the example below replace
+`--policy build/crew/crew.wasm` with `--native-policy build/crew/admit`.
+The native pool runs without Node or a Wasm compiler. Pick an executable
+filesystem for the pool and initialize it with a trusted executable built
+on the same platform. The pool pins an owner-executable, read-only copy
+by digest. A later build at the original path cannot change that decision
+program. Existing Wasm pools keep their original runtime.
+
+Both paths call the same [Blood decision](../examples/crew/main.blood).
+The [native CLI](../examples/crew/native/main.blood) takes 24 separate
+decimal arguments, prints the mask and exits successfully even when a
+request is blocked. Invalid input exits 64. The host maps a blocked verdict
+to a wait or exit 75. The native policy still relies on the Python host
+for OS locks, process groups and file handling.
+
+`make crew-native-test` uses both toolchains for differential checks
+including exact quantities above 2⁵³ and signed 64-bit boundaries. It
+runs the process and storage checks with native admission. On Linux those
+17 checks also passed with Node absent from the command search path.
+`make crew-native-demo` admits the four film checks using native Blood.
+The checks themselves still use Node to load Seedlight.
+
 ## Use the launcher
 
 Initialize once in an empty, owner-only, real directory. Use an absolute,
@@ -81,7 +106,7 @@ charged against current free space even if partially written.
 The portable Blood function accepts 24 signed 64-bit words in four rows
 of six. Pass limits, headroom, active charges and the request. A bit per
 column identifies all shortages. A negative result rejects malformed data.
-The [Node bridge](../tools/crew-policy.mjs) uses BigInt to preserve byte
+For Wasm the [Node bridge](../tools/crew-policy.mjs) uses BigInt to preserve byte
 counts. The Python host permits one policy runtime at a time per pool,
 separate from the lock for publishing reservations and inspecting leases.
 No broker or network service is required.

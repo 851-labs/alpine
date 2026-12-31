@@ -90,7 +90,8 @@ class Holder:
 @unittest.skipUnless(os.environ.get("CREW_POLICY"), "requires CREW_POLICY")
 class CrewProcessTests(unittest.TestCase):
     def setUp(self):
-        self.policy = Path(os.environ["CREW_POLICY"])
+        self.native = os.environ.get("CREW_NATIVE")
+        self.policy = Path(self.native or os.environ["CREW_POLICY"])
         self.assertTrue(self.policy.is_absolute() and self.policy.is_file(), self.policy)
         # Use the caller's job directory even when tempfile has cached another path.
         tmp = tempfile.TemporaryDirectory(prefix="crew-process-", dir=os.environ.get("TMPDIR"))
@@ -110,7 +111,8 @@ class CrewProcessTests(unittest.TestCase):
         return result
 
     def init(self, reserve=None):
-        args = ["init", "--policy", str(self.policy), "--limit", csv(LIMIT)]
+        args = ["init", "--native-policy" if self.native else "--policy",
+                str(self.policy), "--limit", csv(LIMIT)]
         if reserve is not None:
             args.extend(["--reserve", csv(reserve)])
         self.call(*args)

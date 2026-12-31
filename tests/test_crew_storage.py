@@ -19,7 +19,8 @@ NEED = "1,1,0,0,0,4096"
 
 class CrewStorage(unittest.TestCase):
     def setUp(self):
-        policy = Path(os.environ["CREW_POLICY"])
+        self.native = os.environ.get("CREW_NATIVE")
+        policy = Path(self.native or os.environ["CREW_POLICY"])
         self.assertTrue(policy.is_absolute(), "CREW_POLICY must be absolute")
         self.policy = policy
         tmp = tempfile.TemporaryDirectory(prefix="crew-storage-", dir=os.environ.get("TMPDIR"))
@@ -36,7 +37,8 @@ class CrewStorage(unittest.TestCase):
         return result
 
     def init(self, floor=0):
-        self.crew("init", "--policy", self.policy, "--limit", NEED, "--min-free", str(floor))
+        self.crew("init", "--native-policy" if self.native else "--policy",
+                  self.policy, "--limit", NEED, "--min-free", str(floor))
 
     def worker(self, script, *args, options=(), code=0):
         return self.crew("run", "--need", NEED, *options, "--", sys.executable,

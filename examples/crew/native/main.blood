@@ -1,0 +1,24 @@
+namespace admit
+
+// The CLI accepts the same four rows of six words as the Wasm slice.
+priv fn decision(args:[str]) -> i32 {
+    if args.len()!=24 { return -1 }
+    let words=Vec.filled<i64>(24,0)
+    for i in 0..24 {
+        let n=std.num.parse_u64(args[i]) catch { _ => return -1 }
+        if n>9223372036854775807 { return -1 }
+        words[i]=n.to_i64()
+    }
+    crew.blocked(words)
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let mask=decision(std.os.args())
+        if mask<0 {
+            std.sys.Stdio.eprintln("expected 24 nonnegative signed 64-bit quantities")
+            std.sys.Process.exit(64)
+        }
+        std.sys.Stdio.write_out("$mask\n")?
+    }
+}

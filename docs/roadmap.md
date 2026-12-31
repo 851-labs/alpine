@@ -37,10 +37,10 @@ copying the project or silently changing another agent's inputs.
 
 | Owner | Verified first step | Next gate |
 | --- | --- | --- |
-| Echo and engine lead | [Crew](crew.md) checks six resource dimensions in Blood and reserves a whole vector atomically across local processes | Carry typed jobs, queue order, live host pressure and aggregate telemetry into Blood. Record peak usage and prevent starvation under contention |
+| Echo and engine lead | [Crew](crew.md) checks six resource dimensions with the same native and Wasm Blood policy. Linux process tests passed without Node for native admission | Carry typed jobs, queue order, live host pressure and aggregate telemetry into Blood. Record peak usage and prevent starvation under contention |
 | Reed | Concurrent publishers converge on one immutable snapshot. Private edits have independent inodes | Bind build keys to toolchain, flags and dependency digests. Verify interruption recovery and reader-safe retention across machines |
 | Quinn | Real contention, cancellation, crash recovery and disk-pressure regressions on Linux | Exercise large queues and late cancellations on each native host, including child programs that close inherited descriptors |
-| Engine lead | Four concurrent Seedlight edit requests on two slots matched all serial packet hashes using one Wasm file | Measure queue and startup costs separately, including losses. Port the Python POSIX adapter and Node ABI bridge, verify native Windows and Apple locking and test a browser worker backend |
+| Engine lead | Four concurrent Seedlight edit requests on two slots matched all serial packet hashes using one Wasm file | Measure queue and startup costs separately, including losses. Move the Python POSIX adapter into Blood, verify native Windows and Apple locking and test a browser worker backend |
 
 Admission counts declared resources. The host still enforces its own
 limits. The current pool is local and cooperative. Use `make crew-test`
@@ -142,6 +142,9 @@ build/seedlight/scrub ppm 96 108 > draft.ppm
    changed. Measure median warm seek time over 20 seeks separately from
    compilation. Aim for under one second per draft.
 4. Render the full ten seconds and 480000 audio sample frames in Alpine.
+   The shared Wasm audio export now produces the original 480000 mono
+   samples per cut, with a bit-exact contact pop when seeking backward.
+   Browser playback against a film clock and a final mix remain open.
    Check contact at the mesh, gaze, continuity, light and sync in motion.
    Deliver a lossless sequence, synchronized master and review encode.
    Reproduce from an empty output folder. All assets, animation and edits

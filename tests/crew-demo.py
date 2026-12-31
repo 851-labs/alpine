@@ -15,6 +15,7 @@ CHECK = ROOT / "tests/seedlight-shot.mjs"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native", action="store_true", help="use the Blood executable for admission")
     parser.add_argument("policy", type=Path)
     parser.add_argument("seedlight", type=Path)
     args = parser.parse_args()
@@ -28,7 +29,7 @@ def main():
                 raise RuntimeError(p.stderr)
             return p.stdout.strip()
 
-        call("init", "--policy", str(args.policy), "--limit", "2250,400000000,0,0,0,262144",
+        call("init", "--native-policy" if args.native else "--policy", str(args.policy), "--limit", "2250,400000000,0,0,0,262144",
              "--reserve", "250,80000000,0,0,0,131072")
         key = call("put", str(args.seedlight))
         obj = pool / "objects" / key
@@ -53,7 +54,7 @@ def main():
             raise RuntimeError("workers used separate files")
         if json.loads(call("status"))["active"]:
             raise RuntimeError("workers still active")
-        print(json.dumps(dict(cuts=cuts, frames_per_cut=240, limit=2,
+        print(json.dumps(dict(policy="native" if args.native else "wasm", cuts=cuts, frames_per_cut=240, limit=2,
                               serial_s=round(mid-start, 4), parallel_s=round(end-mid, 4),
                               matches=len(cuts), artifact_bytes=size,
                               avoided_input_copies_bytes=(len(cuts)-1)*size)))
