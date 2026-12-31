@@ -56,7 +56,14 @@ priv fn inspect(actor:atelier.Asset) -> Range fails { atelier.Issue } {
 
 priv fn execute(args:[str]) needs { std.sys.Fs,std.sys.Stdio }
     fails { atelier.Issue,std.sys.IoError,std.Malformed } {
-    atelier.need(args.len()==3,"stride check SOURCE OUT | film BEFORE AFTER")?
+    if args.len()==2 && args[0]=="contacts" {
+        let actor=atelier.asset_part(args[1])?
+        actor.validate()?
+        std.sys.Stdio.write_out(std.json.encode(contacts(actor)?))?
+        std.sys.Stdio.write_out("\n")?
+        return
+    }
+    atelier.need(args.len()==3,"stride check SOURCE OUT | film BEFORE AFTER | contacts BAKED")?
     if args[0]=="film" {
         let a=atelier.asset_part(args[1])?
         let b=atelier.asset_part(args[2])?

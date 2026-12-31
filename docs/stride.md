@@ -61,6 +61,42 @@ world target. Replace the example's stance schedule and dimensions with
 your own. One point per stance sample catches sliding at that location.
 It does not measure toe or heel intersections elsewhere on the boot.
 
+### Send the baked poses through Footing
+
+Run `make stride-footing` to bake both animations, read the improved one
+back from disk, and send both sole positions at all 97 ticks through the
+[Footing checker](footing.md). The last line is the contact report. For a
+warm check, stream just the animation under review.
+
+```sh
+set -o pipefail
+build/stride/stride contacts build/stride/after.json | build/footing/footing check -
+```
+
+Replace `after.json` with `before.json` to reproduce the failed plants
+(exit 1). On the straight-legged take all 57 plants slide, peaking at
+0.1265 model units on the left foot at tick 61. The improved take passes
+all 57 with the same targets. The other 137 samples are free.
+
+These are two distinct animations. Neither bake includes a pre-correction
+pose, so `correction.checked` is zero.
+
+To test a real key edit, make a scratch copy of `after.json`. On the
+`root` track, change just the indicated key’s `offset` by the amount below.
+Run the same pipeline on the copy. Start each case from the clean bake.
+
+| Tick | Offset change | Expected result |
+| ---: | --- | --- |
+| 48 | Add 0.60 to Y | Pass during flight |
+| 60 | Add 0.03 to Y | One left-foot hover on landing |
+| 61 | Add 0.025 to X | One left-foot slide |
+| 63 | Subtract 0.015 from Y | One left-foot sink during compression |
+
+The [adapter](../examples/stride/contacts.blood) looks up this character’s
+two ankles and evaluates the actual baked pose at each tick. Adapt the
+joint names, sole offsets, sample range and stance function to your rig.
+The checker itself has no dependency on these choices.
+
 ## Use the helpers with another rig
 
 `atelier.solve_leg(link, down, forward, pitch)` returns local thigh,

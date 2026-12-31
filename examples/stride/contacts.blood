@@ -20,18 +20,68 @@ pub fn Plants.check(mut p:Plants,foot:str,tick:u64,ankle:atelier.Pose,
 
 // The fixture's contact schedule is independent of the solver. At 24 Hz
 // the track moves 0.09 units per tick. Left and right stances alternate.
-pub fn Plants.observe(mut p:Plants,tick:u64,left:atelier.Pose,right:atelier.Pose) {
-    if tick>=36 && tick<60 { return }
+priv fn stance(tick:u64,right:bool) -> Option<atelier.V> {
+    if tick>=36 && tick<60 { return .None }
     let cycle=if tick<36 { (tick+2)%16 } else { (tick-60+8)%16 }
     let phase=cycle%8
-    if phase>=6 { return }
-    let sole=atelier.v(0.0,-0.153,0.04)
+    if phase>=6 || (cycle<8)!=right { return .None }
     let z=0.265-0.09*phase.to_f64()
-    if cycle<8 {
-        p.check("R",tick,right,sole,atelier.v(-0.35+0.167,0.0,z))
-    } else {
-        p.check("L",tick,left,sole,atelier.v(-0.35-0.167,0.0,z))
+    let x=if right { -0.35+0.167 } else { -0.35-0.167 }
+    .Some(atelier.v(x,0.0,z))
+}
+
+priv fn sole_offset() -> atelier.V { atelier.v(0.0,-0.153,0.04) }
+
+pub fn Plants.observe(mut p:Plants,tick:u64,left:atelier.Pose,right:atelier.Pose) {
+    if stance(tick,true) is .Some(target) {
+        p.check("R",tick,right,sole_offset(),target)
     }
+    if stance(tick,false) is .Some(target) {
+        p.check("L",tick,left,sole_offset(),target)
+    }
+}
+
+// A baked animation has only the final pose. Never substitute an entirely
+// different animation for the unadjusted input to a foot correction.
+priv fn marker(tick:u64,right:bool,ankle:atelier.Pose) -> atelier.ContactSample {
+    let point=ankle.point(sole_offset())
+    let foot=if right { "R" } else { "L" }
+    let sample=atelier.ContactSample{tick,foot,mode:"free",point:[point.x,point.y,point.z]}
+    if stance(tick,right) is .Some(anchor) {
+        sample.mode="plant"
+        sample.target=[anchor.x,anchor.y,anchor.z]
+    }
+    sample
+}
+
+pub fn contacts(actor:atelier.Asset) -> atelier.ContactTake fails { atelier.Issue } {
+    let left=actor.bone("ankle.L")?
+    let right=actor.bone("ankle.R")?
+    let limits=atelier.ContactLimits{slide:0.000001,hover:0.000001,sink:0.000001}
+    let take=atelier.ContactTake{version:1,name:"stride",limits,samples:[]}
+    for tick in 0..97 {
+        let frame=actor.pose(tick,false)?
+        take.samples.push(marker(tick,false,frame[left]))
+        take.samples.push(marker(tick,true,frame[right]))
+    }
+    take
+}
+
+test "landing uses a moving anchor independent of the actual foot" {
+    let ankle=atelier.identity().child(atelier.v(-0.517,0.153,0.225),atelier.V{})
+    let flight=marker(59,false,ankle)
+    let landing=marker(60,false,ankle)
+    let held=marker(61,false,ankle)
+    assert flight.mode=="free" && flight.target.is_empty()
+    assert landing.mode=="plant" && marker(60,true,ankle).mode=="free"
+    assert (landing.target[2]-0.265).abs()<0.000001
+    assert (held.target[2]-0.175).abs()<0.000001
+    assert held.point==landing.point && held.raw.is_empty()
+    let limits=atelier.ContactLimits{slide:0.01,hover:0.01,sink:0.01}
+    let take=atelier.ContactTake{version:1,name:"stuck",limits,samples:[flight,landing,held]}
+    let report=take.check()?
+    assert !report.pass && report.slide.failed==1 && report.slide.first_tick==61
+    assert (report.slide.worst-0.09).abs()<0.000001 && report.correction.checked==0
 }
 
 test "a rotated ankle and an incorrect plant identify the worst foot and tick" {
