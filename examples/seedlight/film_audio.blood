@@ -1,0 +1,40 @@
+namespace seedlight
+
+// One 24 fps frame holds 2000 mono samples at 48 kHz. Validate the whole
+// request before touching the destination. No playback cursor survives a seek.
+@export("seedlight_film_audio")
+pub fn film_audio(frame:u32,cut:u32,mut out:[f32]) -> i32 {
+    if out.len()!=2000 { return -1 }
+    let shot=film(frame.to_u64(),cut.to_u64()) catch { _ => return -1 }
+    let onset:u64=144000
+    for i in 0..2000 {
+        out[i]=pop_sample(shot.audio_sample+i,onset).to_f32()/32768.0f32
+    }
+    shot.audio_sample.to_i32()
+}
+
+test "film audio seeks across contact and the last frame without a cursor" {
+    let pcm=Vec.filled<f32>(2000,2.0f32)
+    let pop=Vec.filled<f32>(1920,0.0f32)
+    assert live_sound(mut pop)==1920
+    for cut in [96u32,108u32] {
+        for frame in [73u32,71u32,72u32,239u32,72u32,0u32] {
+            assert film_audio(frame,cut,mut pcm)==frame.to_i32()*2000
+            for i in 0..2000 {
+                let expected=if frame==72 && i<1920 { pop[i] } else { 0.0f32 }
+                assert pcm[i]==expected
+            }
+        }
+    }
+}
+
+test "invalid film audio requests preserve the destination" {
+    let pcm=Vec.filled<f32>(2000,2.0f32)
+    assert film_audio(240,96,mut pcm)== -1
+    assert film_audio(72,0,mut pcm)== -1
+    assert film_audio(72,240,mut pcm)== -1
+    for i in 0..2000 { assert pcm[i]==2.0f32 }
+    let short=Vec.filled<f32>(1999,2.0f32)
+    assert film_audio(72,96,mut short)== -1
+    for i in 0..1999 { assert short[i]==2.0f32 }
+}

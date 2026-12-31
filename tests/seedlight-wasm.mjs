@@ -46,4 +46,14 @@ for (let tick = 1; tick <= 120; ++tick) {
 }
 assert.equal(frame.read()[19], 1)
 assert.equal(state.read()[3], 57)
+// At contact 54 the earliest possible reach started on tick 30.
+for (const [x,z] of [[-120,24],[-44,0],[-60,12]]) {
+    const before = [115,x,z,54]
+    state.read().set(before)
+    assert.equal(api.seedlight_step(...state.args, 0), -1)
+    assert.deepEqual([...state.read()], before)
+}
+state.read().set([115,-62,0,54])
+assert.equal(api.seedlight_step(...state.args, 0), 0)
+assert.deepEqual([...state.read()], [116,-62,0,54])
 console.log('Seedlight Wasm exports passed, %d bytes, zero imports', bytes.length)

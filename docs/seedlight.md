@@ -83,6 +83,15 @@ outside the changed interval matched in RGB. Each frame from 96 through
 keyboard movement and one contact lit the lantern. These comparisons do
 not measure presentation, frame rate, speaker output or cross-device parity.
 
+### Verify contact timing
+
+Run `node tests/seedlight-pcm.mjs build/seedlight/seedlight.wasm`. Each
+frame contains 2000 samples at 48 kHz. The test reads both cuts backward
+and compares every sample bit to the playable pop or silence. Contact on
+frame 72 starts at sample 144000. Both cuts contain the same 1920-sample
+sound and an 80-sample silent tail on that frame. This checks PCM in
+memory. The film scrubber does not play sound.
+
 ## Host contract
 
 The browser maps events, schedules 60 Hz steps and submits WebGL and Web
@@ -105,5 +114,12 @@ set of buffers for the lifetime of one module.
 | `seedlight_pop` | Fill 1920 mono float samples at 48 kHz once and play them on the contact event. |
 | `seedlight_mesh` | Fill 267 XYZ floats and 360 unsigned 16-bit indices for the shared hull. |
 | `seedlight_view` | Read state and write 312 floats. The 24-float header contains the clip matrix, root and glow, lamp and availability. Each of 18 instances has three scaled axes and a centre with paint and emission in the spare lanes. Depth maps from [0,1] to WebGL's [−1,1]. Drawing never advances the simulation. |
+| `seedlight_film_audio` | Frame and cut as unsigned 32-bit integers, then a 2000-element float destination. Returns the absolute first sample index or −1 without writing for invalid requests. |
 | `seedlight_shot` | Frame and cut as unsigned 32-bit integers followed by the same 312-float destination slice as `seedlight_view`. Returns 18 or −1. Uses the film camera and lamp with no reach prompt. |
 | `seedlight_replay`, `seedlight_frame` | The original replay and film probes remain callable from the same module. |
+
+Live input and JSON reload share the same state checks. A reach freezes
+movement until 60 ticks after contact. The start position and the current
+position must permit a common point within 60 cm of the lamp at the reach
+tick, allowing 2 cm per axis per movement tick. These are necessary travel
+bounds. They do not reconstruct a collision-free input history.

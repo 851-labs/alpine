@@ -14,3 +14,4 @@ seedlight-wasm:
 	bash tools/blood.sh examples/seedlight $(seedlight_dir) seedlight wasm blood/atelier
 	node tests/seedlight-wasm.mjs $(seedlight_dir)/seedlight.wasm
 	node tests/seedlight-shot.mjs $(seedlight_dir)/seedlight.wasm
+	node tests/seedlight-pcm.mjs $(seedlight_dir)/seedlight.wasm

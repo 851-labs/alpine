@@ -8,28 +8,43 @@ pub fn play_save(s:PlayState) -> str {
     std.json.encode(PlaySave{version:1,tick:s.tick,x:s.x,z:s.z,contact:s.contact})
 }
 
+// Each tick can move both axes by 2 cm. The hand can reach the lamp
+// only from a point shared by the pre-reach and post-release squares.
+priv fn gap(axis:i64,d:i64) -> i64 {
+    if axis>d { return axis-d }
+    if axis< -d { return -axis-d }
+    0
+}
+
+pub fn checked_play(s:PlayState) -> PlayState fails { atelier.Issue } {
+    // Leave room for the reach and glow within exact double tick precision.
+    atelier.need(s.tick<=9007199254740900,"tick out of range")?
+    atelier.need(s.x>= -200 && s.x<=200 && s.z>= -150 && s.z<=150 &&
+        s.x%2==0 && s.z%2==0,"off grid")?
+    atelier.need(s.x*s.x+s.z*s.z>=1936,"inside planter")?
+    let c=s.contact
+    atelier.need(c==0 || (c>=54 && c<=s.tick+24),"invalid contact")?
+    let start=PlayState{}
+    let before=if c==0 { s.tick.to_i64()*2 } else { (c-24).to_i64()*2 }
+    let after:i64=0
+    if c!=0 && s.tick>c+60 { after=(s.tick-c-60).to_i64()*2 }
+    let d=before+after
+    atelier.need(s.x>=start.x-d && s.x<=start.x+d &&
+                 s.z>=start.z-d && s.z<=start.z+d,"position too early")?
+    if c!=0 {
+        // In overlapping intervals the nearest coordinate to zero is
+        // determined by the more restrictive of the two lower bounds.
+        let dx=std.num.max(gap(start.x,before),gap(s.x,after))
+        let dz=std.num.max(gap(start.z,before),gap(s.z,after))
+        atelier.need(dx*dx+dz*dz<=3600,"outside reach at contact")?
+    }
+    s
+}
+
 pub fn play_load(text:str) -> PlayState fails { std.json.Bad,atelier.Issue } {
     let a=std.json.decode<PlaySave>(text)?
     atelier.need(a.version==1,"unknown save version")?
-    // Leave room for the reach and glow within exact double tick precision.
-    atelier.need(a.tick<=9007199254740900,"tick out of range")?
-    let x=a.x
-    let z=a.z
-    atelier.need(x>= -200 && x<=200 && z>= -150 && z<=150 &&
-        x%2==0 && z%2==0,"off grid")?
-    let r=x*x+z*z
-    atelier.need(r>=1936,"inside planter")?
-    let c=a.contact
-    atelier.need(c==0 || (c>=54 && c<=a.tick+24),"invalid contact")?
-    let steps=a.tick
-    if c!=0 {
-        if a.tick<=c+60 { atelier.need(r<=3600,"out of reach")? }
-        steps=c-24
-        if a.tick>c+60 { steps=steps+(a.tick-c-60) }
-    }
-    let d=steps.to_i64()*2
-    atelier.need(x>= -120-d && x<= -120+d && z>=24-d && z<=24+d,"position too early")?
-    PlayState{tick:a.tick,x,z,contact:c}
+    checked_play(PlayState{tick:a.tick,x:a.x,z:a.z,contact:a.contact})?
 }
 
 test "reload halfway through a reach preserves the chime" {
@@ -44,12 +59,23 @@ test "reload halfway through a reach preserves the chime" {
 }
 
 test "reject invalid seed saves" {
-    for bad in [PlayState{x:202},PlayState{x:0,z:0},PlayState{x:0},
+    for bad in [PlayState{tick:115,x: -120,z:24,contact:54},
+                PlayState{tick:115,x: -44,z:0,contact:54},
+                PlayState{tick:115,x: -60,z:12,contact:54},
+                PlayState{x:202},PlayState{x:0,z:0},PlayState{x:0},
                 PlayState{tick:40,x: -50,z:0,contact:65}] {
         let rejected=try {
             let s=play_load(play_save(bad))?
             false
         } catch { _ => true }
         assert rejected
+    }
+}
+
+test "first thaw step permits axial and diagonal travel from the reach circle" {
+    for a in [PlayState{tick:115,x: -62,z:0,contact:54},
+              PlayState{tick:127,x: -50,z:38,contact:66}] {
+        let b=play_load(play_save(a))?
+        assert b.tick==a.tick && b.x==a.x && b.z==a.z && b.contact==a.contact
     }
 }
