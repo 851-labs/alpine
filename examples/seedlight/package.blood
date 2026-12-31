@@ -2,4 +2,5 @@ Package {
     name: "seedlight"
     entry: "seedlight.main"
     deps: [Dep { name: "atelier" }]
+    ffi: Ffi { symbols: ["seedlight_replay", "seedlight_frame"] }
 }

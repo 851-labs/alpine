@@ -8,3 +8,8 @@ seedlight-test:
 	bash tools/blood.sh examples/seedlight $(seedlight_dir) seedlight test blood/atelier
 seedlight-inspect: $(seedlight_dir)/scrub
 	$(seedlight_dir)/scrub inspect 72 96
+
+.PHONY: seedlight-wasm
+seedlight-wasm:
+	bash tools/blood.sh examples/seedlight $(seedlight_dir) seedlight wasm blood/atelier
+	node tests/seedlight-wasm.mjs $(seedlight_dir)/seedlight.wasm

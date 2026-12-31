@@ -8,7 +8,7 @@ trap 'rm -rf -- "$TMPDIR"' EXIT
 export BLOOD_CACHE_DIR="$TMPDIR/cache"
 mkdir -m700 "$BLOOD_CACHE_DIR"
 entry=()
-if [[ ( ${4:-} == exe || ${4:-} == standalone || ${4:-} == test ) && -n ${5:-} ]]; then
+if [[ ( ${4:-} == exe || ${4:-} == wasm || ${4:-} == standalone || ${4:-} == test ) && -n ${5:-} ]]; then
     # Keep only the flat app and its explicitly selected local packages in scope.
     mkdir -p "$TMPDIR/project/app"
     cp "$1"/*.blood "$TMPDIR/project/app/"
@@ -27,6 +27,15 @@ else
 fi
 if [[ ${4:-} == test ]]; then
     "${BLOOD:-blood}" test --db "$TMPDIR/db"
+    exit
+fi
+if [[ ${4:-} == wasm ]]; then
+    "${BLOOD:-blood}" build "${entry[@]}" --db "$TMPDIR/db" --dev \
+        --target wasm32-unknown-unknown --emit cdylib -o "$TMPDIR/module.wasm"
+    stage=$(mktemp "$out/.module.XXXXXXXX")
+    trap 'rm -rf -- "$TMPDIR"; rm -f -- "$stage"' EXIT
+    cp "$TMPDIR/module.wasm" "$stage"
+    mv -f "$stage" "$out/$3.wasm"
     exit
 fi
 if [[ ${4:-} == exe ]]; then

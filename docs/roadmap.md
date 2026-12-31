@@ -31,17 +31,17 @@ tick, fractional phase and first audio sample without accumulating deltas.
 
 ## Evidence and next gates
 
-The Seedlight sources and tests are **uncompiled**. The Make targets have
-only been checked by dry run. The [browser probe](../examples/seedlight/probe.html)
-rejected malformed bytes, an undeclared import and missing exports in Node
-with a simulated document. Neither a game nor a film has passed yet.
+At `4813cfd`, Blood 0.0.25 passed all 13 Seedlight VM tests. The Linux
+inspector found 18 parts, 2160 triangles and zero hand-to-target distance
+at frame 72, with the cue at audio sample 144000. The first bare Wasm
+build stopped because the manifest lacked the two exported symbol names.
 
 | Target | Evidence to date | Required next evidence for Reed |
 | --- | --- | --- |
 | Linux native | Existing x86-64 Blood and C++ [embedding](embedding.md), simulation replay and [terminal play](lantern.md) | Build a standalone binary. Play in a real window, check device audio, persist a save across process restart and record GPU work |
 | macOS native | Isolated arm64 [Runner](runner.md) Metal verification on M4 Max within tolerance at `35dd9e6`, including three allowed outline differences on tick 18 | Prove a native Blood build, then a signed app with window, Metal presentation, input, audio and replay on hardware |
 | Windows native | No native result. Blood 0.0.25's local FFI guide lists Linux and Apple static library targets | Establish compiler, object format, runtime and linker support before testing a native executable, graphics, saves and installer on Windows |
-| Browser local | Blood 0.0.25 documents single-threaded bare Wasm. An LLVM Wasm backend and linker are available separately | Link the actual Blood exports, check imports and invoke them in a real browser. Then play a local bundle with networking disabled and no game server |
+| Browser local | Chromium ran Blood replay and reverse seeks offline with the two-symbol manifest fix | Check live controls, 3D drawing, device audio and local persistence separately |
 | Other targets | No support inferred | Record CPU, ABI, graphics and input capabilities per port. Run the same installed-game checks on each device |
 
 Record the source revision, host OS, browser or graphics driver, hardware,
@@ -49,23 +49,23 @@ build mode and evidence with each result. Track compiler output, execution,
 interactive play and distribution separately. A cross-build, Node or CPU
 draft cannot pass a hardware or browser gate.
 
-### First compiler and runtime experiment
+### Check the actual WebAssembly exports
 
-After the Blood tests, stage the flat `*.blood` files of Seedlight and
-Atelier in two package directories of an isolated workspace like
-[the native build driver](../tools/blood.sh). Exclude the separate scrub
-CLI. Use a fresh compiler database. The candidate command from the workspace
-is unverified. Set `BLOOD_WASM_LD` to the installed linker if needed.
+Run `make seedlight-wasm` with Blood 0.0.25, a Wasm-capable Clang,
+wasm-ld and Node. Set `BLOOD_CC` and `BLOOD_WASM_LD` to the installed
+executables if needed. The [driver](../tools/blood.sh) targets
+`wasm32-unknown-unknown` with `--emit cdylib`. The
+[regression](../tests/seedlight-wasm.mjs) instantiates the result without
+imports and calls both exports. A source check alone missed this failure.
 
-```sh
-blood build seedlight.main --target wasm32-unknown-unknown --emit cdylib --db db -o seedlight.wasm
-```
-
-Open the probe locally and choose the trusted result. Require zero imports,
-a replay before and after 480 reverse seeks and rejection of invalid edits.
-Record the first failing build diagnostic, import or frame. If bare linking
-fails, reduce it to a pure Blood step and report the missing runtime feature.
-Evaluate a browser-hosted Blood VM only if needed. Keep gameplay in one place.
+Open [the local probe](../examples/seedlight/probe.html) in a browser
+and select your own `build/seedlight/seedlight.wasm`. In the original
+manifest-only trial on Linux, the development module was 451518 bytes.
+Chromium Headless Shell 161.0.8219.4 ran it offline with no non-file
+requests. It passed replay before and after 480 backward seeks across
+cuts 96 and 108, plus invalid-frame and empty-shot checks. The probe
+checks the shot, cue, audio sample and contact. It draws no frames and
+plays no sound. A complete game and finished film remain open goals.
 
 The probe uses HTML and JavaScript. The planned browser host supplies event
 timestamps, a WebGPU canvas and WGSL, user-activated Web Audio, local saves
@@ -168,7 +168,8 @@ and sleeve targets. These rows are authored test data. The inspector
 currently emits whole film frames and part IDs. Live stage traces,
 deformed surface checks and native/browser comparison remain open.
 The [clock and shot tests](../examples/seedlight/inspection_tests.blood)
-belong to the existing `make seedlight-test` and await execution.
+passed in the focused Seedlight VM suite. They check sample timing and
+the authored camera window. Live landmark fault detection is still pending.
 
 ### What a reviewer gets
 
