@@ -1,0 +1,53 @@
+namespace atelier
+
+test "side lighting shadows a vertical receiver with no floor plane" {
+    let eye=v(0.0,0.0,4.0)
+    let map=sun_map(eye,v(2.0,0.0,0.0),v(0.0,1.0,0.0),9,7,0.5)?
+    let wall=v(-3.0,0.0,4.0)
+    assert map.visibility(wall,0.0)==1.0
+    let bar=Triangle{a:v(-1.0,-1.0,3.0),b:v(-1.0,1.0,3.0),c:v(-1.0,0.0,5.0),color:V{}}
+    map.cast(bar)
+    assert map.visibility(wall,0.01)==0.0
+    assert map.visibility(v(-1.0,0.0,4.0),0.0)==1.0
+    assert map.visibility(eye,0.0)==1.0
+    assert map.visibility(wall.add(v(0.0,8.0,0.0)),0.0)==1.0
+    assert map.visibility(wall.add(v(0.0,0.75,0.0)),0.0)==0.5
+    // A second, farther caster does not erase the nearer one.
+    map.cast(Triangle{a:bar.c.sub(v(4.0,0.0,0.0)),b:bar.b.sub(v(4.0,0.0,0.0)),
+                      c:bar.a.sub(v(4.0,0.0,0.0)),color:V{}})
+    assert map.visibility(wall,0.01)==0.0
+}
+
+test "caster moves across a receiver in a new frame" {
+    let before=sun_map(V{},v(0.0,1.0,0.0),v(1.0,0.0,0.0),16,16,0.25)?
+    let after=sun_map(V{},v(0.0,1.0,0.0),v(1.0,0.0,0.0),16,16,0.25)?
+    let tri=Triangle{a:v(-1.5,2.0,-1.0),b:v(0.0,2.0,-1.0),c:v(-0.75,2.0,1.0),color:V{}}
+    let shift=v(1.5,0.0,0.0)
+    before.cast(tri)
+    after.cast(Triangle{a:tri.a.add(shift),b:tri.b.add(shift),c:tri.c.add(shift),color:V{}})
+    let left=v(-0.75,0.0,0.0)
+    let right=left.add(shift)
+    assert before.visibility(left,0.01)==0.0 && after.visibility(left,0.01)==1.0
+    assert before.visibility(right,0.01)==1.0 && after.visibility(right,0.01)==0.0
+}
+
+test "sun map rejects parallel axes" {
+    let bad=try {
+        let z=v(0.0,1.0,0.0)
+        let map=sun_map(V{},z,z,8,8,1.0)?
+        map.width==0
+    } catch { _ => true }
+    assert bad
+}
+
+test "a tilted face stays clear of its own shadow and still sees a close blocker" {
+    let map=sun_map(V{},v(0.0,0.0,1.0),v(1.0,0.0,0.0),8,8,1.0)?
+    let tri=Triangle{a:v(-4.0,-4.0,-8.0),b:v(4.0,-4.0,8.0),c:v(0.0,4.0,0.0),color:V{}}
+    map.cast(tri)
+    let normal=v(-2.0,0.0,1.0)
+    assert map.visibility(V{},0.01)==0.5
+    assert map.visibility_on(V{},normal,0.01)==1.0
+    let shift=v(0.0,0.0,0.2)
+    map.cast(Triangle{a:tri.a.add(shift),b:tri.b.add(shift),c:tri.c.add(shift),color:V{}})
+    assert map.visibility_on(V{},normal,0.01)==0.0
+}

@@ -53,6 +53,7 @@ for native dependencies. Pick the checks that cover your change.
 | [Material transfer](docs/nook.md#check-the-files-going-into-a-renderer) | `make transfer-test` for byte checks and color decoding, `make nook-transfer` for the actual wood maps |
 | [Repeating finishes](docs/nook.md) | `make nook-test` for wrap and motion, `make nook-compare` for six-metre panels, `make nook` for two lighting angles and `make nook-capture` for the window sweep |
 | [Stylized surface shading and maps](docs/glint.md) | `make glint-test` for lighting, detail and color space, `make glint` for the gallery, `make glint-wood` for one material and `make glint-capture` for the moving camera |
+| [Gameplay cameras and directional shadows](docs/camera.md) | `make atelier-test` for projection, depth, clipping and light visibility |
 | Asset library, sockets or gear | `make atelier-test` for quick edits, then `make beacon beacon-kits` |
 | [Face landmarks](docs/face.md) and [JSON takes](docs/facecheck.md) | `make facecheck-test facecheck` for point targets, paired skin evaluations and normalized eyelid travel via files or stdin. Use `make atelier-test` for rigid head motion and drift |
 | [Skin weight diagnostics](docs/validation.md) | `make atelier-test` for invalid parts, then `make piper` for a multi-part model |

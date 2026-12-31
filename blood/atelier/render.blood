@@ -3,6 +3,7 @@ namespace atelier
 @derive(Copy)
 pub struct Lens {
     width:u64, height:u64, sine:f64, cosine:f64, yaw:f64, distance:f64=8.0
+    frame:Option<Pose> = .None
     center:V=V{x:0.17,y:1.16}, focal:f64=1510.0, near_plane:f64=0.001
     sky:V=V{x:12.0,y:21.0,z:43.0}, ground:V=V{x:51.0,y:86.0,z:104.0}
 }
@@ -23,6 +24,10 @@ pub fn Lens.orbit(cam:Lens,arc:f64) -> Lens {
 
 // Signed forward distance is linear along an edge. Divide only after clipping.
 priv fn Lens.view(cam:Lens,p:V) -> V {
+    if cam.frame is .Some(frame) {
+        let d=p.sub(frame.p)
+        return v(d.dot(frame.x),d.dot(frame.y),d.dot(frame.z))
+    }
     let local=p.sub(cam.center)
     let x=local.x
     let y=local.y
@@ -107,16 +112,20 @@ priv fn Buffer.crossing(mut buf:Buffer,cam:Lens,a:V,b:V,c:V,color:V) {
 }
 
 priv fn Buffer.fill(mut buf:Buffer,cam:Lens,a:V,b:V,c:V,color:V) {
+    buf.raster(cam.width,cam.height,a,b,c,color)
+}
+
+priv fn Buffer.raster(mut buf:Buffer,width:u64,height:u64,a:V,b:V,c:V,color:V) {
     let det=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
     if det.abs()<0.0000001 { return }
     let ux=(c.y-a.y)/det
     let uy=(a.x-c.x)/det
     let vx=(a.y-b.y)/det
     let vy=(b.x-a.x)/det
-    let x0=lo(a.x,b.x,c.x,cam.width)
-    let x1=hi(a.x,b.x,c.x,cam.width)
-    let y0=lo(a.y,b.y,c.y,cam.height)
-    let y1=hi(a.y,b.y,c.y,cam.height)
+    let x0=lo(a.x,b.x,c.x,width)
+    let x1=hi(a.x,b.x,c.x,width)
+    let y0=lo(a.y,b.y,c.y,height)
+    let y1=hi(a.y,b.y,c.y,height)
     let red=channel(color.x)
     let green=channel(color.y)
     let blue=channel(color.z)
@@ -128,9 +137,10 @@ priv fn Buffer.fill(mut buf:Buffer,cam:Lens,a:V,b:V,c:V,color:V) {
             let w=vx*dx+vy*dy
             if u<0.0 || w<0.0 || u+w>1.0 { continue }
             let d=a.z+u*(b.z-a.z)+w*(c.z-a.z)
-            let i=y*cam.width+x
+            let i=y*width+x
             if d>buf.depth[i] {
                 buf.depth[i]=d
+                if buf.rgb.len()==0 { continue }
                 buf.rgb[i*3]=red
                 buf.rgb[i*3+1]=green
                 buf.rgb[i*3+2]=blue
@@ -143,4 +153,73 @@ pub fn render(cam:Lens, triangles:[Triangle]) -> Buffer {
     let frame=canvas(cam)
     for tri in triangles { frame.draw(cam,tri) }
     frame
+}
+
+// Orthographic depth from a directional light. Increasing Z faces the source.
+// Nearest blockers win even when their coordinates relative to center are negative.
+pub struct SunMap {
+    frame:Pose,width:u64,height:u64,texel:f64,buffer:Buffer
+}
+
+pub fn sun_map(center:V,toward:V,across:V,width:u64,height:u64,texel:f64)
+        -> SunMap fails { Issue } {
+    need(width>0 && height>0 && width<=4096 && height<=4096 &&
+         texel>0.0 && texel<=1e12 && center.dot(center)<=1e24,"invalid sun map extent")?
+    let len=toward.length()
+    need(len>=1e-9 && len<=1e12,"invalid light direction")?
+    let z=toward.scale(1.0/len)
+    let up=z.cross(across)
+    let span=up.length()
+    need(span>=1e-9 && span<=1e12,"expected independent light axes")?
+    let y=up.scale(1.0/span)
+    let frame=Pose{p:center,x:y.cross(z),y,z}
+    let buffer=Buffer{rgb:[],depth:Vec.filled<f64>(width*height,-1e30)}
+    SunMap{frame,width,height,texel,buffer:move buffer}
+}
+
+priv fn SunMap.location(map:SunMap,p:V) -> V {
+    let d=p.sub(map.frame.p)
+    v(map.width.to_f64()*0.5+d.dot(map.frame.x)/map.texel,
+      map.height.to_f64()*0.5+d.dot(map.frame.y)/map.texel,d.dot(map.frame.z))
+}
+
+// Submit both sides. Objects outside the eye's frustum can still cast shadows.
+pub fn SunMap.cast(mut map:SunMap,tri:Triangle) {
+    let a=map.location(tri.a)
+    let b=map.location(tri.b)
+    let c=map.location(tri.c)
+    map.buffer.raster(map.width,map.height,a,b,c,V{})
+}
+
+priv fn SunMap.tap(map:SunMap,x:f64,y:f64,z:f64) -> f64 {
+    if x<0.0 || y<0.0 || x>=map.width.to_f64() || y>=map.height.to_f64() { return 1.0 }
+    if map.buffer.depth[y.to_u64()*map.width+x.to_u64()]>z { 0.0 } else { 1.0 }
+}
+
+// Compare each depth before blending. Bias is in world units toward the light.
+pub fn SunMap.visibility(map:SunMap,point:V,bias:f64) -> f64 {
+    map.filtered(point,bias,0.0,0.0)
+}
+
+// Compare at the receiver plane under each tap. One constant receiver depth
+// can shadow a tilted face with its own neighboring samples.
+pub fn SunMap.visibility_on(map:SunMap,point:V,normal:V,bias:f64) -> f64 {
+    let z=normal.dot(map.frame.z)
+    if z.abs()<1e-6 { return map.visibility(point,bias) }
+    let scale= -map.texel/z
+    map.filtered(point,bias,normal.dot(map.frame.x)*scale,normal.dot(map.frame.y)*scale)
+}
+
+priv fn SunMap.filtered(map:SunMap,point:V,bias:f64,dx:f64,dy:f64) -> f64 {
+    let p=map.location(point)
+    let x=p.x-0.5
+    let y=p.y-0.5
+    let a=x.floor()
+    let b=y.floor()
+    let u=x-a
+    let w=y-b
+    let z=p.z+bias-dx*u-dy*w
+    let top=map.tap(a,b,z)*(1.0-u)+map.tap(a+1.0,b,z+dx)*u
+    let bottom=map.tap(a,b+1.0,z+dy)*(1.0-u)+map.tap(a+1.0,b+1.0,z+dx+dy)*u
+    top*(1.0-w)+bottom*w
 }
