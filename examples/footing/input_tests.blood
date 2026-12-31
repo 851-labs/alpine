@@ -1,0 +1,34 @@
+namespace footing
+
+priv fn rejection(input:str) -> str {
+    try {
+        let unexpected=parse_input("take.json",input)?
+        unexpected.name.clone()
+    } catch { atelier.Issue.Invalid {reason} => reason.clone() }
+}
+
+test "a misspelled limit cannot opt out of measuring the correction" {
+    let bad=r#"{"version":1,"name":"turn","limits":{"slide":1,"hover":1,"sink":1,"corection":0.01},"samples":[{"tick":0,"foot":"R","mode":"plant","point":[0,0,0],"target":[0,0,0],"raw":[0,3,0]}]}"#
+    let reason=rejection(bad)
+    assert reason.contains("corection") && reason.contains("take.json")
+}
+
+test "an explicit normal cannot silently become the default axis" {
+    let bad=r#"{"version":1,"name":"step","limits":{"slide":1,"hover":1,"sink":1},"samples":[{"tick":1,"foot":"R","mode":"plant","point":[0,0,0],"target":[0,0,0],"normals":[0,0,1]}]}"#
+    let reason=rejection(bad)
+    assert reason.contains("normals") && reason.contains("sample 0")
+}
+
+test "unknown top level names and repeated limits are invalid" {
+    let extra=r#"{"version":1,"name":"turn","limits":{"slide":1,"hover":1,"sink":1},"samples":[],"correction":0.01}"#
+    assert rejection(extra).contains("correction")
+    let duplicate=r#"{"version":1,"name":"turn","limits":{"slide":1,"hover":1,"sink":1,"slide":2},"samples":[]}"#
+    assert rejection(duplicate).contains("take.json")
+}
+
+test "omitting optional fields still selects the documented defaults" {
+    let text=r#"{"version":1,"name":"step","limits":{"slide":1,"hover":1,"sink":1},"samples":[{"tick":1,"foot":"R","mode":"plant","point":[0,0.5,0],"target":[0,0,0]}]}"#
+    let take=parse_input("example.json",text)?
+    let r=take.check()?
+    assert r.pass && r.hover.worst==0.5 && r.correction.checked==0
+}

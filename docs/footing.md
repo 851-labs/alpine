@@ -71,7 +71,10 @@ changes from toe to heel.
 Use `-` to read one take from standard input. A take must include at
 least one ground sample. The checker does not infer missing samples or
 guess the character's stance schedule. Check the coverage counts against
-the intended take.
+the intended take. The CLI rejects duplicate or unknown fields on the
+take, its limits and each sample. For example, spelling `correction` as
+`corection` would otherwise turn off the correction check. Keep extra
+exporter metadata outside the take.
 
 For displacement `d = point - target` and unit normal `n`, hover is the
 positive part of `dot(d,n)` and sink is the opposite part. Slide measures

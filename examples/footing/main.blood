@@ -50,7 +50,7 @@ priv fn read(path:str) -> atelier.ContactTake needs { std.sys.Fs,std.sys.Stdio }
     fails { atelier.Issue,std.sys.IoError,std.Malformed } {
     let text=if path=="-" { std.sys.Stdio.read_all_bytes(67108864)?.to_str()? }
              else { std.sys.Fs.read_text(path)? }
-    std.json.decode<atelier.ContactTake>(text) catch { _ => fail .Invalid("expected contact take JSON in $path") }
+    parse_input(path,text)?
 }
 
 priv fn run(args:[str]) -> bool needs { std.sys.Fs,std.sys.Stdio }

@@ -1,0 +1,49 @@
+namespace footing
+
+// A misspelled optional field would silently select its default. Walk the
+// keys without building a second copy of every coordinate and frame.
+priv fn fields(obj:std.json.Cursor,label:str,allowed:[str]) fails { std.json.Bad,atelier.Issue } {
+    let c=obj
+    loop {
+        if c.next_field()? is .Some(f) {
+            let known=false
+            for name in allowed {
+                if f.key_eq(name) { known=true; break }
+            }
+            if !known { fail .Invalid("$label unknown field ${std.json.encode(f.key_str()?)}") }
+        } else { break }
+    }
+}
+
+priv fn inspect(path:str,text:str) fails { std.json.Bad,atelier.Issue } {
+    let root=std.json.Cursor.new(text)
+    loop {
+        if root.next_field()? is .Some(f) {
+            let key=f.key_str()?
+            if key=="limits" {
+                fields(f.value,"$path limits",["slide","hover","sink","correction"])?
+            } else if key=="samples" {
+                let samples=f.value
+                let i=0u64
+                loop {
+                    if samples.next_elem()? is .Some(item) {
+                        fields(item,"$path sample $i",["tick","foot","mode","point","target","normal","raw"])?
+                        i=i+1
+                    } else { break }
+                }
+            } else if key!="version" && key!="name" {
+                fail .Invalid("$path unknown field ${std.json.encode(key)}")
+            }
+        } else { break }
+    }
+}
+
+pub fn parse_input(path:str,text:str) -> atelier.ContactTake fails { atelier.Issue } {
+    try {
+        inspect(path,text)?
+        std.json.decode<atelier.ContactTake>(text)?
+    } catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+        atelier.Issue.Invalid {reason} => fail .Invalid(reason.clone())
+    }
+}
