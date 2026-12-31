@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "metal",
+  "base_srgb": {
+    "x": 204,
+    "y": 126,
+    "z": 56
+  },
+  "roughness": 0.32,
+  "metallic": 1,
+  "transmission": 0,
+  "ior": 1.5,
+  "pattern": "satin",
+  "repeat_m": 1,
+  "contrast": 0.055,
+  "relief": 0.018
+}

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "name": "wood",
+  "base_srgb": {
+    "x": 177,
+    "y": 97,
+    "z": 52
+  },
+  "roughness": 0.63,
+  "metallic": 0,
+  "transmission": 0,
+  "ior": 1.47,
+  "pattern": "timber",
+  "repeat_m": 2,
+  "contrast": 0.24,
+  "relief": 0.047
+}

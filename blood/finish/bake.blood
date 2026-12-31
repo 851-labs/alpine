@@ -1,0 +1,28 @@
+namespace finish
+
+priv fn byte01(x:f64) -> u8 { (surface.sat(x)*255.0+0.5).to_u8() }
+
+// Texel centres span exactly one repeat. Normal green is positive up.
+// No duplicated end texel. Sample with repeat addressing and linear filtering.
+pub fn Tile.bake(t:Tile,channel:str,size:u64) -> Vec<u8> fails { atelier.Issue } {
+    atelier.need(channel=="base" || channel=="normal" || channel=="orm","expected base, normal or orm")?
+    atelier.need(size>0 && size<=4096,"expected 1..4096 texels")?
+    let data=Vec.filled<u8>(size*size*3,0)
+    let w=t.metres/size.to_f64()
+    for y in 0..size {
+        for x in 0..size {
+            let p=t.sample((x.to_f64()+0.5)*w,(size.to_f64()-y.to_f64()-0.5)*w,w)
+            let c=atelier.v(1.0,p.roughness,p.metallic)
+            if channel=="base" {
+                c=atelier.v(surface.srgb(p.base.x),surface.srgb(p.base.y),surface.srgb(p.base.z))
+            } else if channel=="normal" {
+                c=p.normal.scale(0.5).add(atelier.v(0.5,0.5,0.5))
+            }
+            let i=3*(y*size+x)
+            data[i]=byte01(c.x)
+            data[i+1]=byte01(c.y)
+            data[i+2]=byte01(c.z)
+        }
+    }
+    data
+}

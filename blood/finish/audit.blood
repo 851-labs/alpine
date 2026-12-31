@@ -1,0 +1,121 @@
+namespace finish
+
+@derive(Copy, std.Json)
+pub struct Audit {
+    seam_x:f64, seam_y:f64, seam:f64, grain:f64, sparkle:f64
+    max_seam:f64, max_grain:f64, max_sparkle:f64
+    seam_pass:bool, grain_pass:bool, sparkle_pass:bool, pass:bool
+}
+
+// Peak absolute linear channel change, unit-normal chord or roughness change.
+priv fn seam_jump(a:surface.Sample,b:surface.Sample) -> f64 {
+    let d=a.base.sub(b.base)
+    let rgb=std.num.max(d.x.abs(),std.num.max(d.y.abs(),d.z.abs()))
+    let chord=a.normal.sub(b.normal).length()
+    std.num.max(rgb,std.num.max(chord,(a.roughness-b.roughness).abs()))
+}
+
+priv fn audit_luma(c:atelier.V) -> f64 {
+    c.dot(atelier.v(0.2126,0.7152,0.0722))
+}
+
+@derive(Copy)
+priv struct GrainStats { count:f64=0.0, mean:f64=0.0, m2:f64=0.0 }
+
+priv fn GrainStats.record(g:GrainStats,base:atelier.V) -> GrainStats {
+    let stats=g
+    let y=audit_luma(base)
+    let delta=y-stats.mean
+    stats.count=stats.count+1.0
+    stats.mean=stats.mean+delta/stats.count
+    stats.m2=stats.m2+delta*(y-stats.mean)
+    stats
+}
+
+priv fn GrainStats.relative(g:GrainStats) -> f64 {
+    if g.mean==0.0 { return 0.0 }
+    (g.m2/g.count).sqrt()/g.mean
+}
+
+// Point samples with staggered phases avoid locking onto integer repetitions.
+priv fn grain_contrast(t:Tile) -> f64 {
+    let g=GrainStats{}
+    for j in 0..16 {
+        for i in 0..16 {
+            let x=(i.to_f64()+(j.to_f64()+0.5)/16.0)*t.metres/16.0
+            let y=(j.to_f64()+((i*7)%16).to_f64()/16.0+0.03125)*t.metres/16.0
+            g=g.record(t.sample(x,y,0.0).base)
+        }
+    }
+    g.relative()
+}
+
+priv fn highlight(m:surface.Material,s:surface.Sample,l:surface.Lighting) -> f64 {
+    let y=audit_luma(surface.shade(m,s,l))
+    y/(1.0+y)
+}
+
+// One pixel spans 1/64 metre. Track 64 sites across the tile for six frames.
+// RMS of consecutive changes after compressing scene-linear highlight luminance.
+priv fn pan_sparkle(t:Tile) -> f64 {
+    let cell=t.metres/64.0
+    let pixel=1.0/64.0
+    let l=surface.Lighting{eye:atelier.v(0.0,0.6,0.8),key:atelier.v(0.0,-0.6,0.8),
+        radiance:atelier.v(3.0,3.0,3.0),fill:atelier.V{},reflected:atelier.V{}}
+    let sum:f64=0.0
+    for j in 0..8 {
+        for i in 0..8 {
+            let x=(8.0*i.to_f64()+j.to_f64()*0.75+0.5)*cell
+            let y=(8.0*j.to_f64()+i.to_f64()*0.625+0.5)*cell
+            let previous=highlight(t.material,t.sample(x,y,pixel),l)
+            for frame in 1..6 {
+                let step=frame.to_f64()*pixel
+                let s=t.sample(x+0.15*step,y+0.20*step,pixel)
+                let current=highlight(t.material,s,l)
+                let delta=current-previous
+                sum=sum+delta*delta
+                previous=current
+            }
+        }
+    }
+    (sum/320.0).sqrt()
+}
+
+priv fn audit_result(seam_x:f64,seam_y:f64,grain:f64,sparkle:f64,
+    max_seam:f64,max_grain:f64,max_sparkle:f64) -> Audit {
+    let seam=std.num.max(seam_x,seam_y)
+    let seam_pass=seam<=max_seam
+    let grain_pass=grain<=max_grain
+    let sparkle_pass=sparkle<=max_sparkle
+    Audit{seam_x,seam_y,seam,grain,sparkle,max_seam,max_grain,max_sparkle,
+        seam_pass,grain_pass,sparkle_pass,pass:seam_pass && grain_pass && sparkle_pass}
+}
+
+priv fn audit_limit(x:f64) -> bool { x>=0.0 && x<=1.7976931348623157e308 }
+
+pub fn audit(t:Tile,max_seam:f64,max_grain:f64,max_sparkle:f64) -> Audit fails { atelier.Issue } {
+    atelier.need(t.metres>0.0 && audit_limit(t.metres),"audit needs positive finite tile metres")?
+    atelier.need(audit_limit(max_seam) && audit_limit(max_grain) && audit_limit(max_sparkle),
+        "audit needs finite nonnegative seam, grain and sparkle limits")?
+    // Stay strictly inside the tile so a sampler wrapping at one cannot hide a step.
+    let lo=t.metres*1e-7
+    let hi=t.metres-lo
+    let seam_x:f64=0.0
+    let seam_y:f64=0.0
+    for i in 0..32 {
+        let p=(i.to_f64()+0.5)*t.metres/32.0
+        seam_x=std.num.max(seam_x,seam_jump(t.sample(lo,p,0.0),t.sample(hi,p,0.0)))
+        seam_y=std.num.max(seam_y,seam_jump(t.sample(p,lo,0.0),t.sample(p,hi,0.0)))
+    }
+    audit_result(seam_x,seam_y,grain_contrast(t),pan_sparkle(t),max_seam,max_grain,max_sparkle)
+}
+
+test "linear grain uses population deviation relative to mean and handles black" {
+    let black=GrainStats{}.record(atelier.V{})
+    assert black.relative()==0.0
+    let g=GrainStats{}.record(atelier.v(0.25,0.25,0.25))
+    g=g.record(atelier.v(0.75,0.75,0.75))
+    assert (g.relative()-0.5).abs()<1e-9
+    let result=audit_result(0.0,0.0,g.relative(),0.0,0.0,0.49,0.0)
+    assert result.seam_pass && !result.grain_pass && result.sparkle_pass && !result.pass
+}

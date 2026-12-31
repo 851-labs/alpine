@@ -1,0 +1,5 @@
+Package {
+    name: "nook"
+    entry: "nook.main"
+    deps: [Dep { name: "finish" },Dep { name: "surface" },Dep { name: "atelier" }]
+}

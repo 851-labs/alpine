@@ -1,0 +1,110 @@
+namespace finish
+
+// A complete square repeat. UV coordinates are measured in metres.
+// Keep this separate from the object-space Glint materials.
+@derive(std.Json)
+pub struct Design {
+    version:u64, name:str, pattern:str, repeat_m:f64
+    base_srgb:atelier.V, contrast:f64, relief:f64, roughness:f64, metallic:f64
+    transmission:f64, ior:f64
+}
+
+@derive(Copy)
+pub struct Tile { material:surface.Material, metres:f64, relief:f64, priv cropped:bool=false }
+
+// Reference only. Repeat the unmodified one-metre planar Glint bake so the
+// same checks can quantify a seam before adopting a periodic design.
+pub fn crop(m:surface.Material) -> Tile { Tile{material:m,metres:1.0,relief:0.0,cropped:true} }
+
+pub fn Design.tile(d:Design) -> Tile fails { atelier.Issue } {
+    atelier.need(d.repeat_m>=0.25 && d.repeat_m<=8.0,"${d.name} repeat_m needs 0.25..8 metres")?
+    atelier.need(d.relief>=0.0 && d.relief<=1.0,"${d.name} relief needs 0..1")?
+    let kind="solid"
+    if d.pattern=="timber" { kind="wood" }
+    else if d.pattern=="satin" { kind="brushed" }
+    else if d.pattern=="powder" { kind="frost" }
+    else { atelier.need(d.pattern=="solid","unknown tile pattern ${d.pattern}")? }
+    let p=surface.Part{version:d.version,name:d.name.clone(),base_srgb:d.base_srgb,
+        metallic:d.metallic,roughness:d.roughness,transmission:d.transmission,ior:d.ior,
+        pattern:kind,period_mm:d.repeat_m*125.0,detail:d.contrast}
+    Tile{material:p.material()?,metres:d.repeat_m,relief:d.relief}
+}
+
+pub fn read(path:str) -> Design needs { std.sys.Fs } fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    let text=std.sys.Fs.read_text(path)?
+    let design=std.json.decode<Design>(text) catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+    }
+    let checked=design.tile() catch {
+        atelier.Issue.Invalid {reason} => fail .Invalid("$path $reason")
+    }
+    design
+}
+
+priv fn hash(x:u64,y:u64) -> f64 {
+    let k=(x*17239+y*38197+5471)%65521
+    let j=(k*k*137+19*k+7157)%65521
+    ((j*j*47+k*257)%65521).to_f64()/32760.0-1.0
+}
+
+priv fn fade(t:f64) -> f64 { t*t*(3.0-2.0*t) }
+priv fn fract(t:f64) -> f64 { t-t.floor() }
+
+// Wrap the lattice corners, including for negative coordinates. A cubic
+// blend has zero slope at cell edges. Return the local slopes and height.
+priv fn field(x:f64,y:f64,nx:u64,ny:u64,width:f64) -> atelier.V {
+    let mask=surface.band(width*std.num.max(nx,ny).to_f64()*0.5)
+    if mask==0.0 { return atelier.V{} }
+    let u=fract(x)*nx.to_f64()
+    let v=fract(y)*ny.to_f64()
+    let i=u.to_u64()%nx
+    let j=v.to_u64()%ny
+    let a=hash(i,j)
+    let b=hash((i+1)%nx,j)
+    let c=hash(i,(j+1)%ny)
+    let d=hash((i+1)%nx,(j+1)%ny)
+    let s=fract(u)
+    let t=fract(v)
+    let h=fade(s)
+    let k=fade(t)
+    let dx=(b-a)*(1.0-k)+(d-c)*k
+    let dy=(c-a)*(1.0-h)+(d-b)*h
+    atelier.v(6.0*s*(1.0-s)*dx,6.0*t*(1.0-t)*dy,a+(b-a)*h+dy*k).scale(mask)
+}
+
+pub fn Tile.sample(t:Tile,x:f64,y:f64,footprint:f64) -> surface.Sample {
+    let m=t.material
+    let u=x/t.metres
+    let v=y/t.metres
+    let width=footprint/t.metres
+    if t.cropped {
+        let p=atelier.v(fract(u)-0.5,fract(v)-0.5,0.0)
+        return surface.sample(m,p,atelier.V{z:1.0},footprint)
+    }
+    let h=atelier.V{}
+    if m.pattern==1 {
+        // Long fibres. A slow, periodic bend keeps adjacent lines from
+        // reading as uniform stripes. All three bands close at the edges.
+        let warp=field(u,v,3,5,width)
+        let w=v+0.023*warp.z
+        h=field(u,w,4,18,width).scale(0.49)
+            .add(field(u+0.19,w,7,68,width).scale(0.33))
+            .add(field(u,w+0.31,17,244,width).scale(0.18))
+        h.x=h.x*0.12+0.065*warp.x*h.y
+    } else if m.pattern==2 {
+        h=field(u,v,6,196,width)
+        h.x=h.x*0.04
+    } else if m.pattern==3 {
+        // Isotropic powder with broad wind-packed patches. No periodic
+        // weave, isolated specular spikes or frame-dependent jitter.
+        h=field(u,v,6,6,width).scale(0.64)
+            .add(field(u+0.13,v,21,21,width).scale(0.27))
+            .add(field(u,v+0.43,94,94,width).scale(0.09))
+    }
+    let shade=1.0+m.detail*h.z
+    let c=m.base.scale(shade)
+    let base=atelier.v(surface.sat(c.x),surface.sat(c.y),surface.sat(c.z))
+    let normal=surface.unit(atelier.v(-h.x*t.relief,-h.y*t.relief,1.0))
+    let roughness=std.num.clamp(m.roughness-0.18*m.detail*h.z,0.03,1.0)
+    surface.Sample{base,normal,roughness,metallic:m.metallic}
+}

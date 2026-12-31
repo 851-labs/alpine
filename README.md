@@ -4,6 +4,8 @@ Alpine is building one fully headless game engine and 3D creation platform in Bl
 
 ## Inspect stylized materials
 
+Run `make nook` to [check repeating materials at building scale](docs/nook.md) on a timber corner under two lighting angles. `make nook-wood` exports one material and a six-metre panel. `make nook-capture` records the window and interior as the camera moves.
+
 Run `make glint` to [review four editable surfaces under moving light](docs/glint.md). Recheck one material, compare distant highlights or [export unlit maps](docs/map-bake.md) without rebuilding. `make glint-capture` records a five-second camera sweep.
 
 ## Run multiplayer locally

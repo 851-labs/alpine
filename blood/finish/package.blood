@@ -1,0 +1,5 @@
+Package {
+    name: "finish"
+    version: "0.1.0"
+    deps: [Dep { name: "surface" },Dep { name: "atelier" }]
+}

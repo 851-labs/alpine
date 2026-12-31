@@ -1,0 +1,38 @@
+namespace finish
+
+priv fn design(pattern:str) -> Design {
+    Design{version:1,name:"panel",pattern:pattern.clone(),repeat_m:2.0,
+        base_srgb:atelier.v(174.0,98.0,40.0),contrast:0.24,relief:0.047,
+        metallic:0.0,roughness:0.62,transmission:0.0,ior:1.5}
+}
+
+test "both wrapped coordinates preserve albedo, slope and roughness" {
+    for kind in ["timber","powder","satin"] {
+        let t=design(kind).tile()?
+        for p in [-3.122f64,-0.001,0.0,0.2,1.999,2.0] {
+            let a=t.sample(p,-p,0.001)
+            let b=t.sample(p+4.0,-p-6.0,0.001)
+            assert seam_jump(a,b)<1e-9
+            assert (a.normal.length()-1.0).abs()<1e-8
+        }
+    }
+}
+
+test "an arbitrary crop can pass a modulo endpoint test but fail the wrap" {
+    let m=design("timber").tile()?.material
+    m.period=0.064
+    m.detail=0.92
+    let t=crop(m)
+    assert seam_jump(t.sample(0.0,0.25,0.0),t.sample(1.0,0.25,0.0))==0.0
+    let report=audit(t,0.001,0.1,0.01)?
+    assert !report.seam_pass && !report.pass
+}
+
+test "one repeat uses texel centres and preserves a flat normal" {
+    let t=design("solid").tile()?
+    let normals=t.bake("normal",5)?
+    assert normals.len()==75
+    for i in 0..25 {
+        assert normals[3*i]==128 && normals[3*i+1]==128 && normals[3*i+2]==255
+    }
+}

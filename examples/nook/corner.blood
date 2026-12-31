@@ -1,0 +1,287 @@
+namespace nook
+
+@derive(Copy)
+pub struct Corner {
+    wood:finish.Tile, glass:finish.Tile, snow:finish.Tile, metal:finish.Tile
+}
+
+priv fn part(dir:str,id:str) -> finish.Tile needs { std.sys.Fs }
+    fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    let path=std.path.join(dir,"$id.part.json")
+    let p=finish.read(path)?
+    atelier.need(p.name==id,"$path must own $id")?
+    p.tile()?
+}
+
+pub fn corner(dir:str) -> Corner needs { std.sys.Fs }
+    fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    Corner{wood:part(dir,"wood")?,glass:part(dir,"glass")?,
+        snow:part(dir,"snow")?,metal:part(dir,"metal")?}
+}
+
+@derive(Copy)
+priv struct Shot {
+    eye:atelier.V, key:atelier.V, forward:atelier.V, right:atelier.V, up:atelier.V
+}
+
+priv fn camera(tick:u64) -> Shot {
+    let t=(tick%96).to_f64()*6.283185307179586/96.0
+    let yaw=0.535+0.196*t.sin()
+    let f=surface.unit(rgb(-yaw.sin(),-0.083,-yaw.cos()))
+    let right=rgb(yaw.cos(),0.0,-yaw.sin())
+    let eye=rgb(-0.72,1.89,-1.05).sub(f.scale(9.34))
+    let key=surface.unit(rgb(-0.95*t.cos(),0.62,0.56+0.32*t.cos()))
+    Shot{eye,key,forward:f,right,up:right.cross(f)}
+}
+
+priv fn fract(v:f64) -> f64 { v-v.floor() }
+
+priv fn landscape(p:atelier.V,d:atelier.V) -> atelier.V {
+    let point=p.add(d.scale(19.0))
+    let u=point.x*0.93-point.z*0.22
+    let h=point.y
+    let sky=rgb(1.28,0.68,0.33).mix(rgb(0.055,0.21,0.49),smooth((h-1.9)*0.13))
+    let ridge=2.74+1.36*(u*0.46).sin()+0.72*(u*1.1).cos()+0.17*(3.5*u).sin()+0.059*(7.7*u).cos()
+    let color=sky
+    if h<ridge {
+        color=rgb(0.097,0.188,0.31)
+        if h>ridge-0.42-0.25*(u*2.9).cos()-0.10*(u*6.6).sin() { color=rgb(0.68,0.75,0.90) }
+    }
+    for i in 0..2 {
+        let k=i.to_f64()
+        let x=u*(0.69+0.30*k)+k*9.4
+        let y=h+0.41*k
+        let height=2.6+1.06*(x.floor()*9.77).sin()
+        let dx=(fract(x)-0.5).abs()
+        let band=fract(y*5.0/height)
+        let r=(1.0-y/height)*(0.41-0.16*band)
+        if dx<r || y<0.08 {
+            color=if i==0 { rgb(0.035,0.107,0.15) } else { rgb(0.016,0.059,0.085) }
+            color=color.scale(1.0+0.65*band)
+            if dx>r-0.032 && y>0.35 { color=rgb(0.29,0.43,0.52) }
+        }
+    }
+    color
+}
+
+priv fn direct(t:finish.Tile,p:atelier.V,u:f64,v:f64,n:atelier.V,tangent:atelier.V,
+               d:atelier.V,shot:Shot,shade:f64,through:atelier.V,tint:atelier.V) -> atelier.V {
+    let eye=d.scale(-1.0)
+    let width=shot.eye.sub(p).length()/1090.0/std.num.max(0.10,eye.dot(n))
+    let s=t.sample(u,v,width)
+    let m=s.normal
+    s.normal=tangent.scale(m.x).add(n.cross(tangent).scale(m.y)).add(n.scale(m.z))
+    s.base=surface.product(s.base,tint)
+    let r=surface.reflection(eye,s.normal)
+    let env=rgb(0.26,0.33,0.45).scale(0.84+0.34*r.y)
+    if t.material.transmission>0.0 { env=landscape(p,r).scale(1.55) }
+    if s.metallic>0.5 {
+        env=landscape(p,r).add(rgb(1.2,0.91,0.57).scale(1.0/(1.0+sq((r.y-0.18)*11.0))))
+    }
+    let light=surface.Lighting{eye,key:shot.key,radiance:rgb(5.1,3.58,2.18).scale(shade),
+        fill:rgb(0.256,0.347,0.578).scale(0.7+0.33*n.y),reflected:env,through}
+    surface.shade(t.material,s,light)
+}
+
+priv fn cover(p:atelier.V,overhang:f64) -> f64 {
+    let x=std.num.min(p.x+3.45,1.34-p.x)+overhang
+    let z=std.num.min(p.z+3.94, -p.z)+overhang
+    return smooth(0.5+1.39*std.num.min(x,z))
+}
+
+priv fn ground(t:finish.Tile,d:atelier.V,p:atelier.V,s:Shot) -> atelier.V {
+    let edge=std.num.max(p.x-1.34,p.z)
+    let proximity=1.0-smooth(edge*1.52)
+    let dark=0.72*proximity
+    // Trace toward the key at lower, middle and eave height. Bound the
+    // shadow on both axes, including as the key crosses the corner.
+    let delta=s.key.scale(1.04/s.key.y)
+    let shade=1.0-0.88*std.num.max(cover(p.add(delta.scale(3.0)),0.34),
+        std.num.max(cover(p.add(delta.scale(1.9)),0.0),cover(p.add(delta.scale(0.8)),0.0)))
+    let color=direct(t,p,p.x,-p.z,atelier.V{y:1.0},atelier.V{x:1.0},d,s,shade,atelier.V{},rgb(1.0,1.0,1.0))
+    let pool=1.0/(1.0+sq((p.x+0.98)*0.82)+sq(p.z*1.14))
+    color.scale(0.79-dark).add(rgb(0.32,0.11,0.016).scale(pool))
+}
+// The long axis of each timber follows the wall. Adjacent boards start
+// at different phases without splicing discontinuities into a board.
+priv fn wall(scene:Corner,s:Shot,d:atelier.V,p:atelier.V,side:bool) -> atelier.V {
+    let n=if side { atelier.V{x:1.0} } else { atelier.V{z:1.0} }
+    let axis=if side { atelier.V{z:-1.0} } else { atelier.V{x:1.0} }
+    let u=if side { -p.z } else { p.x }
+    let y=p.y
+    let edge=if side { u } else { 1.34-u }
+    let a=if side { u-2.5 } else { u+1.03 }
+    let x=a.abs()
+    let w=if side { 0.51 } else { 1.26 }
+    let h=(y-1.70).abs()
+    let white=rgb(1.0,1.0,1.0)
+    let blue=rgb(0.038,0.128,0.155)
+    let up=atelier.V{y:1.0}
+    let t=scene.wood
+    let shade=smooth((3.10-y-0.34*s.key.y/std.num.max(0.09,n.dot(s.key)))*11.0)
+    let ao=0.5+0.5*smooth((3.10-y)*3.0)
+    ao=ao*(0.49+0.51*smooth((y-0.13)*3.0))
+    let board=(y-0.14)/0.238
+    let k=board.floor()
+    let g=fract(board)
+    let tint=white.scale(0.92+0.048*(k*38.46).sin())
+    let vx=u+0.624*k
+    let vy=y+0.813*k
+    let normal=n
+    let trans=atelier.V{}
+    let tangent=axis
+    // Lapped edges catch the key. Keep reveal widths in metres.
+    if g<0.09 { normal=surface.unit(n.sub(up.scale(0.64))) }
+    if g>0.93 { normal=surface.unit(n.add(up.scale(0.82))) }
+    let groove=0.51+0.49*smooth(std.num.min(g,1.0-g)*17.0)
+    if y<0.37 { tint=blue }
+    if y>2.77 { tint=white.scale(0.51) }
+    if edge<0.215 || (!side && u< -3.16) || (side && u>3.74) {
+        tint=white.scale(0.51)
+        tangent=up
+        vx=y
+        vy=edge
+        normal=n
+        groove=if edge>0.19 { 0.35 } else { 1.0 }
+        if edge<0.026 { normal=surface.unit(n.add(axis.scale(if side { -0.73 } else { 0.73 }))) }
+        if sq(edge-0.109)+sq(fract(y*1.5)-0.50)*0.445<0.00053 {
+            t=scene.metal
+            tint=white
+        }
+    }
+    // Projecting casement and soft contact shadows.
+    if x<w+0.21 && h<0.98 {
+        let gap=std.num.max(x-w-0.139,h-0.88)
+        ao=ao*(0.39+0.61*smooth(gap*12.0))
+    }
+    if x<w+0.14 && h<0.881 {
+        normal=n
+        ao=1.0
+        groove=1.0
+        tint=rgb(0.036,0.32,0.41)
+        if x>w && x<w+0.046 { normal=surface.unit(n.sub(axis.scale(0.57*a/w))) }
+        if x<w+0.074 && h<0.82 && (x>w+0.055 || h>0.80) { t=scene.metal; tint=white }
+        if x<w && h<0.734 {
+            let bar=if side { x } else { (x-0.43).abs() }
+            if bar>0.034 && (y-2.04).abs()>0.033 {
+                t=scene.glass
+                tint=white
+                let room=if side { interior(rgb(u-4.20,y,0.0),rgb(d.z*0.33,d.y,d.x)) } else { interior(p,d) }
+                let bevel=smooth(std.num.min(w-x,0.734-h)*17.0)
+                trans=room.scale(0.42+0.61*bevel)
+            }
+        }
+    }
+    // Sill with a shallow drift.
+    if x<w+0.25 && y>0.748 && y<0.94+0.044*(u*6.5).sin()+0.018*(u*17.0).cos()-0.055*sq(x/w) {
+        tint=white
+        normal=n
+        ao=1.0
+        groove=1.0
+        t=scene.metal
+        if y>0.835 {
+            t=scene.snow
+            normal=surface.unit(n.add(up.scale(1.53)))
+        }
+    }
+    // A brass-capped light next to the opening.
+    let lamp=if side { u-0.84 } else { u-0.786 }
+    let height=y-1.94
+    let halo=1.0/(1.0+sq(lamp*5.6)+sq(height*4.3))
+    if lamp.abs()<0.028 && height.abs()<0.34 { t=scene.metal; tint=white; groove=1.0 }
+    if lamp.abs()<0.135 && height.abs()<0.178 {
+        if lamp.abs()>0.107 || height.abs()>0.152 || (lamp.abs()-0.063).abs()<0.007 {
+            return rgb(0.117,0.054,0.019).scale(1.0+1.25*shade)
+        }
+        return rgb(4.9,2.24,0.53).scale(1.0-0.49*sq(lamp/0.135))
+    }
+    if (height>0.175 && height<0.31 && lamp.abs()<0.185-(height-0.175)*0.97) ||
+        (height< -0.175 && height> -0.226 && lamp.abs()<0.164) {
+        t=scene.metal
+        tint=white
+        normal=surface.unit(n.add(up.scale(0.62)))
+        groove=1.0
+    }
+    let lit=direct(t,p,vx,vy,normal,tangent,d,s,shade,trans,tint)
+    lit.scale(ao*groove).add(rgb(0.59,0.19,0.032).scale(halo*groove))
+}
+
+priv fn scene_ray(c:Corner,s:Shot,d:atelier.V) -> atelier.V {
+    let o=s.eye
+    let ground_t=if d.y< -0.001 { (0.145-o.y)/d.y } else { 1000.0 }
+    if d.x< -0.001 && d.z< -0.001 {
+        // Broad flat roof with a cantilevered timber fascia and snow cap.
+        let rx=(1.72-o.x)/d.x
+        let rz=(0.38-o.z)/d.z
+        let soffit=if d.y>0.001 { (3.10-o.y)/d.y } else { 1000.0 }
+        let roof_p=o.add(d.scale(std.num.max(soffit,std.num.max(rx,rz))))
+        let roof_u=if rx>rz { 2.10-roof_p.z } else { roof_p.x }
+        let top=3.685+0.053*(roof_u*2.6).sin()+0.014*(roof_u*12.0).cos()
+        if roof_p.x> -3.83 && roof_p.z> -4.32 && roof_p.y>3.0999 && roof_p.y<=top {
+            if soffit>std.num.max(rx,rz) {
+                return rgb(0.084,0.031,0.015).scale(0.68+0.32*smooth(fract((roof_p.x-roof_p.z)*4.0)*14.0))
+            }
+            let axis=if rx>rz { atelier.V{z:-1.0} } else { atelier.V{x:1.0} }
+            let n=if rx>rz { atelier.V{x:1.0} } else { atelier.V{z:1.0} }
+            let t=c.wood
+            let tint=rgb(0.044,0.26,0.37)
+            if roof_p.y>3.20 && roof_p.y<3.237 { t=c.metal; tint=rgb(1.0,1.0,1.0) }
+            if roof_p.y>3.374-0.029*(roof_u*4.7).cos()-0.018*(roof_u*9.1).sin() {
+                t=c.snow
+                tint=rgb(1.0,1.0,1.0)
+                n=surface.unit(n.add(atelier.V{y:6.0*(roof_p.y-3.46)}))
+            }
+            return direct(t,roof_p,roof_u,roof_p.y,n,axis,d,s,1.0,atelier.V{},tint)
+        }
+        let tx=(1.34-o.x)/d.x
+        let tz= -o.z/d.z
+        let t=std.num.max(tx,tz)
+        let p=o.add(d.scale(t))
+        if p.x> -3.45 && p.z> -3.94 && p.y<=3.11 && t<ground_t {
+            return wall(c,s,d,p,tx>tz)
+        }
+    }
+    let bg=landscape(o,d)
+    if ground_t>=30.0 { return bg }
+    let floor_p=o.add(d.scale(ground_t))
+    ground(c.snow,d,floor_p,s).mix(bg,smooth((ground_t-12.0)/10.0))
+}
+
+pub fn render(c:Corner,tick:u64) -> Vec<u8> {
+    let shot=camera(tick)
+    let data=Vec.filled<u8>(1152*648*3,0)
+    let jitter=shot.right.scale(0.24).add(shot.up.scale(0.18))
+    for y in 0..648 {
+        let row=shot.forward.scale(1090.0).add(shot.up.scale(323.5-y.to_f64()))
+        for x in 0..1152 {
+            let dir=row.add(shot.right.scale(x.to_f64()-575.5))
+            let a=scene_ray(c,shot,surface.unit(dir.add(jitter)))
+            let b=scene_ray(c,shot,surface.unit(dir.sub(jitter)))
+            let vignette=1.0-0.16*sq((x.to_f64()-576.0)/576.0)-0.10*sq((y.to_f64()-324.0)/324.0)
+            let color=a.add(b).scale(0.48*vignette)
+            let i=3*(y*1152+x)
+            data[i]=display(color.x)
+            data[i+1]=display(color.y)
+            data[i+2]=display(color.z)
+        }
+    }
+    data
+}
+test "the two lighting references use the same lens and loop cleanly" {
+    let left=camera(0)
+    let right=camera(48)
+    assert left.eye.sub(right.eye).length()<1e-10
+    assert left.key.x< -0.5 && right.key.x>0.5
+    assert camera(96).eye.sub(left.eye).length()<1e-10
+    for tick in 0..96 {
+        let shot=camera(tick)
+        assert shot.eye.x>1.72 && shot.eye.z>0.38
+    }
+}
+
+test "a fixed window point shows changing interior detail from different angles" {
+    let p=rgb(-1.1,1.82,0.0)
+    let a=interior(p,surface.unit(p.sub(camera(24).eye)))
+    let b=interior(p,surface.unit(p.sub(camera(72).eye)))
+    assert a.sub(b).length()>0.015
+}

@@ -1,0 +1,31 @@
+namespace finish
+
+test "injected wrap jumps fail on either axis even with the other edge clean" {
+    let a=surface.Sample{base:atelier.V{},normal:atelier.V{z:1.0},roughness:0.25,metallic:0.0}
+    let b=a
+    b.base.z=0.125
+    let x=audit_result(seam_jump(a,b),0.0,0.0,0.0,0.1,0.0,0.0)
+    assert x.seam_x==0.125 && !x.seam_pass && !x.pass
+    assert x.grain_pass && x.sparkle_pass
+    b=a
+    b.normal=atelier.v(0.6,0.0,0.8)
+    let y=audit_result(0.0,seam_jump(a,b),0.0,0.0,0.6,0.0,0.0)
+    assert (y.seam_y-0.6324555320336759).abs()<1e-9 && !y.seam_pass && !y.pass
+    b=a
+    b.roughness=0.5
+    let r=audit_result(0.0,seam_jump(a,b),0.0,0.0,0.24,0.0,0.0)
+    assert r.seam==0.25 && !r.pass
+}
+
+
+test "measured highlight motion trips its own limit and equality passes" {
+    let m=surface.Material{base:atelier.v(0.5,0.4,0.3),roughness:0.25,metallic:0.0,
+        transmission:0.0,ior:1.5,detail:0.8,period:0.04,pattern:1}
+    let t=Tile{material:m,metres:0.32,relief:0.5}
+    let result=audit(t,2.0,16.0,0.0)?
+    assert result.seam_pass && result.grain_pass && result.grain>0.0
+    assert result.sparkle>0.0 && !result.sparkle_pass && !result.pass
+    let equal=audit_result(result.seam_x,result.seam_y,result.grain,result.sparkle,
+        result.seam,result.grain,result.sparkle)
+    assert equal.pass
+}
