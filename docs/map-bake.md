@@ -1,12 +1,18 @@
 # Glint material maps
 
-Run `make glint-build` and use `build/glint/glint bake PART.json CHANNEL SIZE OUT.ppm` headlessly once per map.
+Run `make glint-maps` from the checkout to build all twelve sample maps
+at 512×512. They use the pattern `build/glint/NAME-CHANNEL.ppm`, for
+example `build/glint/metal-orm.ppm`. Change just the wood part and rerun
+to rebuild the three wood maps.
+
+For a custom resolution run `make glint-build` and use `build/glint/glint bake PART.json CHANNEL SIZE OUT.ppm` headlessly once per map.
 Use the same material and size for all three to keep texels aligned.
 
 ```sh
-build/glint/glint bake PART.json base   1024 base.ppm
-build/glint/glint bake PART.json normal 1024 normal.ppm
-build/glint/glint bake PART.json orm    1024 orm.ppm
+part=examples/glint/parts/wood.part.json
+build/glint/glint bake "$part" base   1024 build/glint/large-base.ppm
+build/glint/glint bake "$part" normal 1024 build/glint/large-normal.ppm
+build/glint/glint bake "$part" orm    1024 build/glint/large-orm.ppm
 ```
 
 Each file is a square binary PPM (P6, maximum value 255) with three

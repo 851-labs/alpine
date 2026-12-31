@@ -1,6 +1,6 @@
 # Glint · check a material from the command line
 
-Run `make glint` with Blood 0.0.25, GNU Make and Bash. Open
+Run `make glint` with GNU Make 4.3+, Blood 0.0.25 and Bash. Open
 `build/glint/gallery.ppm`. Run `make glint-capture` with FFmpeg and libx264
 for a five-second 1280×720 loop at 24 fps. The camera and key light move
 together on each repeat. Every frame is rendered headlessly in Blood on
@@ -8,7 +8,18 @@ the CPU. Run `make glint-test` for the surface and Atelier tests.
 
 ## Change a single surface
 
-Build once with `make glint-build`. Each of the four files in
+Start with `make glint-wood` for a close view, a distance comparison and
+three unlit 512×512 maps. Replace `wood` with `metal`, `glass` or `snow`
+to work on another material. Outputs have separate prefixes in
+`build/glint`. Run `make -j2 glint-wood glint-metal` to work in parallel.
+Use `make glint-maps` for just the twelve [interchange maps](map-bake.md).
+
+A part edit invalidates only that part's outputs. Changing the shared
+shader rebuilds the tool and invalidates every requested output. Use a
+distinct `OUT` for concurrent edits to the same material. For example,
+`make OUT=build/look2 glint-wood` writes to `build/look2/glint`.
+
+For manual control, build once with `make glint-build`. Each of the four files in
 [parts](../examples/glint/parts) owns one material. Keep its name and
 filename in sync. Change the wood grain spacing in `period_mm` and rerun
 only the wood commands. Give each job its own output path.
