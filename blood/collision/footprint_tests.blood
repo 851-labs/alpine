@@ -1,0 +1,27 @@
+namespace collision
+
+test "a step can obstruct the current stance and still be reachable" {
+    let boxes:Vec<f64> = [53.0,0.0,0.0,0.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0]
+    let world=Vec.filled<f64>(words(1),0.0)
+    let result=Vec.filled<f64>(2,0.0)
+    assert build(boxes,mut world)==1
+    let q:Vec<f64> = [1.375,0.80,0.0,0.5,2.0,0.125]
+    assert standing(world,[1],1,q,mut result)==1
+    q[1]=0.875
+    assert standing(world,[1],1,q,mut result)==0
+    q[1]=0.0
+    q[4]=0.875
+    assert footing(world,[1],1,q,mut result)==1
+    assert result[0]==53.0 && result[1]==1.0
+    q[0]=1.375001
+    assert footing(world,[1],1,q,mut result)==0
+    q[0]=0.99
+    q[3]=0.01
+    assert footing(world,[1],1,q,mut result)==1
+    assert footing(world,[1],2,q,mut result)==0
+    assert support(world,[1],1,q,mut result) == -1
+    q[5]= -0.01
+    assert footing(world,[1],1,q,mut result) == -1
+    q[5]=0.45
+    assert standing(world,[1],1,q,mut result) == -1
+}

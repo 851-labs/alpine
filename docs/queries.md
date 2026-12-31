@@ -165,3 +165,32 @@ their axes. The local vertical axis must occupy the Y slot, so for an input
 with local Z up, reorder the transformed basis to X, Z, −Y and half
 extents to X, Z, Y. Pass the same rotation for positions and displacements
 and transform normals back with `(x,−z,y)`.
+
+## Use one skin for standing and stepping
+
+Some controllers count contact at a reduced footprint radius. For those,
+use the optional six-double calls below. They return the same status and
+`[id, topY]` as the five-double calls above. Keep radius, bounds and skin in
+the same units. Pass the unadjusted bounds. Use positive radius, nonnegative
+skin and one layer word per box.
+
+| Function | Query | A hit means |
+| --- | --- | --- |
+| `alpine_collision_standing` | `[x, feet, z, radius, feet + height, skin]` | The first blocking solid has bottom below `feet + height - skin` and top above `feet + skin`. Both comparisons are strict. Height must exceed twice the skin. |
+| `alpine_collision_footing` | `[x, floor, z, radius, feet + reach, skin]` | The highest reachable top is in `[floor, feet + reach + skin]`, inclusive. Equal heights keep input order. The unadjusted upper bound must be at least the floor. |
+
+Both compare the squared horizontal distance to the nearest point of the
+oriented box footprint against `max(0, radius - skin)²`. Equality counts,
+even with zero skin. If the radius shrinks to zero, only a center on or
+inside the box footprint qualifies. The comparisons use doubles with no
+additional contact allowance. Single-precision callers can disagree at a
+rounding boundary. Test either side as well as exact representable edges.
+
+A step can block the current stance **and** be reachable. After a footing
+hit, check standing room again with the feet at the returned height.
+The host chooses how to step and whether to fall back to a floor on a
+miss. Footing alone does not test headroom or the path to a ledge.
+
+See the [native cases](../tests/footprint_cases.hpp) for calls with masks,
+a turned box, a low ceiling and adjacent single-precision inputs. Use
+`collision.standing` and `collision.footing` from Blood with the same slices.

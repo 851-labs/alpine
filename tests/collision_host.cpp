@@ -1,5 +1,6 @@
 #include <alpine_collision.h>
 #include <alpine/collision.hpp>
+#include "footprint_cases.hpp"
 
 #include <algorithm>
 #include <array>
@@ -405,6 +406,7 @@ int main() {
     invalid_inputs();
     masked_queries();
     translated_contacts();
+    check_footprint_cases();
     shared_layers();
     static_fixtures();
     parity();

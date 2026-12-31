@@ -96,7 +96,7 @@ queries_dir := $(OUT)/queries
 queries_lib := $(queries_dir)/alpine_collision
 $(queries_lib).a $(queries_lib).h &: blood/collision $(wildcard blood/collision/*.blood) tools/blood.sh
 	bash tools/blood.sh blood/collision $(queries_dir) alpine_collision
-$(queries_dir)/collision-host: tests/collision_host.cpp include/alpine/collision.hpp include/alpine/space.hpp $(queries_lib).a $(queries_lib).h
+$(queries_dir)/collision-host: tests/collision_host.cpp tests/footprint_cases.hpp include/alpine/collision.hpp include/alpine/space.hpp $(queries_lib).a $(queries_lib).h
 	$(compile) -pthread -I$(queries_dir) $< $(queries_lib).a -o $@
 
 .PHONY: queries queries-build queries-test
