@@ -1,0 +1,44 @@
+namespace surface
+
+test "reflected radiance follows a surface across the threshold with exact endpoints" {
+    let sky=atelier.v(0.1,0.5,3.0)
+    let room=atelier.v(0.7,0.2,0.1)
+    assert room_reflection(sky,room,-0.2,1.0).sub(sky).length()==0.0
+    assert room_reflection(sky,room,1.0,1.0).sub(room).length()==0.0
+    assert shelter(0.5,1.0)==0.5
+    assert shelter(0.25,1.0)==0.15625
+    assert shelter(0.0001,1.0)<0.00000004
+    assert 1.0-shelter(0.9999,1.0)<0.00000004
+}
+
+test "a punctual lamp matches the key with zero fill and no double counting" {
+    let m=standard().material()?
+    let n=atelier.V{y:1.0}
+    let s=sample(m,atelier.V{},n,0.1)
+    let eye=unit(atelier.v(0.2,1.0,0.3))
+    let source=Lamp{center:n,intensity:atelier.v(1.0,0.6,0.2),radius_m:0.0,range_m:2.0}
+    let direct=lamp(m,s,atelier.V{},eye,source,1.0)
+    let expected=shade(m,s,Lighting{eye,key:n,radiance:source.intensity.scale(225.0/256.0),
+        reflected:atelier.V{},fill:atelier.V{}})
+    assert direct.diffuse.add(direct.specular).sub(expected).length()<1e-10
+    let half=lamp(m,s,atelier.V{},eye,source,0.5)
+    assert half.specular.scale(2.0).sub(direct.specular).length()<1e-10
+    let dark=lamp(m,s,atelier.V{},eye,source,0.0)
+    assert dark.diffuse.length()+dark.specular.length()==0.0
+    assert lamp(m,s,n,eye,source,1.0).specular.length()==0.0
+    assert lamp(m,s,n.scale(-1.0),eye,source,1.0).diffuse.length()==0.0
+}
+
+test "finite lamp softens the peak on metal and never adds diffuse" {
+    let m=standard().material()?
+    m.metallic=1.0
+    m.pattern=0
+    let n=atelier.V{z:1.0}
+    let s=sample(m,atelier.V{},n,0.1)
+    let source=Lamp{center:n,intensity:atelier.v(1.0,0.6,0.2),radius_m:0.0,range_m:4.0}
+    let small=lamp(m,s,atelier.V{},n,source,1.0)
+    source.radius_m=0.22
+    let wide=lamp(m,s,atelier.V{},n,source,1.0)
+    assert wide.diffuse.length()==0.0 && wide.specular.x>0.0 && small.specular.x>wide.specular.x
+    assert lamp(m,s,n.scale(2.0),n,source,1.0).specular.length()==0.0
+}

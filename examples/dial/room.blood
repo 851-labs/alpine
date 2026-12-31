@@ -1,0 +1,134 @@
+namespace dial
+
+pub fn v(x:f64,y:f64,z:f64) -> atelier.V { atelier.v(x,y,z) }
+
+pub fn box(x:f64,y:f64,z:f64,w:f64,h:f64,d:f64) -> surface.Block {
+    let p=v(x,y,z)
+    let size=v(w,h,d).scale(0.5)
+    surface.Block{low:p.sub(size),high:p.add(size)}
+}
+
+pub struct Room {
+    walls:Vec<surface.Block>, types:Vec<u64>, lights:Vec<surface.Lamp>
+}
+
+// Finishes 1 oak, 2 limestone, 3 brass, 4 enamel, 5 charcoal,
+// 6 golden paint, 7 opal emission, 8 floor.
+pub fn room() -> Room {
+    let walls:Vec<surface.Block> = [
+        box(-2.52,1.8,-0.10,2.8,3.6,0.20),box(2.52,1.8,-0.10,2.8,3.6,0.20),
+        box(0.0,3.06,-0.10,2.24,1.08,0.20),
+        box(0.0,1.7,-5.7,6.0,3.4,0.16),
+        box(-2.95,1.7,-2.92,0.20,3.4,5.65),box(2.95,1.7,-2.92,0.20,3.4,5.65),
+        box(0.0,3.27,-2.88,5.9,0.14,5.56),
+        box(0.0,2.57,0.075,2.82,0.22,0.21),box(0.0,2.59,0.192,2.77,0.025,0.024),
+        box(0.0,0.045,0.035,2.28,0.09,0.38),
+        box(0.0,0.875,-3.84,2.84,0.20,1.27),box(0.0,0.80,-3.84,2.88,0.041,1.31),
+        box(0.0,0.40,-3.87,2.55,0.80,1.03),
+        box(0.0,1.02,-3.78,1.49,0.11,0.53),box(0.0,1.109,-3.8,1.18,0.075,0.40)]
+    let types:Vec<u64> = [2,2,2,1,4,4,1,4,3,2,2,3,1,5,3]
+    let lights:Vec<surface.Lamp> = [
+        surface.Lamp{center:v(-1.04,1.95,-2.86),intensity:v(5.6,3.46,1.69),range_m:2.84,radius_m:0.135},
+        surface.Lamp{center:v(1.14,2.28,-3.13),intensity:v(6.1,3.70,1.76),range_m:3.12,radius_m:0.16}]
+    for i in 0..2 {
+        let side:f64=if i==0 { -1.0 } else { 1.0 }
+        let x=side*1.17
+        walls.push(box(x,1.23,0.054,0.22,2.46,0.27))
+        types.push(4)
+        walls.push(box(x,0.24,0.065,0.32,0.48,0.32))
+        types.push(2)
+        walls.push(box(x,0.5,0.065,0.32,0.05,0.32))
+        types.push(3)
+        walls.push(box(x,2.31,0.065,0.32,0.12,0.32))
+        types.push(3)
+        walls.push(box(side*1.108,1.42,0.194,0.022,1.84,0.017))
+        types.push(3)
+        walls.push(box(side*1.97,1.6,-5.48,0.16,3.2,0.19))
+        types.push(5)
+        walls.push(box(side*1.25,0.39,-3.36,0.105,0.78,0.105))
+        types.push(3)
+        walls.push(box(side*1.062,1.003,-3.63,0.39,0.056,0.39))
+        types.push(4)
+        walls.push(box(side*1.062,1.045,-3.63,0.29,0.028,0.29))
+        types.push(3)
+        let a=lights[i].center
+        walls.push(box(a.x,(a.y+3.38)*0.5,a.z,0.018,3.02-a.y,0.018))
+        types.push(5)
+        walls.push(box(a.x,a.y+lights[i].radius_m+0.032,a.z,0.12,0.094,0.12))
+        types.push(3)
+    }
+    walls.push(box(0.0,1.755,-3.794,0.91,0.91,0.193))
+    types.push(5)
+    walls.push(box(0.0,2.758,0.062,3.22,0.148,0.51))
+    types.push(1)
+    walls.push(box(0.0,2.858,0.054,3.33,0.062,0.56))
+    types.push(4)
+    Room{walls:move walls,types:move types,lights:move lights}
+}
+
+@derive(Copy)
+pub struct Hit { t:f64=100.0, kind:u64=0, n:atelier.V=atelier.V{} }
+
+priv fn globe(p:atelier.V,d:atelier.V,center:atelier.V,r:f64) -> f64 {
+    let a=center.sub(p)
+    let u=a.dot(d)
+    let det=r*r-a.dot(a)+u*u
+    if det<=0.0 { return 100.0 }
+    u-det.sqrt()
+}
+
+// The dial has a recessed enamel face, a knurled brass rim and two hands.
+priv fn dial_face(p:atelier.V,d:atelier.V) -> Hit {
+    if d.z>=0.0 { return Hit{} }
+    let t=(-3.66-p.z)/d.z
+    if t<=0.0 { return Hit{} }
+    let x=p.x+d.x*t
+    let y=p.y+d.y*t-1.755
+    let r=(x*x+y*y).sqrt()
+    if r>0.655 {
+        // Cylinder side wall behind the brass rim.
+        let a=d.x*d.x+d.y*d.y
+        let b=x*d.x+y*d.y
+        let det=b*b-a*(r*r-0.655*0.655)
+        if a<=1e-10 || b>=0.0 || det<=0.0 { return Hit{} }
+        let delta=(-b-det.sqrt())/a
+        if -delta*d.z>0.23 { return Hit{} }
+        let type_id=if -delta*d.z<0.04 || -delta*d.z>0.19 { 3u64 } else { 5u64 }
+        return Hit{t:t+delta,kind:type_id,n:surface.unit(v(x+delta*d.x,y+delta*d.y,0.0))}
+    }
+    let h=Hit{t,kind:4,n:atelier.V{z:1.0}}
+    if r>0.548 {
+        h.kind=3
+        let slope=(r-0.601)*17.0
+        h.n=surface.unit(v(x*slope/r,y*slope/r,0.72))
+        if (r-0.632).abs()<0.008 || (r-0.574).abs()<0.006 { h.kind=5 }
+    } else if r<0.055 || (r-0.37).abs()<0.006 || (r-0.504).abs()<0.005 {
+        h.kind=6
+    } else if r>0.404 {
+        let a=x.abs()
+        let b=y.abs()
+        if a<0.014 || b<0.014 || (a*0.866-b*0.5).abs()<0.014 || (b*0.866-a*0.5).abs()<0.014 { h.kind=6 }
+    } else if (x*0.6+y*0.8).abs()<0.021 && x<0.02 && r<0.31 { h.kind=6 }
+    else if (x*0.8-y*0.6).abs()<0.012 && y>0.0 { h.kind=6 }
+    h
+}
+
+pub fn trace(scene:Room,p:atelier.V,d:atelier.V) -> Hit {
+    let ray=surface.path(p,d)
+    let h=dial_face(p,d)
+    if d.y<0.0 && -p.y/d.y<h.t { h=Hit{t:-p.y/d.y,kind:8,n:atelier.V{y:1.0}} }
+    for i in 0..scene.walls.len() {
+        let cut=surface.crossing(ray,scene.walls[i],h.t)
+        if cut.hit { h=Hit{t:cut.t,kind:scene.types[i],n:cut.normal} }
+    }
+    for i in 0..2 {
+        let side:f64=if i==0 { -1.0 } else { 1.0 }
+        let ball=v(1.062*side,1.22,-3.63)
+        let entry=globe(p,d,ball,0.169)
+        if entry>0.0 && entry<h.t { h=Hit{t:entry,kind:3,n:surface.unit(p.add(d.scale(entry)).sub(ball))} }
+        let lamp=scene.lights[i]
+        let t=globe(p,d,lamp.center,lamp.radius_m)
+        if t>0.0 && t<h.t { h=Hit{t,kind:7,n:surface.unit(p.add(d.scale(t)).sub(lamp.center))} }
+    }
+    h
+}

@@ -1,0 +1,66 @@
+namespace surface
+
+// Metres, positive on the sheltered side. Evaluate at the shaded point.
+// The host chooses which room contains the point and both filtered probes.
+pub fn shelter(inside_m:f64,blend_m:f64) -> f64 {
+    if !(inside_m>0.0) { return 0.0 }
+    if !(blend_m>0.0) || inside_m>=blend_m { return 1.0 }
+    let u=inside_m/blend_m
+    u*u*(3.0-2.0*u)
+}
+
+pub fn room_reflection(outside:atelier.V,inside:atelier.V,inside_m:f64,blend_m:f64) -> atelier.V {
+    let t=shelter(inside_m,blend_m)
+    if t==0.0 { return outside }
+    if t==1.0 { return inside }
+    outside.mix(inside,t)
+}
+
+@derive(Copy)
+pub struct Lamp {
+    center:atelier.V, intensity:atelier.V
+    radius_m:f64, range_m:f64
+}
+
+@derive(Copy)
+pub struct LampLight {
+    diffuse:atelier.V=atelier.V{}, specular:atelier.V=atelier.V{}
+}
+
+// eye is the unit direction from the point to the camera. Visibility in
+// [0,1] may come from a finite shadow ray, shadow map or a soft shadow.
+pub fn lamp(m:Material,s:Sample,p:atelier.V,eye:atelier.V,source:Lamp,visibility:f64) -> LampLight {
+    if !(visibility>0.0 && source.range_m>0.0 && source.radius_m>=0.0 && s.normal.dot(eye)>0.0) {
+        return LampLight{}
+    }
+    let delta=source.center.sub(p)
+    let d2=delta.dot(delta)
+    let limit=source.range_m*source.range_m
+    if !(d2>1e-16 && d2<limit) { return LampLight{} }
+    let key=delta.scale(1.0/d2.sqrt())
+    if s.normal.dot(key)<=0.0 { return LampLight{} }
+    let ratio=d2/limit
+    let fade=1.0-ratio*ratio
+    let r2=source.radius_m*source.radius_m
+    let radiance=source.intensity.scale(sat(visibility)*fade*fade/(d2+r2))
+    // Approximate finite emitter extent by widening the GGX lobe in
+    // squared slope space. This keeps close polished surfaces bounded.
+    let a=s.roughness*s.roughness
+    let widened=s
+    widened.roughness=std.num.min(1.0,a*a+r2/(d2+r2)).sqrt().sqrt()
+    let l=Lighting{eye,key,radiance,fill:atelier.V{},reflected:atelier.V{}}
+    let b=lobes(m,widened,l)
+    LampLight{diffuse:product(b.diffuse,b.lit),specular:b.specular}
+}
+
+// Geometric normal determines the visible side, including when s.normal
+// has a bump. An exact segment starts on the outward face of a box.
+// Offset fitted or reconstructed receivers on the caller's geometry scale.
+pub fn shadowed_lamp(m:Material,s:Sample,p:atelier.V,eye:atelier.V,normal:atelier.V,
+                    source:Lamp,blocks:[Block],bias_m:f64) -> LampLight {
+    let d=source.center.sub(p)
+    if normal.dot(d)<=0.0 || d.dot(d)>=source.range_m*source.range_m { return LampLight{} }
+    let start=p.add(normal.scale(std.num.max(0.0,bias_m)))
+    if !visible(start,source.center,blocks) { return LampLight{} }
+    lamp(m,s,p,eye,source,1.0)
+}

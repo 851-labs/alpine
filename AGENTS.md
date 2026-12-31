@@ -48,6 +48,7 @@ for native dependencies. Pick the checks that cover your change.
 | [Playable buildings](docs/lantern.md) | `make lantern-test` for swept collision and glass, `make lantern-proof` for edits, `make lantern` for the replay and `make lantern-play` for controls |
 | [Prisms and sloping joints](docs/eaves.md) | `make eaves-test` for geometry and shading, `make eaves-proof` for local edits and fit, `make eaves-draft` for a preview, `make eaves-capture` for motion |
 | [Modular buildings](docs/workshop.md) | `make workshop-test` for geometry and ray queries, `make workshop-proof` for independent edits and failed joins, `make workshop-draft` to preview, `make workshop-capture` for motion |
+| [Doorway lighting](docs/dial.md) | `make dial-test dial` for local highlights, occlusion, outdoor parity and transition checks. Use `make dial-capture` for the walk |
 | [Thin windows](docs/pane.md) | `make pane-test` for shading, `make pane` for light and visibility controls, `make pane-capture` for the moving comparison |
 | [Material transfer](docs/nook.md#check-the-files-going-into-a-renderer) | `make transfer-test` for byte checks and color decoding, `make nook-transfer` for the actual wood maps |
 | [Repeating finishes](docs/nook.md) | `make nook-test` for wrap and motion, `make nook-compare` for six-metre panels, `make nook` for two lighting angles and `make nook-capture` for the window sweep |

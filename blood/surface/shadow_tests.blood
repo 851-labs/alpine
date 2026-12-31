@@ -1,0 +1,31 @@
+namespace surface
+
+test "shadow segments stop at the lamp and do not march past a thin wall" {
+    let wall=Block{low:atelier.v(1.0,0.0,0.0),high:atelier.v(3.0,3.0,0.0001)}
+    let a=atelier.v(1.1,1.2,-3.0)
+    let b=atelier.v(1.1,1.2,1.0)
+    assert !visible(a,b,[wall]) && !visible(b,a,[wall])
+    assert visible(a,atelier.v(1.1,1.2,0.0),[wall])
+    assert visible(a,atelier.v(1.1,1.2,-0.01),[wall])
+    assert visible(atelier.v(1.0,1.2,-3.0),atelier.v(1.0,1.2,1.0),[wall])
+    assert visible(atelier.v(0.9,1.2,-3.0),atelier.v(0.9,1.2,1.0),[wall])
+    assert !visible(atelier.v(1.1,1.2,0.00005),b,[wall])
+    let hit=crossing(path(a,b.sub(a)),wall,1.0)
+    assert hit.hit && hit.t==0.75 && hit.normal.z == -1.0
+}
+
+test "a wall extinguishes diffuse and specular together and a distant box has no effect" {
+    let n=atelier.V{z:1.0}
+    let p=atelier.V{}
+    let light=Lamp{center:n,intensity:atelier.v(1.0,0.6,0.2),radius_m:0.1,range_m:2.5}
+    let m=standard().material()?
+    let s=sample(m,p,n,0.001)
+    let far=Block{low:atelier.v(-1.0,-1.0,1.2),high:atelier.v(1.0,1.0,1.22)}
+    let wall=Block{low:atelier.v(-1.0,-1.0,0.56),high:atelier.v(1.0,1.0,0.5601)}
+    let clear=shadowed_lamp(m,s,p,n,n,light,[far],0.00001)
+    let full=lamp(m,s,p,n,light,1.0)
+    assert clear.specular.x>0.0 && clear.diffuse.x>0.0
+    assert clear.specular.x==full.specular.x && clear.diffuse.x==full.diffuse.x
+    let blocked=shadowed_lamp(m,s,p,n,n,light,[far,wall],0.00001)
+    assert blocked.diffuse.length()==0.0 && blocked.specular.length()==0.0
+}

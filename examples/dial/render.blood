@@ -1,0 +1,173 @@
+namespace dial
+
+priv fn fract(x:f64) -> f64 { x-x.floor() }
+priv fn seam(x:f64) -> f64 {
+    let u=fract(x)
+    std.num.min(u,1.0-u)
+}
+
+pub fn finish(kind:u64) -> surface.Material {
+    let m=surface.Material{base:v(0.29,0.138,0.066),roughness:0.56,metallic:0.0,
+        transmission:0.0,ior:1.5,detail:0.22,period:0.12,pattern:1}
+    if kind==1 || kind==8 { return m }
+    m.pattern=0
+    if kind==2 {
+        m.base=v(0.35,0.29,0.235)
+        m.roughness=0.68
+    } else if kind==3 {
+        m.base=v(0.78,0.46,0.18)
+        m.metallic=0.96
+        m.roughness=0.31
+        m.pattern=2
+        m.detail=0.25
+        m.period=0.042
+    } else if kind==4 {
+        m.base=v(0.021,0.103,0.126)
+        m.roughness=0.42
+    } else if kind==5 {
+        m.base=v(0.034,0.021,0.019)
+    } else { m.base=v(0.97,0.6,0.208) }
+    m
+}
+
+priv fn texture(kind:u64,p:atelier.V,n:atelier.V,width:f64) -> surface.Sample {
+    let m=finish(kind)
+    let q=p
+    let tone:f64=1.0
+    if kind==8 {
+        let u=p.x*3.65
+        let k=u.floor()
+        let w=p.z*0.54+0.377*k
+        let edge=std.num.min(seam(u),seam(w)*6.76)
+        tone=(0.95+0.15*(k*8.3+w.floor()*4.0).sin())*(0.34+0.66*surface.sat(edge*42.0))
+        q=v(p.z,0.6*p.x+1.77*k,p.y)
+        m.base=v(0.28,0.145,0.069)
+        m.roughness=0.51
+    }
+    if kind==1 {
+        let a=p.x*4.5
+        tone=(0.88+0.12*(a.floor()*5.1).sin())*(0.52+0.48*surface.sat(32.0*seam(a)))
+        q=v(p.y,p.x*0.77+a.floor(),p.z)
+    }
+    if kind==2 {
+        let a=if n.y.abs()>0.5 { p.z*2.4 } else { p.y*2.65 }
+        let b=if n.x.abs()>0.5 { p.z*1.6 } else { p.x*1.6 }
+        let u=b+a.floor()*0.5
+        let edge=std.num.min(seam(a),seam(u)*1.56)
+        let grit=(31.0*u+17.0*a).cos()*(11.0*u-29.0*a).sin()
+        tone=(0.94+0.12*(a.floor()*3.42+u.floor()*7.8).cos()+0.047*grit)*(0.59+0.41*surface.sat(edge*36.0))
+    }
+    let s=surface.sample(m,q,n,width)
+    s.base=s.base.scale(tone)
+    s
+}
+
+pub fn sky(r:atelier.V,rough:f64) -> atelier.V {
+    let t=surface.sat(0.56+r.y/(0.4+rough))
+    v(0.13,0.21,0.34).mix(v(0.77,1.39,2.51),t)
+}
+
+pub fn bounce(r:atelier.V,rough:f64) -> atelier.V {
+    let t=surface.sat(0.5+r.y/(0.7+rough))
+    v(0.057,0.032,0.025).mix(v(0.205,0.151,0.103),t)
+}
+
+@derive(Copy)
+pub struct Pair { before:atelier.V, after:atelier.V }
+
+pub fn compare(scene:Room,p:atelier.V,eye:atelier.V,n:atelier.V,kind:u64,width:f64,
+               sky_gain:f64,highlights:bool) -> Pair {
+    if kind==0 || kind==7 {
+        let c=if kind==0 { v(0.34,0.72,1.15) } else { v(10.0,4.0,1.3).scale(0.23+0.77*surface.sat(n.dot(eye))) }
+        return Pair{before:c,after:c}
+    }
+    let id=if kind==8 && p.z>0.0 { 2u64 } else { kind }
+    let m=finish(id)
+    let s=texture(id,p,n,width)
+    let r=surface.reflection(eye,s.normal)
+    let outside=sky(r,s.roughness).scale(sky_gain)
+    let local=bounce(r,s.roughness)
+    let outside_opening=std.num.max(0.0,std.num.max(p.x.abs()-1.0,p.y-2.41))
+    let depth= -p.z+surface.shelter(-p.z,0.2)*outside_opening*2.7
+    let t=surface.shelter(depth,1.45)
+    let contact=if n.y>0.5 { std.num.min((p.x.abs()-1.11).abs()+p.z.abs(),(p.z+3.35).abs()+std.num.max(0.0,p.x.abs()-1.23)) }
+                else { std.num.min(p.y,(p.z+5.6).abs()+0.18) }
+    let ao=0.42+0.58*surface.sat(contact*4.0)
+    if n.y>0.5 && p.y>0.94 && p.y<1.06 {
+        let dx=std.num.max(0.0,p.x.abs()-0.746)
+        let dz=std.num.max(0.0,(p.z+3.78).abs()-0.265)
+        let side=v(p.x.abs()-1.06,0.0,p.z+3.63).length()
+        let gap=std.num.min((dx*dx+dz*dz).sqrt(),std.num.max(0.0,side-0.095))
+        ao=0.34+0.66*surface.sat(gap*6.0)
+    }
+    let light=surface.Lighting{eye,key:surface.unit(v(-0.68,0.83,0.46)),
+        radiance:v(1.42,1.12,0.77).scale(1.0-t),
+        fill:v(0.31,0.43,0.64).mix(v(0.165,0.12,0.099),t).scale(ao),reflected:outside}
+    // Reconstructing p on the exterior plane can leave signed roundoff.
+    // Use the same geometric bias as the shadow ray for the indoor test.
+    if p.z< -0.00001 && t<1.0 && !surface.visible(p.add(n.scale(0.00001)),p.add(light.key.scale(6.0)),scene.walls) {
+        light.radiance=atelier.V{}
+    }
+    let direct=atelier.V{}
+    let glint=atelier.V{}
+    for lamp in scene.lights {
+        let a=surface.shadowed_lamp(m,s,p,eye,n,lamp,scene.walls,0.00001)
+        direct=direct.add(a.diffuse.scale(ao))
+        if highlights { glint=glint.add(a.specular) }
+    }
+    let first=surface.shade(m,s,light).add(direct)
+    light.reflected=surface.room_reflection(outside,local.scale(ao),depth,1.45)
+    let second=surface.shade(m,s,light).add(direct).add(glint)
+    Pair{before:first,after:second}
+}
+
+pub fn camera(tick:u64) -> atelier.V {
+    let u=surface.sat(tick.to_f64()/96.0)
+    let t=u*u*(3.0-2.0*u)
+    v(-0.87+1.87*t,1.57+0.095*(t*3.14159265).sin(),3.65-5.27*t)
+}
+
+priv fn display(c:f64) -> u8 {
+    let a=std.num.max(0.0,c)
+    let tone=(a*(2.51*a+0.03))/(a*(2.43*a+0.59)+0.14)
+    (surface.srgb(tone)*255.0+0.5).to_u8()
+}
+
+priv fn pixel(mut data:[u8],i:u64,c:atelier.V) {
+    data[i]=display(c.x)
+    data[i+1]=display(c.y)
+    data[i+2]=display(c.z)
+}
+
+pub fn render(scene:Room,tick:u64,size:u64) -> Vec<u8> {
+    let camera=camera(tick)
+    let target=v(0.0,1.31,-3.75)
+    let aim=surface.unit(target.sub(camera))
+    let right=surface.unit(aim.cross(atelier.V{y:1.0}))
+    let up=right.cross(aim)
+    let half=(size.to_f64()-1.0)*0.5
+    let focal=size.to_f64()*0.78
+    let data=Vec.filled<u8>(size*size*6,0)
+    for y in 0..size {
+        let row=aim.scale(focal).add(up.scale(half-y.to_f64()))
+        for x in 0..size {
+            let center=row.add(right.scale(x.to_f64()-half))
+            let first=atelier.V{}
+            let second=atelier.V{}
+            for sub in 0..4 {
+                let hpos:f64=if sub%2==0 { -0.25 } else { 0.25 }
+                let vpos:f64=if sub<2 { -0.25 } else { 0.25 }
+                let d=surface.unit(center.add(right.scale(hpos)).add(up.scale(vpos)))
+                let hit=trace(scene,camera,d)
+                let p=camera.add(d.scale(hit.t))
+                let colors=compare(scene,p,d.scale(-1.0),hit.n,hit.kind,hit.t/focal,1.0,true)
+                first=first.add(colors.before)
+                second=second.add(colors.after)
+            }
+            let at=3*(2*y*size+x)
+            if x+2<size { pixel(mut data,at,first.scale(0.25)) }
+            if x>=2 { pixel(mut data,at+size*3,second.scale(0.25)) }
+        }
+    }
+    data
+}

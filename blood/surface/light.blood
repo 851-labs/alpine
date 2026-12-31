@@ -24,7 +24,12 @@ priv fn fresnel(f0:atelier.V,cosine:f64) -> atelier.V {
     f0.mix(atelier.v(1.0,1.0,1.0),t*t*t*t*t)
 }
 
-pub fn shade(m:Material,s:Sample,l:Lighting) -> atelier.V {
+@derive(Copy)
+priv struct Lobes { diffuse:atelier.V, specular:atelier.V, env:atelier.V, lit:atelier.V }
+
+// Shared between the key and finite local sources. Keep indirect and
+// transmitted light out of the per-lamp sum.
+priv fn lobes(m:Material,s:Sample,l:Lighting) -> Lobes {
     let n=s.normal
     let h=unit(l.eye.add(l.key))
     let nl=sat(n.dot(l.key))
@@ -44,7 +49,14 @@ pub fn shade(m:Material,s:Sample,l:Lighting) -> atelier.V {
     let spec=product(l.radiance,direct).scale(dist*0.5*nl/std.num.max(0.000001,smith))
     let diffuse=s.base.scale(std.num.max(0.0,1.0-s.metallic-m.transmission))
     let lit=product(l.radiance,white.sub(direct)).scale(nl/3.141592653589793)
-    let color=product(diffuse,lit.add(product(l.fill,white.sub(env))))
+    Lobes{diffuse,specular:spec,env,lit}
+}
+
+pub fn shade(m:Material,s:Sample,l:Lighting) -> atelier.V {
+    let direct=lobes(m,s,l)
+    let white=atelier.v(1.0,1.0,1.0)
+    let env=direct.env
+    let color=product(direct.diffuse,direct.lit.add(product(l.fill,white.sub(env))))
     let glass=product(product(l.through,s.base),white.sub(env)).scale(m.transmission)
-    color.add(spec).add(glass).add(product(env,l.reflected))
+    color.add(direct.specular).add(glass).add(product(env,l.reflected))
 }

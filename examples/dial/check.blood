@@ -1,0 +1,102 @@
+namespace dial
+
+@derive(std.Json)
+pub struct Report {
+    pass:bool=false
+    exterior_samples:u64=0, exterior_max:f64=0.0
+    fixed_sky_min:f64=1e20, sheltered_sky_max:f64=0.0
+    wood_spec:f64=0.0, stone_spec:f64=0.0, metal_spec:f64=0.0
+    wall_leak:f64=0.0, doorway_light:f64=0.0
+    max_blend_step:f64=0.0, crossing_delta:f64=0.0
+    indoor_samples:u64=0, largest_step:f64=0.0, step_tick:u64=0
+}
+
+// A separate short-range test emitter can reach through either the opening
+// or the facade. The normal walk's lamps are contained inside the room.
+priv fn transmission(scene:Room,x:f64) -> f64 {
+    let p=v(x,1.4,0.38)
+    let n=atelier.V{z:-1.0}
+    let m=finish(2)
+    let s=surface.sample(m,p,n,0.001)
+    let light=surface.Lamp{center:v(x,1.4,-0.9),intensity:v(2.0,1.1,0.5),radius_m:0.12,range_m:4.0}
+    let response=surface.shadowed_lamp(m,s,p,n,n,light,scene.walls,0.00001)
+    response.diffuse.add(response.specular).length()
+}
+
+pub fn measure(scene:Room) -> Report {
+    let report=Report{}
+    report.wall_leak=transmission(scene,1.82)
+    report.doorway_light=transmission(scene,0.0)
+    let point=v(-0.51,0.0,-1.72)
+    let previous=atelier.V{}
+    // Move the actual camera and compare the same world-space hits.
+    for tick in 0..97 {
+        let origin=camera(tick)
+        let current=compare(scene,point,surface.unit(origin.sub(point)),atelier.V{y:1.0},8,0.006,1.0,true).after
+        let change=current.sub(previous).length()
+        if tick>0 && change>report.largest_step {
+            report.largest_step=change
+            report.step_tick=tick
+        }
+        previous=current
+        let aim=surface.unit(v(0.0,1.31,-3.75).sub(origin))
+        let right=surface.unit(aim.cross(atelier.V{y:1.0}))
+        let up=right.cross(aim)
+        for i in 0..17 {
+            let row=aim.add(up.scale((i.to_f64()-8.0)/13.26))
+            for j in 0..17 {
+                let d=surface.unit(row.add(right.scale((j.to_f64()-8.0)/13.26)))
+                let h=trace(scene,origin,d)
+                if h.kind==0 || h.kind==7 { continue }
+                let p=origin.add(d.scale(h.t))
+                let eye=d.scale(-1.0)
+                let colors=compare(scene,p,eye,h.n,h.kind,h.t/400.0,1.0,true)
+                if p.z>=0.0 {
+                    report.exterior_samples=report.exterior_samples+1
+                    report.exterior_max=std.num.max(report.exterior_max,colors.after.sub(colors.before).length())
+                }
+                if p.z> -1.45 { continue }
+                let wood=h.kind==1 || h.kind==8
+                if !wood && h.kind!=2 && h.kind!=3 { continue }
+                report.indoor_samples=report.indoor_samples+1
+                let matte=compare(scene,p,eye,h.n,h.kind,h.t/400.0,1.0,false)
+                let peak=colors.after.sub(matte.after).length()
+                if wood { report.wood_spec=std.num.max(report.wood_spec,peak) }
+                if h.kind==2 { report.stone_spec=std.num.max(report.stone_spec,peak) }
+                if h.kind==3 { report.metal_spec=std.num.max(report.metal_spec,peak) }
+                let dark=compare(scene,p,eye,h.n,h.kind,h.t/400.0,0.0,true)
+                report.fixed_sky_min=std.num.min(report.fixed_sky_min,colors.before.sub(dark.before).length())
+                report.sheltered_sky_max=std.num.max(report.sheltered_sky_max,colors.after.sub(dark.after).length())
+            }
+        }
+    }
+    // Slide a constant reflection through the full blend at 1 cm intervals.
+    let a=v(0.14,1.1,3.7)
+    let b=v(0.2,0.1,0.05)
+    let prev=a
+    for i in 0..166 {
+        let now=surface.room_reflection(a,b,i.to_f64()*0.01-0.1,1.45)
+        report.max_blend_step=std.num.max(report.max_blend_step,now.sub(prev).length()/a.sub(b).length())
+        prev=now
+    }
+    // Straddle the plane by one millimetre while tracking one indoors point.
+    let one=surface.unit(v(0.2,1.6,0.001).sub(point))
+    let two=surface.unit(v(0.2,1.6,-0.001).sub(point))
+    let c1=compare(scene,point,one,atelier.V{y:1.0},8,0.006,1.0,true)
+    let c2=compare(scene,point,two,atelier.V{y:1.0},8,0.006,1.0,true)
+    report.crossing_delta=c1.after.sub(c2.after).length()
+    report.pass=report.exterior_samples>1000 && report.exterior_max==0.0 &&
+        report.indoor_samples>1000 && report.fixed_sky_min>0.001 && report.sheltered_sky_max==0.0 &&
+        report.largest_step<0.02 &&
+        report.wood_spec>0.001 && report.stone_spec>0.001 && report.metal_spec>0.01 &&
+        report.wall_leak==0.0 && report.doorway_light>0.01 &&
+        report.max_blend_step>0.0 && report.max_blend_step<0.011 && report.crossing_delta<0.001
+    report
+}
+
+test "the same nearby lamp reaches the open doorway and is blocked by masonry" {
+    let scene=room()
+    assert transmission(scene,0.0)>0.01
+    assert transmission(scene,1.82)==0.0
+    assert scene.types.len()==scene.walls.len()
+}
