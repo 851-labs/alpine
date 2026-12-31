@@ -81,6 +81,9 @@ pub fn bounded(tri:Triangle) -> Face {
 }
 priv fn separation(a:f64,b:f64) -> f64 { std.num.max(0.0,std.num.max(a,b)) }
 pub fn Face.lower_squared(a:Face,b:Face) -> f64 {
+    Bounds{low:a.low,high:a.high}.lower_squared(Bounds{low:b.low,high:b.high})
+}
+pub fn Bounds.lower_squared(a:Bounds,b:Bounds) -> f64 {
     let d=a.low.sub(b.high)
     let e=b.low.sub(a.high)
     let x=separation(d.x,e.x)

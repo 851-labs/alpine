@@ -47,7 +47,7 @@ priv fn camera(args:[str],angle:f64) -> Lens fails { Issue } {
 }
 
 pub fn execute(args:[str]) needs { std.sys.Fs, std.sys.Stdio } fails { Issue, std.sys.IoError, std.Malformed } {
-    need(args.len()>=2,"atelier compose OUT.json DIR... | preview SOURCE OUT.ppm TICK YAW [DISTANCE] | inspect SOURCE TICK | bake SOURCE OUT.json | film SOURCE COUNT | audit SOURCE COUNT | measure SOURCE COUNT")?
+    need(args.len()>=2,"atelier compose OUT.json DIR... | preview SOURCE OUT.ppm TICK YAW [DISTANCE] | inspect SOURCE TICK | bake SOURCE OUT.json | film SOURCE COUNT | audit SOURCE COUNT | measure SOURCE COUNT | section SOURCE COUNT PROBE AXIS OUT.ppm")?
     let op=args[0]
     let path=args[1]
     let a=if op=="compose" { assemble(args[2..])? }
@@ -65,6 +65,22 @@ pub fn execute(args:[str]) needs { std.sys.Fs, std.sys.Stdio } fails { Issue, st
         need(args.len()==3,"bake SOURCE OUT.json")?
         std.sys.write_text(args[2],std.json.encode(a))?
         return
+    }
+    if op=="section" {
+        need(args.len()==6,"section SOURCE COUNT PROBE AXIS OUT.ppm")?
+        let scan=a.measure(bind,number(args[2])?)?
+        for f in scan.results {
+            if f.name!=args[3] { continue }
+            let image=a.section(bind,f,args[4])?
+            let data=std.bytes.Bytes.new()
+            data.push_str("P6\n1280 512\n255\n")
+            data.push_bytes(image.rgb)
+            std.sys.Fs.write(args[5],data.into_vec())?
+            std.sys.Stdio.write_out(std.json.encode(f))?
+            std.sys.Stdio.write_out("\n")?
+            return
+        }
+        fail .Invalid("unknown probe: ${args[3]}")
     }
     if op=="measure" {
         need(args.len()==3,"measure SOURCE COUNT")?

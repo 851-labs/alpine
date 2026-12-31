@@ -15,6 +15,8 @@ def check(path):
     expected = (760, 680) if path.stem in ("orbit", "relay") else (960, 540)
     if path.stem in ("beacon", "piper"):
         expected = (720, 640)
+    if path.stem == "section":
+        expected = (1280, 512)
     if path.stem == "crosswind":
         expected = (800, 450)
     if (width, height) != expected:
@@ -39,7 +41,7 @@ def check(path):
 
 if __name__ == "__main__":
     failed = False
-    for name in sys.argv[1:] or ["docs/orbit.png", "docs/relay.png", "docs/tideway.png", "docs/skyferry.png", "docs/beacon.png", "docs/crosswind.png", "docs/piper.png"]:
+    for name in sys.argv[1:] or ["docs/orbit.png", "docs/relay.png", "docs/tideway.png", "docs/skyferry.png", "docs/beacon.png", "docs/crosswind.png", "docs/piper.png", "docs/section.png"]:
         try:
             check(Path(name))
         except (ValueError, OSError, subprocess.CalledProcessError) as error:

@@ -41,3 +41,15 @@ piper-still: $(piper)
 
 piper-capture: piper-still
 	bash -o pipefail -c '$(atelier) film $(piper) 97 9 8.25 | ffmpeg -nostdin -v error -threads 1 -f rawvideo -video_size 720x640 -pix_fmt rgb24 -framerate 24 -i - -an -c:v libx264 -crf 18 -threads 1 -preset fast -pix_fmt yuv420p -movflags +faststart -y $(piper_dir)/piper.mp4'
+
+.PHONY: piper-section
+piper-section: $(piper) $(piper_dir)/proof
+	@set -eu; scratch=$$(mktemp -d "$${TMPDIR:-/tmp}/sections.XXXXXXXX"); \
+	trap 'rm -rf -- "$$scratch"' EXIT; \
+	$(tail) "$$scratch/loose.json" 0.0; \
+	$(piper_dir)/proof fixture $(piper) "$$scratch/loose.json" "$$scratch/before.json"; \
+	for variant in before after; do \
+	    source=$(piper); if test "$$variant" = before; then source="$$scratch/before.json"; fi; \
+	    $(atelier) section "$$source" 97 inner.wall z "$$scratch/section.ppm"; \
+	    ffmpeg -v error -nostdin -threads 1 -i "$$scratch/section.ppm" -threads 1 -compression_level 9 -pix_fmt rgb24 -y "$(piper_dir)/$$variant.png"; \
+	done

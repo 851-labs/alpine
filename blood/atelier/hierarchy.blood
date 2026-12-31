@@ -1,0 +1,123 @@
+namespace atelier
+
+// Balanced tree of contiguous face ranges. No spatial reordering is needed
+// for coherent strips, and the source triangle IDs survive every refit.
+@derive(Copy)
+pub struct Cluster {
+    bounds:Bounds, start:u64, end:u64, left:u64=0, right:u64=0
+}
+
+priv fn branch(faces:[Face],mut nodes:Vec<Cluster>,start:u64,end:u64) -> u64 {
+    let node=Cluster{start,end,bounds:Bounds{low:faces[start].low,high:faces[start].high}}
+    if end-start<=4 {
+        for i in (start+1)..end {
+            node.bounds.extend(faces[i].low)
+            node.bounds.extend(faces[i].high)
+        }
+    } else {
+        let mid=start+(end-start)/2
+        node.left=branch(faces,mut nodes,start,mid)
+        node.right=branch(faces,mut nodes,mid,end)
+        node.bounds=nodes[node.left].bounds
+        node.bounds.extend(nodes[node.right].bounds.low)
+        node.bounds.extend(nodes[node.right].bounds.high)
+    }
+    let index=nodes.len()
+    nodes.push(node)
+    index
+}
+pub fn hierarchy(faces:[Face]) -> Vec<Cluster> {
+    assert faces.len()>0
+    let out=Vec.with_capacity<Cluster>(faces.len())
+    branch(faces,mut out,0,faces.len())
+    out
+}
+
+// Signed vertex projections on a face normal bound the nearest possible
+// separation of every point in the opposite triangle. Keep ties and leave
+// a margin for rounding, particularly for near-coplanar surfaces.
+priv fn outside(t:Triangle,b:Triangle,squared:f64) -> bool {
+    let n=t.b.sub(t.a).cross(t.c.sub(t.a))
+    let x=b.a.sub(t.a).dot(n)
+    let y=b.b.sub(t.a).dot(n)
+    let z=b.c.sub(t.a).dot(n)
+    let low=std.num.min(x,std.num.min(y,z))
+    let high=std.num.max(x,std.num.max(y,z))
+    let lower=std.num.max(low,-high)
+    lower>0.0 && lower*lower>(squared*1.000000001+1e-20)*n.dot(n)
+}
+
+priv struct Match { pair:Witness, i:u64=0, j:u64=0 }
+priv fn visit(a:[Face],ta:[Cluster],x:u64,b:[Face],tb:[Cluster],y:u64,mut best:Match) {
+    let left=ta[x]
+    let right=tb[y]
+    let limit=best.pair.squared
+    // Visit both sides on equal bounds. Ties go to the earliest authored
+    // pair, even if a later face happened to be closer to the root.
+    if left.bounds.lower_squared(right.bounds)>limit { return }
+    if limit==0.0 && (left.start>best.i || (left.start==best.i && right.start>=best.j)) { return }
+    let n=left.end-left.start
+    let m=right.end-right.start
+    if n<=4 && m<=4 {
+        for i in left.start..left.end {
+            for j in right.start..right.end {
+                if a[i].lower_squared(b[j])>best.pair.squared { continue }
+                if outside(a[i].tri,b[j].tri,best.pair.squared) ||
+                    outside(b[j].tri,a[i].tri,best.pair.squared) { continue }
+                let w=distance(a[i].tri,b[j].tri)
+                if w.squared<best.pair.squared ||
+                   (w.squared==best.pair.squared && (i<best.i || (i==best.i && j<best.j))) {
+                    best=Match{pair:w,i,j}
+                }
+            }
+        }
+        return
+    }
+    if n>=m {
+        let l=left.left
+        let r=left.right
+        let flip=ta[l].bounds.lower_squared(right.bounds)>ta[r].bounds.lower_squared(right.bounds)
+        visit(a,ta,if flip { r } else { l },b,tb,y,mut best)
+        visit(a,ta,if flip { l } else { r },b,tb,y,mut best)
+    } else {
+        let l=right.left
+        let r=right.right
+        let flip=tb[l].bounds.lower_squared(left.bounds)>tb[r].bounds.lower_squared(left.bounds)
+        visit(a,ta,x,b,tb,if flip { r } else { l },mut best)
+        visit(a,ta,x,b,tb,if flip { l } else { r },mut best)
+    }
+}
+pub fn nearest(a:[Face],ta:[Cluster],b:[Face],tb:[Cluster]) -> Reading {
+    let best=Match{pair:distance(a[0].tri,b[0].tri)}
+    visit(a,ta,ta.len()-1,b,tb,tb.len()-1,mut best)
+    Reading{value:best.pair.squared.sqrt(),element:best.i,partner:best.j,point:best.pair.left,near:best.pair.right}
+}
+
+test "hierarchy agrees with exhaustive triangle comparisons including equal minima" {
+    for seed in 0..16 {
+        let a:Vec<Face> = []
+        let b:Vec<Face> = []
+        for i in 0..27 {
+            let p=v((i*37%53).to_f64(),(i*11%9).to_f64(),(i*5%7).to_f64())
+            let q=p.add(v((seed%6).to_f64()-1.0,0.4,(seed%3).to_f64()))
+            a.push(bounded(Triangle{a:p,b:p.add(V{x:1.0}),c:p.add(V{y:1.0}),color:V{}}))
+            if i%4!=0 { b.push(bounded(Triangle{a:q,b:q.add(V{z:2.0}),c:q.add(V{y:1.0}),color:V{}})) }
+        }
+        let actual=nearest(a,hierarchy(a),b,hierarchy(b))
+        let best=distance(a[0].tri,b[0].tri)
+        let x:u64=0
+        let y:u64=0
+        for i in 0..a.len() {
+            for j in 0..b.len() {
+                let w=distance(a[i].tri,b[j].tri)
+                if w.squared<best.squared {
+                    best=w
+                    x=i
+                    y=j
+                }
+            }
+        }
+        assert actual.value==best.squared.sqrt() && actual.element==x && actual.partner==y
+        assert actual.point.sub(best.left).length()==0.0 && actual.near.sub(best.right).length()==0.0
+    }
+}

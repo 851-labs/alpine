@@ -33,7 +33,7 @@ priv fn reject_bad_weights(source:atelier.Asset) fails { atelier.Issue } {
 
 // Reconstruct the initial animation in memory. This used an unsupported tail
 // inside the loop, and curled the white tip straight through the skull.
-priv fn regress(source:atelier.Asset,loose:atelier.Asset) -> atelier.Scan fails { atelier.Issue } {
+priv fn original_rig(source:atelier.Asset,loose:atelier.Asset) -> atelier.Asset fails { atelier.Issue } {
     let a=source.clone()
     for m in loose.meshes {
         let i=a.mesh_index(m.name)?
@@ -44,6 +44,11 @@ priv fn regress(source:atelier.Asset,loose:atelier.Asset) -> atelier.Scan fails 
         if a.tracks[i].joint=="tail.1" { a.tracks[i].keys[2].turn=atelier.V{z:21.0} }
     }
     a.validate()?
+    a
+}
+
+priv fn regress(source:atelier.Asset,loose:atelier.Asset) -> atelier.Scan fails { atelier.Issue } {
+    let a=original_rig(source,loose)?
     let old=a.measure(a.pose(0,true)?,97)?
     let band=metric(old,"inner.wall")?
     let head=metric(old,"cheek.clearance")?
@@ -161,6 +166,11 @@ priv fn bench(args:[str]) -> Benchmark needs { std.sys.Process,std.sys.Fs }
 pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
     provide { std.sys.Host } {
         let args=std.os.args()
+        if args.len()==4 && args[0]=="fixture" {
+            let a=original_rig(atelier.asset_part(args[1])?,atelier.asset_part(args[2])?)?
+            std.sys.write_text(args[3],std.json.encode(a))?
+            return
+        }
         assert args.len()==5
         let result=bench(args) catch {
             atelier.Issue.Invalid {reason} => {

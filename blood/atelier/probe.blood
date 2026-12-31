@@ -42,7 +42,7 @@ pub fn Asset.validate_probe(a:Asset,p:Probe) fails { Issue } {
     if p.kind=="step" { need(p.last>p.first,"step needs two frames: ${p.name}")? }
 }
 
-priv struct Shape { points:Vec<V> = [], faces:Vec<Face> = [] }
+priv struct Shape { points:Vec<V> = [], faces:Vec<Face> = [], nodes:Vec<Cluster> = [] }
 priv struct Job { mesh:u64, other:u64 }
 priv struct Plan { used:bool=false, surface:bool=false, binding:Binding=Binding{} }
 
@@ -65,27 +65,11 @@ priv fn Asset.sample_mesh(a:Asset,i:u64,plan:Plan,bind:[Pose],frame:[Pose]) -> S
         a.emit_mesh(m,bind,frame,mut tris)?
         for t in tris { result.faces.push(bounded(t)) }
     }
-    if plan.surface { need(result.faces.len()>0,"empty surface: ${m.name}")? }
-    result
-}
-
-priv fn nearest(a:[Face],b:[Face]) -> Reading {
-    let best=distance(a[0].tri,b[0].tri)
-    let left:u64=0
-    let right:u64=0
-    for i in 0..a.len() {
-        if best.squared==0.0 { break }
-        for j in 0..b.len() {
-            if a[i].lower_squared(b[j])>=best.squared { continue }
-            let w=distance(a[i].tri,b[j].tri)
-            if w.squared<best.squared {
-                best=w
-                left=i
-                right=j
-            }
-        }
+    if plan.surface {
+        need(result.faces.len()>0,"empty surface: ${m.name}")?
+        result.nodes=hierarchy(result.faces)
     }
-    Reading{value:best.squared.sqrt(),element:left,partner:right,point:best.left,near:best.right}
+    result
 }
 
 priv fn offsets(a:[V],b:[V],start:u64,other:u64,count:u64) -> Reading {
@@ -159,7 +143,8 @@ pub fn Asset.measure(a:Asset,bind:[Pose],count:u64) -> Scan fails { Issue } {
             if tick<p.first || tick>p.last || (p.kind=="step" && tick==p.first) { continue }
             let j=jobs[i]
             let points=current[j.mesh].points
-            let r=if p.surface() { nearest(current[j.mesh].faces,current[j.other].faces) }
+            let r=if p.surface() { nearest(current[j.mesh].faces,current[j.mesh].nodes,
+                current[j.other].faces,current[j.other].nodes) }
                 else if p.kind=="step" { offsets(points,previous[j.mesh].points,0,0,points.len()) }
                 else if p.kind=="seam" { offsets(points,current[j.other].points,p.start,p.other_start,p.length) }
                 else { deformation(a.meshes[j.mesh],points,p.kind=="area") }

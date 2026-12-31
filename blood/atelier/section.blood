@@ -1,0 +1,153 @@
+namespace atelier
+
+@derive(Copy)
+priv struct Segment { a:V,b:V }
+@derive(Copy)
+priv struct Plane { center:V,normal:V,x:V,y:V }
+priv fn unit(p:V) -> V { p.scale(1.0/p.length()) }
+
+// The requested axis is a preferred view direction. Orthogonalize it to
+// the measured segment so both witnesses lie exactly in the section plane.
+priv fn plane(r:Reading,axis:V) -> Plane {
+    let n=axis
+    if r.value>1e-12 {
+        let gap=unit(r.near.sub(r.point))
+        if gap.cross(n).length()<1e-6 { n=if gap.x.abs()<0.9 { V{x:1.0} } else { V{y:1.0} } }
+        n=unit(n.sub(gap.scale(n.dot(gap))))
+    }
+    let up=if n.y.abs()<0.99 { V{y:1.0} } else { V{z:1.0} }
+    let x=unit(up.cross(n))
+    Plane{center:r.point.mix(r.near,0.5),normal:n,x,y:n.cross(x)}
+}
+priv fn Plane.local(p:Plane,a:V) -> V {
+    let d=a.sub(p.center)
+    v(p.x.dot(d),p.y.dot(d),p.normal.dot(d))
+}
+priv fn Plane.cut(p:Plane,tris:[Triangle]) -> Vec<Segment> {
+    let lines:Vec<Segment> = []
+    for tri in tris {
+        let t=[p.local(tri.a),p.local(tri.b),p.local(tri.c)]
+        let hits:Vec<V> = []
+        for i in 0..3 {
+            let a=t[i]
+            let b=t[(i+1)%3]
+            if a.z.abs()<1e-10 { hits.push(a) }
+            else if b.z.abs()>=1e-10 && ((a.z>0.0)!=(b.z>0.0)) {
+                hits.push(a.mix(b,a.z/(a.z-b.z)))
+            }
+        }
+        if hits.len()==2 { lines.push(Segment{a:hits[0],b:hits[1]}) }
+        if hits.len()==3 {
+            for i in 0..3 { lines.push(Segment{a:hits[i],b:hits[(i+1)%3]}) }
+        }
+    }
+    lines
+}
+
+priv fn screen(p:V,center:V,k:f64) -> V {
+    v(192.0+(p.x-center.x)*k,202.0-(p.y-center.y)*k,0.0)
+}
+priv fn Viewport.contours(s:Viewport,mut buf:Buffer,lines:[Segment],center:V,k:f64,color:V) {
+    for l in lines {
+        s.line(mut buf,screen(l.a,center,k),screen(l.b,center,k),1.6,color)
+    }
+}
+
+priv fn mm(value:f64) -> str {
+    let n=std.num.clamp(value*100000.0+0.5,0.0,1e15).to_u64()
+    "${n/100}.${(n/10)%10}${n%10} MM"
+}
+
+pub fn Asset.section(a:Asset,bind:[Pose],f:Finding,axis:str) -> Buffer fails { Issue } {
+    need(f.kind=="clearance" || f.kind=="contact","section requires a surface probe")?
+    let frame=a.pose(f.tick,false)?
+    let cam=lens(12.0)
+    cam.width=512
+    cam.height=512
+    cam.focal=1150.0
+    let pose=render(cam,a.triangles(bind,frame)?)
+    let buf=Buffer{rgb:Vec.filled<u8>(1280*512*3,0),depth:Vec.filled<f64>(1280*512,0.0)}
+    for y in 0..512 {
+        for x in 0..512 {
+            for c in 0..3 { buf.rgb[(y*1280+x)*3+c]=pose.rgb[(y*512+x)*3+c] }
+        }
+        for x in 512..1280 {
+            let i=(y*1280+x)*3
+            let d:u8=if x==512 || x==896 { 36 } else if x%32==0 || y%32==0 { 8 } else { 0 }
+            buf.rgb[i]=10+d
+            buf.rgb[i+1]=20+d
+            buf.rgb[i+2]=36+d
+        }
+    }
+    let first:Vec<Triangle> = []
+    let second:Vec<Triangle> = []
+    a.emit_mesh(a.meshes[a.mesh_index(f.mesh)?],bind,frame,mut first)?
+    a.emit_mesh(a.meshes[a.mesh_index(f.other)?],bind,frame,mut second)?
+    let r=f.worst
+    let normal=if axis=="x" { V{x:1.0} } else if axis=="y" { V{y:1.0} }
+        else if axis=="z" { V{z:1.0} } else { frame[a.bone(axis)?].x }
+    let p=plane(r,normal)
+    let left=p.cut(first)
+    let right=p.cut(second)
+    let bounds=Bounds{low:V{},high:V{}}
+    for s in left {
+        bounds.extend(s.a)
+        bounds.extend(s.b)
+    }
+    for s in right {
+        bounds.extend(s.a)
+        bounds.extend(s.b)
+    }
+    let diff=bounds.high.sub(bounds.low)
+    let span=std.num.max(0.0001,std.num.max(diff.x,diff.y))
+    let overview=330.0/span
+    let zoom=std.num.min(overview*14.0,140.0/std.num.max(1e-10,r.value))
+    let pale=v(224.0,239.0,255.0)
+    let mint=v(83.0,244.0,222.0)
+    let orange=v(255.0,155.0,76.0)
+    let mark=if f.pass { pale } else { v(255.0,69.0,104.0) }
+    let view=Viewport{stride:1280,x:0,y:0,width:512,height:512}
+    view.label(mut buf,20,20,2,"POSE ${f.tick}",pale)
+    let pin=cam.project(p.center)
+    if pin.z>0.0 {
+        view.line(mut buf,pin,pin,7.0,v(12.0,21.0,43.0))
+        view.line(mut buf,pin,pin,4.0,mark)
+    }
+    for i in 0..2 {
+        let s=Viewport{stride:1280,x:512+i*384,y:0,width:384,height:512}
+        let plot=Viewport{stride:s.stride,x:s.x,y:54,width:s.width,height:404}
+        let center=if i==0 { bounds.low.mix(bounds.high,0.5) } else { V{} }
+        let k=if i==0 { overview } else { zoom }
+        plot.contours(mut buf,left,center,k,orange)
+        plot.contours(mut buf,right,center,k,mint)
+        let from=screen(p.local(r.point),center,k)
+        let to=screen(p.local(r.near),center,k)
+        plot.line(mut buf,from,to,1.2,mark)
+        for point in [from,to] {
+            plot.line(mut buf,point,point,5.0,v(10.0,20.0,36.0))
+            plot.line(mut buf,point,point,3.3,mark)
+        }
+        let label=if i==0 { "SECTION" } else { "GAP  ${mm(r.value)}" }
+        s.label(mut buf,20,20,2,label,mark)
+        if i==0 {
+            s.label(mut buf,308,20,2,if f.pass { "PASS" } else { "FAIL" },if f.pass { mint } else { mark })
+        }
+        s.line(mut buf,v(20.0,483.0,0.0),v(84.0,483.0,0.0),1.0,pale)
+        for x in [20.0f64,84.0] {
+            s.line(mut buf,v(x,479.0,0.0),v(x,487.0,0.0),1.0,pale)
+        }
+        s.label(mut buf,96,477,2,mm(64.0/k),pale)
+    }
+    buf
+}
+
+test "section plane contains both witnesses even when the view is along their separation" {
+    let r=Reading{value:1.0,element:0,point:V{x:1.0},near:V{x:2.0}}
+    let p=plane(r,V{x:1.0})
+    assert p.local(r.point).z.abs()<1e-9
+    assert p.local(r.near).z.abs()<1e-9
+    let tris=[Triangle{a:v(1.0,-1.0,-1.0),b:v(1.0,1.0,-1.0),c:v(1.0,1.0,1.0),color:V{}}]
+    let lines=p.cut(tris)
+    assert lines.len()==1
+    assert lines[0].a.sub(lines[0].b).length()>0.99
+}

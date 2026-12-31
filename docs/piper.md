@@ -54,3 +54,18 @@ Declare a named `probes` array in an independently owned part. See [all eight ch
 `measure SOURCE COUNT` reports every check as JSON, including sample count, pass flag, worst tick, zero-based elements and world points. Violations exit nonzero after emitting the report. `audit` enforces probes in addition to the original bounds tests. For a probe-only part use `measure` to inspect the numerical results. Run checks explicitly after composition and before distributing data. A preview can render a failing pose.
 
 The [distance code](../blood/atelier/distance.blood) tests edge crossings, vertex-to-face and edge-to-edge distances. Triangle bounds only prune candidates. A zero separation can mean touch or crossing. The metric is unsigned, so a closed object fully contained inside another can have a positive gap. Tests sample integer ticks, cannot rule out between-tick collisions and do not detect arbitrary self-intersections. Area is unsigned. A reflected face with unchanged area needs a separate orientation test. Surface probes accept primitives or indexed meshes. Motion and seam probes require indexed meshes with stable vertex order.
+
+## Inspect the worst gap
+
+```sh
+make piper-section
+build/atelier/atelier section build/piper/piper.json 97 inner.wall z build/piper/section.ppm
+```
+
+The Make target captures both the original intersection and the corrected fit as `before.png` and `after.png` in the Piper build folder. The CLI writes the selected finding to stdout and renders the worst pose, a cross section through the two closest points, and an enlargement. The orange trace is the first mesh. Mint is the second. The calibrated scale bars and gap readout assume one unit is a meter. Only triangles in the named pair contribute to the section. The white material at the tip, for example, belongs to another mesh.
+
+![The smallest gap between the tail and the inner wall of the band](section.png)
+
+Use `section SOURCE COUNT PROBE AXIS FILE.ppm` with a clearance or contact probe. The preferred view direction is world `x`, `y`, `z` or the local X axis of a named joint. The plane rotates as needed to contain the measurement. Coplanar triangles show their edges. The pose view uses the sample camera, while both section views fit their contents independently. Rendering a failed probe succeeds so that a reviewer can see the issue. Use `measure` as the pass/fail gate.
+
+The distance search groups contiguous triangle ranges into a balanced tree and prunes using box and plane separation bounds. It visits equal bounds and breaks ties by the earliest source triangle pair. Tests compare the hierarchy against exhaustive enumeration. Grouping spatially related faces together improves pruning. Arbitrary triangle order is legal.

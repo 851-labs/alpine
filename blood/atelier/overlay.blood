@@ -1,0 +1,99 @@
+namespace atelier
+
+// A clipped RGB viewport for headless diagnostics and game overlays.
+// Coordinates are local to the viewport. Depth is intentionally untouched.
+@derive(Copy)
+pub struct Viewport { stride:u64, x:u64, y:u64, width:u64, height:u64 }
+
+pub fn Viewport.pixel(s:Viewport,mut buf:Buffer,x:u64,y:u64,color:V) {
+    if x>=s.width || y>=s.height { return }
+    let index=((s.y+y)*s.stride+s.x+x)*3
+    buf.rgb[index]=std.num.clamp(color.x,0.0,255.0).to_u8()
+    buf.rgb[index+1]=std.num.clamp(color.y,0.0,255.0).to_u8()
+    buf.rgb[index+2]=std.num.clamp(color.z,0.0,255.0).to_u8()
+}
+
+// Rasterize a screen-space capsule with a one-pixel antialiasing fringe.
+pub fn Viewport.line(s:Viewport,mut buf:Buffer,a:V,b:V,r:f64,color:V) {
+    let d=v(b.x-a.x,b.y-a.y,0.0)
+    let denom=std.num.max(1e-20,d.dot(d))
+    let w=s.width.to_f64()
+    let h=s.height.to_f64()
+    let x0=std.num.clamp(std.num.min(a.x,b.x)-r-1.0,0.0,w).to_u64()
+    let x1=std.num.clamp(std.num.max(a.x,b.x)+r+2.0,0.0,w).to_u64()
+    let y0=std.num.clamp(std.num.min(a.y,b.y)-r-1.0,0.0,h).to_u64()
+    let y1=std.num.clamp(std.num.max(a.y,b.y)+r+2.0,0.0,h).to_u64()
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p=v(x.to_f64()-a.x,y.to_f64()-a.y,0.0)
+            let t=std.num.clamp(p.dot(d)/denom,0.0,1.0)
+            let coverage=std.num.clamp(r+0.5-p.sub(d.scale(t)).length(),0.0,1.0)
+            if coverage==0.0 { continue }
+            let i=((y+s.y)*s.stride+s.x+x)*3
+            let bg=v(buf.rgb[i].to_f64(),buf.rgb[i+1].to_f64(),buf.rgb[i+2].to_f64())
+            s.pixel(mut buf,x,y,bg.mix(color,coverage))
+        }
+    }
+}
+
+// Compact 5 by 7 uppercase diagnostic alphabet.
+priv fn glyph(c:u8) -> [u8;7] {
+    match c {
+        48 => [14,17,19,21,25,17,14]
+        49 => [4,12,4,4,4,4,14]
+        50 => [14,17,1,2,4,8,31]
+        51 => [30,1,1,14,1,1,30]
+        52 => [2,6,10,18,31,2,2]
+        53 => [31,16,16,30,1,1,30]
+        54 => [6,8,16,30,17,17,14]
+        55 => [31,1,2,4,8,8,8]
+        56 => [14,17,17,14,17,17,14]
+        57 => [14,17,17,15,1,2,12]
+        46 => [0,0,0,0,0,6,6]
+        45 => [0,0,0,31,0,0,0]
+        65 => [14,17,17,31,17,17,17]
+        66 => [30,17,17,30,17,17,30]
+        67 => [15,16,16,16,16,16,15]
+        68 => [30,17,17,17,17,17,30]
+        69 => [31,16,16,30,16,16,31]
+        70 => [31,16,16,30,16,16,16]
+        71 => [15,16,16,23,17,17,15]
+        72 => [17,17,17,31,17,17,17]
+        73 => [14,4,4,4,4,4,14]
+        74 => [7,2,2,2,2,18,12]
+        75 => [17,18,20,24,20,18,17]
+        76 => [16,16,16,16,16,16,31]
+        77 => [17,27,21,21,17,17,17]
+        78 => [17,25,21,21,19,17,17]
+        79 => [14,17,17,17,17,17,14]
+        80 => [30,17,17,30,16,16,16]
+        81 => [14,17,17,17,21,18,13]
+        82 => [30,17,17,30,20,18,17]
+        83 => [15,16,16,14,1,1,30]
+        84 => [31,4,4,4,4,4,4]
+        85 => [17,17,17,17,17,17,14]
+        86 => [17,17,17,17,17,10,4]
+        87 => [17,17,17,21,21,21,10]
+        88 => [17,17,10,4,10,17,17]
+        89 => [17,17,10,4,4,4,4]
+        90 => [31,1,2,4,8,16,31]
+        _ => [0,0,0,0,0,0,0]
+    }
+}
+
+pub fn Viewport.label(s:Viewport,mut buf:Buffer,x:u64,y:u64,size:u64,text:str,color:V) {
+    let powers=[16u8,8,4,2,1]
+    for k in 0..text.len() {
+        let rows=glyph(text.byte(k))
+        for j in 0..7 {
+            for i in 0..5 {
+                if rows[j]/powers[i]%2==0 { continue }
+                for u in 0..size {
+                    for w in 0..size {
+                        s.pixel(mut buf,x+(k*6+i)*size+u,y+j*size+w,color)
+                    }
+                }
+            }
+        }
+    }
+}
