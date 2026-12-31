@@ -1,0 +1,28 @@
+namespace atelier
+
+// Make tick editable without restarting smoothstep across any unsampled ticks.
+pub fn Track.insert_sampled_key(track:Track,tick:u64,max_new_keys:u64) -> Track fails { Issue } {
+    track.validate_keys("asset")?
+    for i in 0..track.keys.len() {
+        let right=track.keys[i]
+        if right.tick==tick {
+            fail .Invalid("track ${track.joint} already has key $i at tick $tick")
+        }
+        if right.tick<tick { continue }
+        if i==0 { break }
+
+        let left=track.keys[i-1]
+        let count=right.tick-left.tick-1
+        need(count<=max_new_keys,"track ${track.joint} tick $tick needs $count new keys, limit $max_new_keys")?
+
+        // Sampling just this pair avoids scanning the entire prefix per tick.
+        let span=Track{joint:track.joint.clone(),keys:[left,right]}
+        let keys:Vec<Key> = []
+        for j in 0..i { keys.push(track.keys[j]) }
+        let first=left.tick+1
+        for t in first..right.tick { keys.push(span.sample(t)) }
+        for j in i..track.keys.len() { keys.push(track.keys[j]) }
+        return Track{joint:track.joint.clone(),keys:move keys}
+    }
+    fail .Invalid("track ${track.joint} tick $tick is outside the keyed range")
+}

@@ -1,5 +1,8 @@
 # Animation track keys
 
+For a single-frame correction between existing keys, [make a sampled tick
+editable](key-edit.md) without changing playback at other ticks.
+
 Each joint track needs at least one key. Ticks must increase strictly in
 array order. The first tick may be later than zero. A single key holds
 its pose for the whole animation.
