@@ -1,0 +1,77 @@
+namespace atelier
+
+// Unnormalized rays have a forward component of one. The corner is at
+// the viewport edge, letting a shader use pixel centers or subpixel taps.
+@derive(Copy)
+pub struct RayGrid { eye:V, corner:V, dx:V, dy:V }
+
+pub fn Lens.rays(cam:Lens) -> RayGrid fails { Issue } {
+    need(cam.width>0 && cam.height>0 && cam.width<=16384 && cam.height<=16384 &&
+         cam.focal>0.0 && cam.focal<=1e15 && 1.0/cam.focal<=1e18,
+         "invalid ray grid dimensions or focal length")?
+    if cam.frame is .Some(frame) {
+        let dx=frame.x.scale(1.0/cam.focal)
+        let dy=frame.y.scale(-1.0/cam.focal)
+        let corner=frame.z.sub(dx.scale(cam.width.to_f64()*0.5)).sub(dy.scale(cam.height.to_f64()*0.5))
+        return RayGrid{eye:frame.p,corner,dx,dy}
+    }
+    fail .Invalid("ray grid needs a perspective camera")
+}
+
+pub fn RayGrid.ray(grid:RayGrid,x:f64,y:f64) -> V {
+    grid.corner.add(grid.dx.scale(x)).add(grid.dy.scale(y))
+}
+
+@derive(Copy)
+pub struct SkyStop { altitude:f64, rgb:V }
+
+priv fn sky_rgb(stops:[SkyStop],altitude:f64) -> V {
+    if altitude<=stops[0].altitude { return stops[0].rgb }
+    for i in 1..stops.len() {
+        let high=stops[i]
+        if altitude<=high.altitude {
+            let low=stops[i-1]
+            return low.rgb.mix(high.rgb,(altitude-low.altitude)/(high.altitude-low.altitude))
+        }
+    }
+    stops[stops.len()-1].rgb
+}
+
+priv fn sky_byte(x:f64) -> u8 { std.num.clamp(x+0.5,0.0,255.0).to_u8() }
+
+// Altitude is the sine of the elevation above the world's horizon.
+// Keep opaque geometry and its depth intact, even on a second sky pass.
+pub fn Buffer.paint_sky(mut buf:Buffer,cam:Lens,up:V,stops:[SkyStop],falloff:f64) fails { Issue } {
+    let grid=cam.rays()?
+    let n=cam.width*cam.height
+    need(buf.rgb.len()==3*n && buf.depth.len()==n,"sky buffer size differs from camera")?
+    need(up.length()>=1e-12 && up.length()<=1e12,"invalid sky up direction")?
+    need(falloff>=0.0 && falloff<=1.0,"sky falloff must be in [0,1]")?
+    need(stops.len()>0,"expected at least one sky stop")?
+    let previous= -2.0
+    for i in 0..stops.len() {
+        let stop=stops[i]
+        let c=stop.rgb
+        need(stop.altitude>= -1.0 && stop.altitude<=1.0 && stop.altitude>previous,
+             "sky stop $i needs an increasing altitude in [-1,1]")?
+        need(c.x>=0.0 && c.x<=255.0 && c.y>=0.0 && c.y<=255.0 && c.z>=0.0 && c.z<=255.0,
+             "sky stop $i needs RGB channels in [0,255]")?
+        previous=stop.altitude
+    }
+    let axis=up.scale(1.0/up.length())
+    for y in 0..cam.height {
+        let row=grid.ray(0.5,y.to_f64()+0.5)
+        for x in 0..cam.width {
+            let i=y*cam.width+x
+            if buf.depth[i]==0.0 {
+                let ray=row.add(grid.dx.scale(x.to_f64()))
+                let r2=ray.dot(ray)
+                let color=sky_rgb(stops,ray.dot(axis)/r2.sqrt())
+                let fade=std.num.clamp(1.0-falloff*(r2-1.0),0.0,1.0)
+                buf.rgb[3*i]=sky_byte(color.x*fade)
+                buf.rgb[3*i+1]=sky_byte(color.y*fade)
+                buf.rgb[3*i+2]=sky_byte(color.z*fade)
+            }
+        }
+    }
+}

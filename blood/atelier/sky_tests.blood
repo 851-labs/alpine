@@ -1,0 +1,60 @@
+namespace atelier
+
+test "pixel centers round trip through a moving reflected camera and reciprocal depth" {
+    let pose=Pose{p:v(12.0,4.0,-7.0),x:v(0.0,-1.0,0.0),y:v(0.0,0.0,1.0),z:v(1.0,0.0,0.0)}
+    let cam=perspective(pose,320,181,84.0,0.5)?
+    let grid=cam.rays()?
+    for p in [v(0.5,0.5,0.25),v(160.0,90.5,1.0),v(319.5,180.5,0.02)] {
+        let world=grid.eye.add(grid.ray(p.x,p.y).scale(1.0/p.z))
+        assert cam.project(world).sub(p).length()<1e-8
+    }
+    assert grid.ray(160.0,90.5).sub(pose.z).length()<1e-12
+    let preview=try {
+        let rays=lens(45.0).rays()?
+        rays.eye.x>1e9
+    } catch { _ => true }
+    assert preview
+}
+
+test "a world horizon rolls with the camera and ignores translation" {
+    let stops=[SkyStop{altitude:-0.5,rgb:V{x:200.0}},SkyStop{altitude:0.5,rgb:V{z:100.0}}]
+    let up=v(0.0,4.0,0.0)
+    let cam=perspective(identity(),3,3,90.0,0.1)?
+    let buf=canvas(cam)
+    buf.paint_sky(cam,up,stops,0.0)?
+    assert buf.rgb[5]==100 && buf.rgb[21]==200
+    assert buf.rgb[12]==100 && buf.rgb[14]==50
+    let rolled=Pose{p:v(2.0,5.0,7.0),x:v(0.0,1.0,0.0),y:v(-1.0,0.0,0.0),z:v(0.0,0.0,1.0)}
+    let other=perspective(rolled,3,3,90.0,0.1)?
+    buf.paint_sky(other,up,stops,0.0)?
+    assert buf.rgb[9]==200 && buf.rgb[17]==100
+    assert buf.rgb[3]==100 && buf.rgb[5]==50
+}
+
+test "falloff shades empty pixels and leaves surface samples and depth alone" {
+    let cam=perspective(identity(),3,3,90.0,0.1)?
+    let buf=canvas(cam)
+    buf.depth[0]=0.2
+    buf.rgb[0]=19
+    buf.paint_sky(cam,V{z:1.0},[SkyStop{altitude:0.0,rgb:V{x:90.0}}],0.5)?
+    assert buf.depth[0]==0.2 && buf.rgb[0]==19
+    assert buf.rgb[12]==90 && buf.rgb[15]==70 && buf.rgb[24]==50
+    assert buf.depth[8]==0.0
+}
+
+test "invalid sky inputs leave the last good picture intact" {
+    let cam=perspective(identity(),3,3,90.0,0.1)?
+    let buf=canvas(cam)
+    let a=SkyStop{altitude:0.0,rgb:V{x:132.0}}
+    let up=V{y:1.0}
+    buf.paint_sky(cam,up,[a],0.0)?
+    let bad=SkyStop{altitude:0.5,rgb:V{x:256.0}}
+    let duplicate=try { buf.paint_sky(cam,up,[a,a],0.0)?; false } catch { _ => true }
+    let range=try { buf.paint_sky(cam,up,[a,bad],0.0)?; false } catch { _ => true }
+    let axis=try { buf.paint_sky(cam,V{},[a],0.0)?; false } catch { _ => true }
+    let falloff=try { buf.paint_sky(cam,up,[a],1.1)?; false } catch { _ => true }
+    let small=perspective(identity(),2,2,60.0,0.1)?
+    let size=try { buf.paint_sky(small,up,[a],0.0)?; false } catch { _ => true }
+    assert duplicate && range && axis && falloff && size
+    assert buf.rgb[0]==132 && buf.rgb[24]==132
+}

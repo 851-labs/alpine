@@ -26,13 +26,47 @@ Here `p` is (120, 25, 0.25). Screen Y runs downward. Pixel centers have a
 half-pixel offset. A positive Z is reciprocal forward distance, including for
 points outside the viewport. Zero means the point failed the near test.
 `pixels.draw(cam,triangle)` clips triangles that cross the near plane.
-For pixel (x,y) with depth d > 0, recover the world sample with
+For pixel (x,y) with depth d > 0, recover the world sample with the
+same projection. Build the ray grid once per perspective camera.
 
 ```blood
-let u=(x.to_f64()+0.5-cam.width.to_f64()*0.5)/cam.focal
-let v=(cam.height.to_f64()*0.5-y.to_f64()-0.5)/cam.focal
-let point=frame.point(atelier.v(u/d,v/d,1.0/d))
+let grid=cam.rays()?
+let ray=grid.ray(x.to_f64()+0.5,y.to_f64()+0.5)
+let point=grid.eye.add(ray.scale(1.0/d))
 ```
+
+The grid stores the eye and three world vectors. The top left **edge**
+uses `corner`. Each pixel adds `dx` to the right or `dy` down. Send these
+vectors to a fullscreen shader or sample fractional coordinates directly.
+Rays have unit forward depth. Normalize only when you need a direction
+or a distance along the ray. Turntable previews have no perspective grid.
+
+## A horizon that follows the world
+
+Use the world's up direction and a few color stops. This example puts
+a warm horizon between a blue sky and a dark sea in a Z-up world.
+
+```blood
+let stops=[
+    atelier.SkyStop{altitude:-0.4,rgb:atelier.v(28.0,53.0,89.0)},
+    atelier.SkyStop{altitude:0.0,rgb:atelier.v(255.0,202.0,163.0)},
+    atelier.SkyStop{altitude:0.6,rgb:atelier.v(88.0,154.0,227.0)}
+]
+pixels.paint_sky(cam,atelier.V{z:1.0},stops,0.12)?
+```
+
+Altitude is the sine of elevation, from −1 straight down to +1 overhead.
+Supply at least one stop in strictly increasing order. The renderer blends
+RGB values in the 0–255 display range and holds the outer colors beyond
+the stops. Translation leaves the horizon in place. Pitch and roll move it.
+The last argument controls edge darkening. Set it to zero for uniform
+brightness. For falloff in [0,1] and radius r measured from the optical
+axis in focal lengths, the multiplier is `max(0, 1 - falloff * r²)`.
+
+Only empty depth samples receive a background. Draw it before the HUD.
+The gradient leaves depth untouched and rejects invalid input before
+writing any pixels. The ordinary `canvas` background stays available.
+Run `make atelier-test` for the projection and sky checks.
 
 ## Casting a directional shadow
 
