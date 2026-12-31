@@ -31,7 +31,7 @@ struct Light {
 };
 } // namespace runner_light_ref
 
-// Queue three copies of one pose. Only the two section lists may differ.
+// Queue four copies of one pose. Only the two section lists may differ.
 // Reading in reverse submission order also checks per-slot ownership.
 static void check_pass_lists(alpine::metal::Stream& stream,Frame& f) {
     using namespace alpine::metal;
@@ -72,6 +72,25 @@ static void check_pass_lists(alpine::metal::Stream& stream,Frame& f) {
     require(stream.read(2,243,out) && !empty(depth) && empty(shadow),"camera-only depth");
     const auto body=depth;
     const auto lit=rgba;
+    // Reuse slot 2 while the older shared and caster-only tickets are live.
+    // Both lists have holes, shared shells and exclusive shells.
+    constexpr uint32_t eyeMask=0x5555, sunMask=0xf0f3;
+    std::array<uint32_t,32> casters{};
+    require(runner_draws(eyeMask,pairs.data(),pairs.size())==8 && !blood_last_trap_code(),
+            "partial camera draws");
+    require(runner_draws(sunMask,casters.data(),casters.size())==10 && !blood_last_trap_code(),
+            "partial caster draws");
+    require(runner_ground(0,packet.data(),packet.size())==1 && !blood_last_trap_code(),
+            "partial receiver");
+    auto partial=shared;
+    partial.words=16;
+    partial.casters=DrawList{casters.data(),20};
+    require(stream.submit(2,244,partial),"requeue partial lists");
+    pairs.fill(UINT32_MAX);
+    casters.fill(UINT32_MAX);
+    packet.fill(std::numeric_limits<float>::quiet_NaN());
+    require(!stream.read(2,243,out),"accepted previous slot ticket");
+
     require(stream.read(1,242,out) && empty(depth) && !empty(shadow),"caster-only depth");
     const auto cast=shadow;
     const auto floor=rgba;
@@ -85,6 +104,36 @@ static void check_pass_lists(alpine::metal::Stream& stream,Frame& f) {
     }
     require(changed>100,"no distinct caster footprint");
     std::printf("PASS separate camera and caster lists floor_pixels=%zu\n",changed);
+
+    // Use the original shell order, never the ranges submitted to the backend.
+    auto select=[&](uint32_t mask) {
+        std::vector<uint32_t> result;
+        for (unsigned i=0;i<16;++i) {
+            if (!(mask&(1u<<i))) continue;
+            const auto first=f.indices.begin()+420*i;
+            result.insert(result.end(),first,first+420);
+        }
+        return result;
+    };
+    const auto eye=select(eyeMask),sun=select(sunMask);
+    require(stream.read(2,244,out),"read partial lists");
+    require(runner_ref::coverage(f.ref.data(),f.ref.size(),eye.data(),eye.size(),
+                                 rgba.data(),depth.data(),640,480,true),"partial camera depth");
+    using runner_light_ref::Vec;
+    const Vec z=Vec{1,1.35,0}.unit();
+    const Vec y=z.cross({1,0,0}).unit();
+    const runner_light_ref::Light light{y.cross(z),y,z};
+    auto projected=f.ref;
+    for (auto& vertex : projected) {
+        const double* p=vertex.position;
+        const Vec a=light.project({p[0],p[1],p[2]});
+        vertex={{},{},{a.x,a.y,a.z,1}};
+    }
+    std::vector<uint8_t> mask(4*shadow.size());
+    for (size_t i=0;i<shadow.size();++i) mask[4*i+3]=shadow[i]<1.f ? 255 : 0;
+    require(runner_ref::coverage(projected.data(),projected.size(),sun.data(),sun.size(),
+                                 mask.data(),shadow.data(),256,256,true),"partial caster depth");
+    std::printf("PASS partial lists camera=0x%x caster=0x%x reused_slot=2\n",eyeMask,sunMask);
 }
 
 static void check_light(Frame& f,const std::string& dir,alpine::metal::Stream* stream=nullptr) {

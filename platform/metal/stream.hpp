@@ -98,8 +98,8 @@ private:
 std::unique_ptr<Stream> open_stream(const char *shader,const PackedMesh& mesh,
                                    unsigned width,unsigned height);
 
-// Append the receiver shader to the packed shader. Both passes use the
-// same draw list, deformation inputs and slot lifetime.
+// Append the receiver shader to the packed shader. The two lists share
+// deformation inputs and slot lifetime. Omit casters to share both lists.
 std::unique_ptr<Stream> open_ground_stream(const char *shader,const char *receiver,
                                           const PackedMesh& mesh,unsigned width,
                                           unsigned height,unsigned side);
