@@ -50,6 +50,18 @@ selected port from each server's `ready` line. Pass that number to its clients.
 Use `--ticks N` to end a server after N ticks. Give concurrent builds their own
 output paths, for example `make OUT=build/team2 multiplayer-build`.
 
+To check twelve independent rooms at once on Linux, build once and run
+
+```sh
+make multiplayer-build
+seq 1 12 | xargs -P 12 -n 1 sh -c 'exec build/multiplayer/arena demo'
+```
+
+Expect twelve reports, each with two clients, one reconnect and a matching
+final board. A failed demo makes `xargs` exit with an error. This checks
+isolation across matches. To measure capacity within a single match, test
+your own game's tick rate, player count and snapshot sizes together.
+
 ## Playtest from another machine
 
 Build the same revision on both machines. Start the server as above on the
