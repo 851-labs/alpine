@@ -116,3 +116,6 @@ These checks exercise the generated header and the linked target. They
 do not describe hidden return pointers, register allocation or compiler
 lowering on another platform. Rebuild the pair and run the probe on
 each target that consumes the ABI.
+
+For a machine-readable comparison of lowered signatures on Linux x86-64,
+see [Callcheck](callcheck.md). The optional LLVM adapter stays out of games.

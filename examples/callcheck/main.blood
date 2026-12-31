@@ -1,0 +1,101 @@
+namespace callcheck
+
+// Each path starts at the lowered return or an argument. Array shape is
+// stored once with an extent and stride, independent of record type names.
+@derive(std.Json)
+priv struct Field {
+    path:str, kind:str, mode:str, extension:str
+    offset:u64, size:u64, alignment:u64, required:u64
+    count:u64, stride:u64, bits:u64
+}
+
+@derive(std.Json)
+priv struct Export {
+    version:u64, target:str, symbol:str, convention:u64
+    fields:Vec<Field>
+}
+
+priv fn difference(a:Field,b:Field) -> str {
+    if a.path!=b.path { return "path" }
+    if a.mode!=b.mode { return "mode" }
+    if a.extension!=b.extension { return "extension" }
+    if a.kind!=b.kind { return "kind" }
+    if a.bits!=b.bits { return "bits" }
+    if a.count!=b.count { return "count" }
+    if a.stride!=b.stride { return "stride" }
+    if a.offset!=b.offset { return "offset" }
+    if a.size!=b.size { return "size" }
+    if a.alignment!=b.alignment { return "alignment" }
+    if a.required!=b.required { return "required" }
+    ""
+}
+
+@derive(std.Json)
+priv struct Result {
+    pass:bool, symbol:str, property:str, path:str, checked:u64
+}
+
+priv fn compare(a:Export,b:Export) -> Result {
+    let result=Result{pass:false,symbol:a.symbol.clone(),property:"",path:"",checked:0}
+    if a.version!=1 || b.version!=1 { result.property="version" }
+    else if a.symbol=="" || a.symbol!=b.symbol { result.property="symbol" }
+    else if a.target=="" || a.target!=b.target { result.property="target" }
+    else if a.convention!=b.convention { result.property="convention" }
+    else if a.fields.is_empty() || b.fields.is_empty() ||
+            a.fields[0].path!="return" || b.fields[0].path!="return" {
+        result.property="missing return"
+    } else {
+        for i in 0..a.fields.len() {
+            result.path=a.fields[i].path.clone()
+            if i>=b.fields.len() {
+                result.property="missing field"
+                return result
+            }
+            let mismatch=difference(a.fields[i],b.fields[i])
+            if mismatch!="" { result.property=mismatch.clone(); return result }
+            result.checked=i+1
+        }
+        if b.fields.len()>a.fields.len() {
+            result.path=b.fields[a.fields.len()].path.clone()
+            result.property="extra field"
+        } else {
+            result.pass=true
+            result.path=""
+        }
+    }
+    result
+}
+
+pub fn main() fails { std.sys.IoError,std.Malformed,std.json.Bad } {
+    provide { std.sys.Host } {
+        let args=std.os.args()
+        if args.len()!=2 {
+            std.sys.Stdio.eprintln("usage: callcheck EXPECTED.json ACTUAL.json")
+            std.sys.Process.exit(2)
+            return
+        }
+        let a=std.json.decode<Export>(std.sys.Fs.read_text(args[0])?)?
+        let b=std.json.decode<Export>(std.sys.Fs.read_text(args[1])?)?
+        let result=compare(a,b)
+        std.sys.Stdio.write_out(std.json.encode(result))?
+        std.sys.Stdio.write_out("\n")?
+        if !result.pass { std.sys.Process.exit(1) }
+    }
+}
+
+test "the same byte size cannot hide a changed array or passing mode" {
+    let a=Field{path:"arg1.1",kind:"array",mode:"field",extension:"",
+        offset:8,size:24,alignment:4,required:0,count:3,stride:8,bits:0}
+    let b=a.clone()
+    assert difference(a,b)==""
+    b.count=6
+    b.stride=4
+    assert difference(a,b)=="count"
+    b.mode="byval"
+    assert difference(a,b)=="mode"
+}
+
+test "empty descriptions never prove a match" {
+    let empty=Export{version:1,target:"fixture",symbol:"test",convention:0,fields:[]}
+    assert !compare(empty,empty).pass
+}
