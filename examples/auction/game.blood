@@ -1,0 +1,49 @@
+namespace auction
+
+// The server owns both bids. Zero is reserved for an empty or hidden bid.
+@derive(Copy)
+pub struct Table { first: u64 = 0, second: u64 = 0 }
+
+@derive(Copy,std.Json)
+pub struct Bid { amount: u64 }
+
+@derive(Copy,std.Json,std.Eq)
+pub struct Hand { mine: u64, other: u64, settled: bool, winner: u64 }
+
+pub fn decode(table: Table, player: u64, data: std.json.Value) -> Result<Bid,str> {
+    let bid = net.parse<Bid>(data) catch { _ => return .Err("bid") }
+    if bid.amount < 1 || bid.amount > 9 { return .Err("range") }
+    if (player == 1 && table.first != 0) || (player == 2 && table.second != 0) {
+        return .Err("committed")
+    }
+    .Ok(bid)
+}
+
+pub fn step(table: Table, tick: u64, roster: [net.Presence], commands: [net.Command<Bid>]) -> Table {
+    let next = table
+    // A disconnected player keeps their seat during the reconnect grace period.
+    // Once a seat expires, a replacement must never inherit the old bid.
+    if table.first != 0 && table.second != 0 && (!roster[0].joined || !roster[1].joined) {
+        next = Table{}
+    }
+    if !roster[0].joined { next.first = 0 }
+    if !roster[1].joined { next.second = 0 }
+    for command in commands {
+        if command.player == 1 && next.first == 0 { next.first = command.value.amount }
+        if command.player == 2 && next.second == 0 { next.second = command.value.amount }
+    }
+    next
+}
+
+pub fn visible(table: Table, player: u64) -> std.json.Value {
+    let settled = table.first != 0 && table.second != 0
+    let mine = if player == 1 { table.first } else { table.second }
+    let other = if player == 1 { table.second } else { table.first }
+    let winner = if !settled || table.first == table.second { 0u64 }
+                 else if table.first > table.second { 1u64 } else { 2u64 }
+    net.value(Hand{mine, other: if settled { other } else { 0 }, settled, winner})
+}
+
+pub fn new_table(port: u16) -> net.Room<Table,Bid> {
+    net.room<Table,Bid>(net.Config{port, players:2, lead_ticks:1, hz:10, grace_ticks:100}, Table{})
+}

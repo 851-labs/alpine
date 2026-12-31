@@ -10,6 +10,8 @@ make multiplayer
 
 With GNU Make 4.3+, Bash and Blood 0.0.25, this starts a headless authoritative server and two real client processes on an ephemeral loopback TCP port. One client sends invalid commands, disconnects and resumes. The demo checks that both see the same game board and different private battery values, then exits. [Use the Blood multiplayer package in your own game](docs/multiplayer.md).
 
+[Host a private playtest](docs/hosting.md) locally or on a Linux server. To try turn-based rules on the same server library, [play a sealed-bid auction](examples/auction/README.md).
+
 ## Check a skinned character in motion
 
 Run `make -j2 piper` to build a fox scout, reproduce two real intersections in an earlier rig, and test the revised model across 97 poses. The [deformation contract](docs/piper.md) covers four weights per vertex, rotated bind frames, triangle separation, seam continuity, stretch and motion. `make piper-capture` renders the clip. `make piper-section` shows the closest approach inside the band.

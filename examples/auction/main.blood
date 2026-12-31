@@ -1,0 +1,60 @@
+namespace auction
+
+priv fn play(port: u16, amount: u64)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Stdio }
+    fails { net.Fault, std.sys.IoError } {
+    let client = net.connect("127.0.0.1", port)?
+    defer net.Client.close(move client)
+    client.send(net.Request{kind:"join"})?
+    let welcome = client.receive()?
+    net.require(welcome.kind=="welcome", "cannot join: ${welcome.error}")?
+    client.send(net.Request{kind:"input", seq:1, data:net.value(Bid{amount})})?
+    let confirmed = false
+    for i in 0..305 {
+        let reply = client.receive()?
+        net.require(reply.kind!="error", "bid rejected: ${reply.error}")?
+        if reply.kind!="snapshot" || reply.applied==0 { continue }
+        let hand = net.parse<Hand>(reply.data) catch { _ => fail net.Fault.Invalid("invalid hand") }
+        net.require(hand.mine==amount, "bid was not applied")?
+        if !confirmed || hand.settled {
+            std.sys.Stdio.write_out(std.json.encode(hand))?
+            std.sys.Stdio.write_out("\n")?
+            confirmed = true
+        }
+        if hand.settled { return }
+    }
+    fail net.Fault.Invalid("timed out waiting for another bidder")
+}
+
+priv fn execute(args: [str])
+    needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.sys.Stdio }
+    fails { net.Fault, std.sys.IoError } {
+    let usage = "auction server PORT | auction bid PORT AMOUNT"
+    net.require(args.len()>=2, usage)?
+    let port = std.num.parse_u64(args[1]) catch { _ => fail net.Fault.Invalid(usage) }
+    net.require(port<=65535, "invalid port")?
+    if args[0]=="server" && args.len()==2 {
+        let room = new_table(port.to_u16())
+        net.serve(mut room, decode, step, visible)?
+        return
+    }
+    net.require(args[0]=="bid" && args.len()==3 && port>0, usage)?
+    let amount = std.num.parse_u64(args[2]) catch { _ => fail net.Fault.Invalid(usage) }
+    net.require(amount>=1 && amount<=9, "choose a bid from 1 to 9")?
+    play(port.to_u16(), amount)?
+}
+
+pub fn main() fails { net.Fault, std.sys.IoError } {
+    provide { std.sys.Host } {
+        execute(std.os.args()) catch {
+            net.Fault.Invalid {reason} => {
+                std.sys.Stdio.eprintln(reason)
+                std.sys.Process.exit(1)
+            }
+            std.sys.IoError {kind,path} => {
+                std.sys.Stdio.eprintln("I/O error $kind at $path")
+                std.sys.Process.exit(1)
+            }
+        }
+    }
+}

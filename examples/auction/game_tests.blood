@@ -1,0 +1,53 @@
+namespace auction
+
+priv fn offer(amount: u64, seq: u64) -> net.Request {
+    net.Request{kind:"input", seq, data:net.value(Bid{amount})}
+}
+
+test "only the owner can see a bid until the other seat commits" {
+    let room = new_table(0)
+    assert room.join("", "blue").player == 1
+    assert room.join("", "gold").player == 2
+    assert room.submit(1, offer(10,1), decode).error == "range"
+    assert room.submit(1, offer(0,1), decode).error == "range"
+    assert room.submit(1, offer(7,1), decode).kind == "accepted"
+    room.advance(step)
+    let first = room.snapshot(1, visible)
+    let second = room.snapshot(2, visible)
+    assert first.data == net.value(Hand{mine:7, other:0, settled:false, winner:0})
+    assert second.data == net.value(Hand{mine:0, other:0, settled:false, winner:0})
+    assert room.submit(1, offer(8,2), decode).error == "committed"
+    assert room.submit(2, offer(3,1), decode).kind == "accepted"
+    room.advance(step)
+    assert room.snapshot(1, visible).data == net.value(Hand{mine:7, other:3, settled:true, winner:1})
+    assert room.snapshot(2, visible).data == net.value(Hand{mine:3, other:7, settled:true, winner:1})
+}
+
+test "simultaneous equal bids settle as a draw in either arrival order" {
+    for player in [1u64, 2u64] {
+        let room = new_table(0)
+        assert room.join("", "blue").player == 1
+        assert room.join("", "gold").player == 2
+        assert room.submit(player, offer(4,1), decode).kind == "accepted"
+        assert room.submit(3-player, offer(4,1), decode).kind == "accepted"
+        room.advance(step)
+        let draw = net.value(Hand{mine:4, other:4, settled:true, winner:0})
+        assert room.snapshot(1, visible).data == draw
+        assert room.snapshot(2, visible).data == draw
+    }
+}
+
+test "a pending bid follows a returning player and disappears when the seat expires" {
+    let room = new_table(0)
+    assert room.join("", "blue").player == 1
+    assert room.join("", "gold").player == 2
+    assert room.submit(2, offer(9,1), decode).kind == "accepted"
+    room.leave(2)
+    room.advance(step)
+    assert room.join("gold", "green").player == 2
+    assert room.snapshot(2, visible).data == net.value(Hand{mine:9, other:0, settled:false, winner:0})
+    room.leave(2)
+    for i in 0..100 { room.advance(step) }
+    assert room.join("", "red").player == 2
+    assert room.snapshot(2, visible).data == net.value(Hand{mine:0, other:0, settled:false, winner:0})
+}

@@ -16,6 +16,8 @@ Use `make multiplayer-test` for focused tests and `make multiplayer-build` for j
 
 ## Integrate your game
 
+See the [hosting guide](hosting.md) for a private remote playtest or a persistent Linux service. For a second rule set, compare Arena with [Auction](../examples/auction/README.md). Both use `net.serve`. Auction keeps a bid private until the other player commits.
+
 Add [net](../blood/net) and [sim](../blood/sim) to a Blood workspace with your own package. Declare `Dep { name: "net" }` in the game package. The repository helper stages flat packages in a fresh private compiler workspace. For example, the Arena build calls `bash tools/blood.sh examples/arena build/multiplayer arena exe blood/net blood/sim`. For independent jobs select distinct `OUT` directories. A forced `make -B multiplayer-build` creates a fresh database and cache under `TMPDIR` and replaces the executable only after compilation.
 
 The entire game contract is visible in [game.blood](../examples/arena/game.blood). Own three functions and your types. The server has no knowledge of movement, physics, number of turns or which fields are public.

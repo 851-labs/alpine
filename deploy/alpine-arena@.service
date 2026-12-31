@@ -1,0 +1,20 @@
+[Unit]
+Description=Alpine Arena on loopback port %i
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/alpine/arena server --bind 127.0.0.1 --port %i
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=multi-user.target
