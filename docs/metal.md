@@ -33,8 +33,16 @@ run `make pennant-metal` with GNU Make. Alternatively, prepare an Apple silicon
 library in a **separate output directory** on a Blood cross-build host.
 
 ```sh
-ALPINE_BLOOD_TARGET=aarch64-apple-darwin make OUT=build/apple pennant-build
+BLOOD_CPU=generic ALPINE_BLOOD_TARGET=aarch64-apple-darwin make OUT=build/apple pennant-build
 ```
+
+Pennant runs alone. It uses a single unprefixed Blood runtime so the Linux
+host does not need to perform a Darwin relocatable link. Keep this archive
+out of multi-library games. Existing Alpine library targets keep their
+runtime prefixes. The Linux verification used Clang 18 and an isolated
+toolchain with LLVM's Darwin archive tool available at the Apple libtool
+path required by Blood 0.0.25. A standard Linux installation may lack it.
+Keep host system tools unchanged.
 
 Use the same source revision on both hosts. Bring the matching `pennant.a`
 and `pennant.h` to `build/apple/pennant/` on the Mac. From that checkout run

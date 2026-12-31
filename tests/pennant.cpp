@@ -214,7 +214,7 @@ int main(int argc, char **argv) {
 #endif
     if (!mask_controls()) return 1;
     Packet p;
-    if (p.fill(-1) || p.fill(2) || pennant_last_trap_code()) return 1;
+    if (p.fill(-1) || p.fill(2) || blood_last_trap_code()) return 1;
     for (int frame=0; frame<=1; ++frame) {
         float samples[48];
         if (!pixel_controls(frame) || !p.fill(frame) || !p.evaluate(samples) || !compare(samples,frame,"CPU")) return 1;

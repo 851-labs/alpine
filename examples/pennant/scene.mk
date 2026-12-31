@@ -2,7 +2,7 @@ pennant_dir := $(OUT)/pennant
 pennant_lib := $(pennant_dir)/pennant
 pennant_src := examples/pennant blood/atelier
 $(pennant_lib).a $(pennant_lib).h &: $(foreach pkg,$(pennant_src),$(wildcard $(pkg)/*.blood) $(pkg)) tools/blood.sh
-	bash tools/blood.sh examples/pennant $(pennant_dir) pennant lib blood/atelier
+	bash tools/blood.sh examples/pennant $(pennant_dir) pennant standalone blood/atelier
 
 .PHONY: pennant-build pennant-test
 pennant-build: $(pennant_lib).a $(pennant_lib).h

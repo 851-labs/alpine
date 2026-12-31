@@ -8,7 +8,7 @@ trap 'rm -rf -- "$TMPDIR"' EXIT
 export BLOOD_CACHE_DIR="$TMPDIR/cache"
 mkdir -m700 "$BLOOD_CACHE_DIR"
 entry=()
-if [[ ( ${4:-} == exe || ${4:-} == lib || ${4:-} == test ) && -n ${5:-} ]]; then
+if [[ ( ${4:-} == exe || ${4:-} == standalone || ${4:-} == test ) && -n ${5:-} ]]; then
     # Keep only the flat app and its explicitly selected local packages in scope.
     mkdir -p "$TMPDIR/project/app"
     cp "$1"/*.blood "$TMPDIR/project/app/"
@@ -43,10 +43,16 @@ if [[ ! $prefix =~ ^[a-z][a-z0-9_]*$ ]]; then
     echo "Expected a lowercase C identifier for the runtime prefix" >&2
     exit 2
 fi
-set --
-if [[ -n ${ALPINE_BLOOD_TARGET:-} ]]; then
-    set -- --target "$ALPINE_BLOOD_TARGET"
+# An isolated executable with a single Blood runtime can skip symbol
+# prefixing and its target-specific relocatable link step.
+if [[ ${4:-} == standalone ]]; then
+    set -- "${entry[@]}"
+else
+    set -- --rt-prefix "$prefix"
 fi
-"${BLOOD:-blood}" build "${entry[@]}" "$@" --rt-prefix "$prefix" --db "$TMPDIR/db" --release --emit staticlib \
+if [[ -n ${ALPINE_BLOOD_TARGET:-} ]]; then
+    set -- "$@" --target "$ALPINE_BLOOD_TARGET"
+fi
+"${BLOOD:-blood}" build "$@" --db "$TMPDIR/db" --release --emit staticlib \
     --emit-header "$TMPDIR/$prefix.h" -o "$TMPDIR/$prefix.a"
 cp "$TMPDIR/$prefix."{a,h} "$out/"
