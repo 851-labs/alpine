@@ -1,5 +1,5 @@
 Package {
     name: "pilot"
     entry: "pilot.main"
-    deps: [Dep { name: "atelier" }]
+    deps: [Dep { name: "atelier" }, Dep { name: "sim" }]
 }

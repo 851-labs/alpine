@@ -10,7 +10,7 @@ Run `make -j2 piper` to build a fox scout, reproduce two real intersections in a
 
 ## Fly Crosswind
 
-Run `make crosswind` to build and test a four-file headless game bundle. Edit a steering tape, fly through three hoops and land on the dock. The [Blood player](docs/crosswind.md) reports each crossing, the first miss and the landing result. `make crosswind-capture` renders a movie of the same run.
+Run `make crosswind` to build and test a four-file headless game bundle. Edit a steering tape, fly through three hoops and land on the dock. The [Blood player](docs/crosswind.md) reports each crossing, the first miss and the landing result. `make crosswind-capture` renders a movie of the same run. `make crosswind-recovery` compares missing and late input side by side.
 
 ![Beacon banking through the second hoop above the water](docs/crosswind.png)
 

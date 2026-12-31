@@ -44,7 +44,7 @@ for native dependencies. Pick the checks that cover your change.
 | Asset library, sockets or gear | `make atelier-test` for quick edits, then `make beacon beacon-kits` |
 | Skinning, seams or motion | `make piper` and `make piper-section` |
 | [Fixed steps, history or input correction](docs/simulation.md) | `make sim-test` during edits, then `make parity` against native Orbit |
-| Crosswind game, replay or bundle | `make crosswind` |
+| Crosswind game, replay or bundle | `make crosswind` for every single-input delay, `make crosswind-recovery` for the comparison clip |
 | Native simulation, collision or rasterizer | `make core` |
 | Orbit rules or native bindings | `make rules` during edits, then `make test` |
 | Feature ownership and composition | `make plan`, `make relay` and `make demo` |

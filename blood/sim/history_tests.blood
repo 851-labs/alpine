@@ -20,6 +20,8 @@ test "restore at tick 3, evict, wrap and correct the native trail fixture" {
     assert h.at(4)==Option.Some(Trail{x:10,last:9})
     assert h.at(6)==Option.Some(h.current)
     assert h.at(3) is .None
+    assert h.command(3) is .None && h.command(6) is .None
+    assert h.command(4)==Option.Some(7i64) && h.command(5)==Option.Some(1i64)
 }
 
 test "a later rejection leaves the previous suffix and the old command intact" {

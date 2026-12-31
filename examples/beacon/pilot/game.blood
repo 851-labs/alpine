@@ -1,24 +1,41 @@
 namespace pilot
 
-@derive(std.Json,Copy)
+@derive(std.Eq,std.Json,Copy)
 pub struct Gate { tick:u64, x:i64 }
-@derive(std.Json)
+@derive(std.Eq,std.Json)
 pub struct Course { gates:Vec<Gate>, tolerance:i64, dock:i64 }
-@derive(std.Json,Copy)
+@derive(std.Eq,std.Json,Copy)
 pub struct Input { tick:u64, steer:i64 }
-@derive(std.Json)
+@derive(std.Eq,std.Json)
 pub struct Tape { inputs:Vec<Input> = [] }
-@derive(std.Json,Copy)
+@derive(std.Eq,std.Json,Copy)
 pub struct Sample { tick:u64, x:i64, steer:i64, bank:i64, cleared:u64 }
-@derive(std.Json,Copy)
+@derive(std.Eq,std.Json,Copy)
 pub struct Crossing { tick:u64, x:i64, target:i64, hit:bool }
-@derive(std.Json)
+@derive(std.Eq,std.Json)
 pub struct Result {
     gates:Vec<Crossing>, cleared:u64, first_miss:i64, final_x:i64, docked:bool, complete:bool
 }
 pub struct Run { frames:Vec<Sample>, result:Result }
 
-pub fn Course.play(course:Course,tape:Tape) -> Run fails { atelier.Issue } {
+@derive(Copy)
+priv struct Motion { x:i64=0, steer:i64=0, bank:i64=0 }
+@derive(Copy)
+priv struct Command { changed:bool=false, steer:i64=0 }
+
+priv fn advance(before:Motion,input:Command,tick:u64) -> std.Result<Motion,str> {
+    let steer=if input.changed { input.steer } else { before.steer }
+    if steer< -1 || steer>1 { return .Err("bad steering") }
+    .Ok(Motion{x:before.x+90*steer,steer,bank:before.bank+std.num.clamp(steer*110-before.bank,-18,18)})
+}
+
+pub fn Course.play(course:Course,tape:Tape) -> Run fails { atelier.Issue,sim.Rejected } {
+    course.predict(tape,130,0)?
+}
+
+// Drop one sparse steering change and optionally correct it after the
+// requested number of steps. A receipt of zero leaves the prediction as-is.
+pub fn Course.predict(course:Course,tape:Tape,drop:u64,receipt:u64) -> Run fails { atelier.Issue,sim.Rejected } {
     atelier.need(course.tolerance>0 && course.tolerance<=1000 && course.gates.len()>0 && course.gates.len()<=24 &&
         course.dock>=-10000 && course.dock<=10000,"invalid course")?
     for i in 0..course.gates.len() {
@@ -31,16 +48,40 @@ pub fn Course.play(course:Course,tape:Tape) -> Run fails { atelier.Issue } {
         atelier.need(c.tick<130 && c.steer>=-1 && c.steer<=1 &&
             (i==0 || tape.inputs[i-1].tick<c.tick),"invalid input $i")?
     }
+    atelier.need(drop<=130 && receipt<=130 && (receipt==0 || receipt>drop),"invalid delivery time")?
+    let h=sim.history<Motion,Command>(Motion{},0,130)
+    let missing=Command{}
+    for tick in 0..130 {
+        let input=Command{}
+        for c in tape.inputs {
+            if c.tick==tick { input=Command{changed:true,steer:c.steer} }
+        }
+        if tick==drop {
+            atelier.need(input.changed,"expected an input at tick $drop")?
+            missing=input
+            input=Command{}
+        }
+        h.step(input,advance)?
+        if receipt==h.tick { atelier.need(h.correct(drop,missing,advance)?,"correction outside window")? }
+    }
+
+    // Derive crossings and presentation only from the completed timeline.
     let frames:Vec<Sample> = []
     let crossings:Vec<Crossing> = []
-    let x:i64=0
-    let steer:i64=0
-    let bank:i64=0
     let cleared:u64=0
     let first:i64=-1
     // State at tick t is observed before applying the command for [t,t+1).
     for tick in 0..131 {
-        for c in tape.inputs { if c.tick==tick { steer=c.steer } }
+        let state=match h.at(tick) {
+            .Some(s) => s
+            .None => fail atelier.Issue.Invalid("missing snapshot $tick")
+        }
+        let x=state.x
+        let bank=state.bank
+        let steer=state.steer
+        if h.command(tick) is .Some(input) {
+            if input.changed { steer=input.steer }
+        }
         for g in course.gates {
             if g.tick!=tick { continue }
             let hit=x>=g.x-course.tolerance && x<=g.x+course.tolerance
@@ -49,9 +90,8 @@ pub fn Course.play(course:Course,tape:Tape) -> Run fails { atelier.Issue } {
             else if first<0 { first=tick.to_i64() }
         }
         frames.push(Sample{tick,x,steer,bank,cleared})
-        bank=bank+std.num.clamp(steer*110-bank,-18,18)
-        if tick<130 { x=x+90*steer }
     }
+    let x=h.current.x
     let docked=x>=course.dock-course.tolerance && x<=course.dock+course.tolerance
     if !docked && first<0 { first=130 }
     let result=Result{gates:move crossings,cleared,first_miss:first,final_x:x,docked,complete:first<0}

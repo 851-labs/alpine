@@ -27,6 +27,11 @@ pub fn History.at<S:Copy,I:Copy>(h:History<S,I>,tick:u64) -> Option<S> {
     .Some(h.frames[h.index(tick)].before)
 }
 
+pub fn History.command<S:Copy,I:Copy>(h:History<S,I>,tick:u64) -> Option<I> {
+    if tick<h.oldest() || tick>=h.tick { return .None }
+    .Some(h.frames[h.index(tick)].input)
+}
+
 pub fn History.step<S:Copy,I:Copy>(mut h:History<S,I>,input:I,
     rule:(S,I,u64) -> Result<S,str>) fails { Rejected } {
     if h.tick==18446744073709551615 { fail Rejected{tick:h.tick,reason:"tick exhausted"} }

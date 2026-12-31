@@ -1,0 +1,71 @@
+namespace pilot
+
+@derive(std.Json)
+pub struct Recovery {
+    inputs: str, commands: u64, cases: u64, snapshots: u64
+    dropped_tick: u64, received_tick: u64, predicted: Result, replayed: Result
+}
+
+// Try every one-command delay up to the last step. Compare each state, not
+// just the outcome. The fixture has no RNG or elapsed-time inputs.
+pub fn Course.verify_recovery(course: Course, tape: Tape, file: str, reference: Run) -> Recovery
+    fails { atelier.Issue, sim.Rejected } {
+    let cases = 0u64
+    for command in tape.inputs {
+        for receipt in (command.tick + 1)..131 {
+            let replay = course.predict(tape, command.tick, receipt)?
+            for i in 0..reference.frames.len() {
+                if reference.frames[i] != replay.frames[i] {
+                    fail atelier.Issue.Invalid("$file input ${command.tick} received $receipt diverges at tick $i")
+                }
+            }
+            if replay.result != reference.result {
+                fail atelier.Issue.Invalid("$file input ${command.tick} received $receipt changed the outcome")
+            }
+            cases = cases + 1
+        }
+    }
+    let predicted = course.predict(tape, 0, 0)?
+    let replayed = course.predict(tape, 0, 54)?
+    Recovery {
+        inputs: file.clone(), commands: tape.inputs.len(), cases, snapshots: cases * reference.frames.len(),
+        dropped_tick: 0, received_tick: 54, predicted: move predicted.result, replayed: move replayed.result
+    }
+}
+
+priv fn panel(mut output: atelier.Buffer, picture: atelier.Buffer, offset: u64, title: str,
+              tick: u64, color: atelier.V) {
+    let view = atelier.Viewport{stride:1120, x:offset, y:0, width:560, height:500}
+    for y in 0..450 {
+        for x in 0..558 {
+            let pixel = (y * 800 + x + 121) * 3
+            let dst = ((y + 50) * 1120 + offset + x + 1) * 3
+            for i in 0..3 { output.rgb[dst + i] = picture.rgb[pixel + i] }
+        }
+    }
+    view.label(mut output, 20, 17, 2, title, color)
+    view.label(mut output, 429, 17, 2, "TICK $tick", atelier.v(230.0, 244.0, 255.0))
+    view.line(mut output, atelier.V{x:2.0,y:47.0}, atelier.V{x:557.0,y:47.0}, 1.5, color)
+}
+
+// Left is the live prediction with no packet. The right pane keeps the
+// frames actually seen before receipt, then displays the repaired timeline.
+pub fn comparison(model: atelier.Asset, bind: [atelier.Pose], scene: [atelier.Triangle],
+                  predicted: Run, replayed: Run) needs { std.sys.Stdio }
+    fails { atelier.Issue, std.sys.IoError } {
+    let waiting = atelier.v(251.0, 194.0, 66.0)
+    let restored = atelier.v(78.0, 239.0, 201.0)
+    let lost = atelier.v(255.0, 117.0, 113.0)
+    for tick in 0..131 {
+        let output = atelier.Buffer{rgb:Vec.filled<u8>(1120*500*3, 18), depth:[]}
+        let prediction = flight(model, bind, scene, predicted, tick)?
+        panel(mut output, prediction, 0, "DROPPED INPUT", tick, lost)
+        if tick < 54 {
+            panel(mut output, prediction, 560, "WAITING FOR INPUT", tick, waiting)
+        } else {
+            let corrected = flight(model, bind, scene, replayed, tick)?
+            panel(mut output, corrected, 560, "REPLAYED 54 TICKS", tick, restored)
+        }
+        std.sys.Stdio.write_out(output.rgb)?
+    }
+}
