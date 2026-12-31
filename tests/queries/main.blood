@@ -1,0 +1,42 @@
+namespace querygame
+
+// A game calls queries from ordinary simulation code in a different package.
+// A test in collision itself would also accept a native-only entry point.
+priv fn platform(center:f64) -> Vec<f64> {
+    let boxes:Vec<f64> = [17.0,center,0.0,0.0,1.0,0.5,1.0,
+        1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0]
+    let world=Vec.filled<f64>(collision.words(1),0.0)
+    assert collision.build(boxes,mut world)==1
+    move world
+}
+
+priv fn on_edge(world:[f64],x:f64) -> bool {
+    let out=Vec.filled<f64>(2,0.0)
+    let hit=collision.footing(world,[2],2,[x,0.5,0.0,0.25,0.5,0.0],mut out)
+    assert hit>=0
+    hit==1 && out[0]==17.0 && out[1]==0.5
+}
+
+priv fn check_paths(world:[f64]) {
+    let contact=Vec.filled<f64>(6,0.0)
+    assert collision.sweep(world,[0.0,2.0,0.0,0.0,-2.5,0.0,0.25,0.0],mut contact)==1
+    assert contact[0]==17.0 && contact[1]==0.5
+    assert collision.grown_box(world,[2],2,[0.0,2.0,0.0,0.0,-2.5,0.0,0.25],mut contact)==1
+    assert contact[1]==collision.floor_fraction(2.0,-2.5,0.25,0.5,0.0)
+    let out=Vec.filled<f64>(2,0.0)
+    assert collision.cylinder(world,[2],2,[0.0,0.5,0.0,0.25,2.0],mut out)==0
+    assert collision.standing(world,[2],2,[0.0,0.25,0.0,0.25,2.0,0.0],mut out)==1
+    assert collision.support(world,[2],2,[0.0,0.5,0.0,0.25,0.5],mut out)==1
+    assert out[0]==17.0 && out[1]==0.5
+}
+
+pub fn main() {
+    let first=platform(0.0)
+    let next=platform(0.25)
+    assert !on_edge(first,1.5) && on_edge(next,1.5)
+    check_paths(first)
+}
+
+test "another Blood package can build and query a moving platform" {
+    main()
+}

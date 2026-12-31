@@ -113,7 +113,6 @@ priv fn extent(x:f64,y:f64,z:f64,h:V) -> f64 {
     h.x*x.abs()+h.y*y.abs()+h.z*z.abs()
 }
 
-@export("alpine_collision_words")
 pub fn words(count:u64) -> u64 {
     if count>1000000 { return 0 }
     3+22*count
@@ -121,7 +120,6 @@ pub fn words(count:u64) -> u64 {
 
 // The host owns the storage. Publish it to readers only after success.
 // Each row has broad-phase min/max followed by the box in its local basis.
-@export("alpine_collision_build")
 pub fn build(boxes:[f64],mut world:[f64]) -> i32 {
     if world.is_empty() { return 0 }
     world[0]=0.0
@@ -163,7 +161,6 @@ priv fn project(v:V,x:V,y:V,z:V) -> V { vec(v.dot(x),v.dot(y),v.dot(z)) }
 
 // Query and result are disjoint host arrays. Reject unsupported worlds as
 // a whole, so a broad-phase miss cannot silently change the contract.
-@export("alpine_collision_sweep")
 pub fn sweep(world:[f64],query:[f64],mut result:[f64]) -> i32 {
     if world.len()<3 || world[0]!=31001.0 || (world.len()-3)%22!=0 ||
        world[1]!=((world.len()-3)/22).to_f64() || query.len()!=8 || result.len()!=6 { return -1 }

@@ -9,7 +9,7 @@ checks the rounded faces, edges and corners of each candidate in box space.
 Run from the repository root with Blood 0.0.25 and the [native build tools](embedding.md).
 
 ```sh
-make queries-test   # Blood tests
+make queries-test   # Blood package tests and a separate game caller
 make queries        # link a C++17 host and run it without a display
 make queries-build  # just build/queries/alpine_collision.{a,h}
 ```
@@ -24,7 +24,32 @@ separating, entering and overlapping starts and for grazing cylinders.
 The rate printed for the original 300-box trial is specific
 to a sparse grid with half hits and half misses. There is no timing threshold.
 
-## First cast
+## Call from another Blood package
+
+Add `blood/collision` to your Blood workspace and `Dep { name: "collision" }`
+to the game's dependencies. A simulation step can call the functions directly.
+The [test game](../tests/queries/main.blood) uses all nine from ordinary
+functions, including an edge that becomes reachable when a platform moves.
+Run `make queries-test` after changing a signature or export. A test inside
+the engine package alone cannot catch a native-only function exposed to a game.
+
+```blood
+priv fn on_platform(world:[f64],x:f64) -> bool {
+    let out=Vec.filled<f64>(2,0.0)
+    let hit=collision.footing(world,[2],2,[x,0.5,0.0,0.25,0.5,0.0],mut out)
+    assert hit>=0
+    hit==1 && out[0]==17.0
+}
+```
+
+This example uses one box with ID 17 on layer 2. The sole is at height
+0.5 and the footprint includes exact contact. Use `collision.words` and
+`collision.build` to prepare the world. Other calls are `sweep`, `grown_box`,
+`floor_fraction`, `cylinder`, `standing` and `support` in the same namespace.
+The native wrappers in [native.blood](../blood/collision/native.blood)
+keep the `alpine_collision_*` symbols. Slice lengths are implicit in Blood.
+
+## First cast from C
 
 Save this example as `cast.c`. It sweeps a sphere eight units through a unit
 half-extent box. With a radius of 0.5 the center travels 2.5 units to contact.
@@ -54,9 +79,7 @@ build/queries/cast
 ```
 
 For a vendored checkout call `alpine_add_blood(alpine_collision vendor/alpine/blood/collision)`
-and link the resulting target. Rebuild the archive and header together. From
-Blood use `collision.words`, `collision.build` and `collision.sweep` with the same
-slices and a mutable output.
+and link the resulting target. Rebuild the archive and header together.
 
 ## Data and lifetime
 

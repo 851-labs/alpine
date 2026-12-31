@@ -53,7 +53,6 @@ priv fn motion(d:f64,delta:V,axis:V) -> f64 {
 // Same immutable box world as sweep. Each layer word belongs to one row.
 // The margin expands each local half extent independently, preserving
 // square corners. Zero margin is a point cast.
-@export("alpine_collision_grown_box")
 pub fn grown_box(world:[f64],layers:[u32],mask:u32,query:[f64],mut result:[f64]) -> i32 {
     if world.len()<3 || world[0]!=31001.0 || (world.len()-3)%22!=0 ||
        layers.len()!=(world.len()-3)/22 || world[1]!=layers.len().to_f64() ||
@@ -104,7 +103,6 @@ pub fn grown_box(world:[f64],layers:[u32],mask:u32,query:[f64],mut result:[f64])
 
 // Height and displacement are measured along the caller's up axis.
 // Return -1 for clear, -2 for invalid input or the fraction in [0,1].
-@export("alpine_collision_floor")
 pub fn floor_fraction(height:f64,delta:f64,radius:f64,level:f64,skin:f64) -> f64 {
     if !(height.abs()<=1e12 && delta.abs()<=1e12 && level.abs()<=1e12 &&
          radius>=0.0 && radius<=1e12 && skin>=0.0 && skin<=1e12) { return -2.0 }
@@ -166,12 +164,10 @@ priv fn footprint(world:[f64],layers:[u32],mask:u32,q:[f64],support:bool,skinned
     if found { 1 } else { 0 }
 }
 
-@export("alpine_collision_cylinder")
 pub fn cylinder(world:[f64],layers:[u32],mask:u32,q:[f64],mut result:[f64]) -> i32 {
     footprint(world,layers,mask,q,false,false,mut result)
 }
 
-@export("alpine_collision_support")
 pub fn support(world:[f64],layers:[u32],mask:u32,q:[f64],mut result:[f64]) -> i32 {
     footprint(world,layers,mask,q,true,false,mut result)
 }
@@ -179,12 +175,10 @@ pub fn support(world:[f64],layers:[u32],mask:u32,q:[f64],mut result:[f64]) -> i3
 // Explicit skin uses a closed footprint after shrinking the radius.
 // Pass raw [x,low,z,radius,high,skin]. Shorten the standing interval at
 // both ends. For footing, extend the upper reach, keeping the floor fixed.
-@export("alpine_collision_standing")
 pub fn standing(world:[f64],layers:[u32],mask:u32,q:[f64],mut result:[f64]) -> i32 {
     footprint(world,layers,mask,q,false,true,mut result)
 }
 
-@export("alpine_collision_footing")
 pub fn footing(world:[f64],layers:[u32],mask:u32,q:[f64],mut result:[f64]) -> i32 {
     footprint(world,layers,mask,q,true,true,mut result)
 }

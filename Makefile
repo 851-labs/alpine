@@ -102,7 +102,7 @@ $(queries_dir)/collision-host: tests/collision_host.cpp tests/footprint_cases.hp
 .PHONY: queries queries-build queries-test
 queries-build: $(queries_lib).a $(queries_lib).h
 queries-test:
-	bash tools/blood.sh blood/collision $(queries_dir) alpine_collision test
+	bash tools/blood.sh tests/queries $(queries_dir) querygame test blood/collision
 queries: $(queries_dir)/collision-host
 	$(queries_dir)/collision-host
 

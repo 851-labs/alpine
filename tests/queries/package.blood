@@ -1,0 +1,5 @@
+Package {
+    name: "querygame"
+    entry: "querygame.main"
+    deps: [Dep { name: "collision" }]
+}

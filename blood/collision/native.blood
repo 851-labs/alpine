@@ -1,0 +1,48 @@
+namespace collision
+
+// Keep native entry points separate. Ordinary Blood packages call the
+// same implementations directly, without crossing a foreign boundary.
+@export("alpine_collision_words")
+pub fn words_abi(count:u64) -> u64 {
+    words(count)
+}
+
+@export("alpine_collision_build")
+pub fn build_abi(boxes:[f64],mut world:[f64]) -> i32 {
+    build(boxes,mut world)
+}
+
+@export("alpine_collision_sweep")
+pub fn sweep_abi(world:[f64],query:[f64],mut result:[f64]) -> i32 {
+    sweep(world,query,mut result)
+}
+
+@export("alpine_collision_grown_box")
+pub fn grown_box_abi(world:[f64],layers:[u32],mask:u32,query:[f64],mut result:[f64]) -> i32 {
+    grown_box(world,layers,mask,query,mut result)
+}
+
+@export("alpine_collision_floor")
+pub fn floor_fraction_abi(height:f64,delta:f64,radius:f64,level:f64,skin:f64) -> f64 {
+    floor_fraction(height,delta,radius,level,skin)
+}
+
+@export("alpine_collision_cylinder")
+pub fn cylinder_abi(world:[f64],layers:[u32],mask:u32,q:[f64],mut result:[f64]) -> i32 {
+    cylinder(world,layers,mask,q,mut result)
+}
+
+@export("alpine_collision_support")
+pub fn support_abi(world:[f64],layers:[u32],mask:u32,q:[f64],mut result:[f64]) -> i32 {
+    support(world,layers,mask,q,mut result)
+}
+
+@export("alpine_collision_standing")
+pub fn standing_abi(world:[f64],layers:[u32],mask:u32,q:[f64],mut result:[f64]) -> i32 {
+    standing(world,layers,mask,q,mut result)
+}
+
+@export("alpine_collision_footing")
+pub fn footing_abi(world:[f64],layers:[u32],mask:u32,q:[f64],mut result:[f64]) -> i32 {
+    footing(world,layers,mask,q,mut result)
+}
