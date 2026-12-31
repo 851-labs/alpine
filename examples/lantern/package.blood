@@ -1,0 +1,7 @@
+Package {
+    name: "lantern"
+    entry: "lantern.main"
+    deps: [Dep { name: "kit" }, Dep { name: "atelier" }, Dep { name: "surface" },
+           Dep { name: "room" }, Dep { name: "finish" }, Dep { name: "nook" }, Dep { name: "workshop" },
+           Dep { name: "eaves" }]
+}

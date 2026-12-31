@@ -1,0 +1,51 @@
+namespace kit
+
+// A local, Y-up building. Collision and shading share the block index.
+// Keep placement, gameplay and transport outside the saved asset.
+@derive(std.Json)
+priv struct Building { version:u64, model:Part }
+
+pub fn bake(parts:[Part]) -> str fails { atelier.Issue } {
+    let asset=Building{version:1,model:assemble(parts)?}
+    std.json.encode(asset)
+}
+
+pub fn unpack(text:str,source:str) -> Part fails { atelier.Issue } {
+    let file=std.json.decode<Building>(text) catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$source expected $expected at byte $at")
+    }
+    atelier.need(file.version==1,"$source unsupported building version ${file.version}")?
+    file.model.owner=source.clone()
+    let parts:Vec<Part> = []
+    parts.push(move file.model)
+    assemble(parts)?
+}
+
+pub fn Part.index(model:Part,id:str) -> u64 fails { atelier.Issue } {
+    index_of(model.blocks,id,model.owner)?
+}
+
+// Axis-aligned body, fixed orientation. Consume the inward part of each
+// remaining displacement. Never teleport out of an invalid starting pose.
+@derive(Copy)
+pub struct Motion {
+    center:atelier.V, blocked:bool=false, first:u64=0, inside:bool=false
+}
+
+pub fn Scene.slide(s:Scene,center:atelier.V,half:atelier.V,delta:atelier.V) -> Motion {
+    let result=Motion{center}
+    let step=delta
+    for pass in 0..4 {
+        let hit=s.sweep(result.center,half,step)
+        if !hit.hit {
+            result.center=result.center.add(step)
+            break
+        }
+        if pass==0 { result.blocked=true; result.first=hit.index }
+        if hit.inside { result.inside=true; break }
+        result.center=result.center.add(step.scale(hit.fraction))
+        step=step.sub(hit.normal.scale(hit.normal.dot(step))).scale(1.0-hit.fraction)
+        if step.dot(step)<1e-18 { break }
+    }
+    result
+}

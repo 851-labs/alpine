@@ -1,0 +1,6 @@
+Package {
+    name: "room"
+    version: "0.1.0"
+    deps: [Dep { name: "kit" }, Dep { name: "surface" }, Dep { name: "glazing" },
+           Dep { name: "atelier" }, Dep { name: "finish" }]
+}

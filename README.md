@@ -4,6 +4,8 @@ Alpine is building one fully headless game engine and 3D creation platform in Bl
 
 ## Build a scene together
 
+Run `make lantern` to [bake a building and play through it](docs/lantern.md) in Blood. Use `make lantern-play` to steer from a truecolor terminal, or `make lantern-proof` to verify that edits reach the camera and the player together.
+
 Run `make -j3 eaves-draft` to [change a roof pitch, fit diagonal braces or shape the snow edge](docs/eaves.md). `make eaves-proof` checks which parts rebuild and catches open or intersecting joints on the slopes.
 
 Run `make -j3 workshop-draft` to [assemble a timber building from three independent Blood recipes](docs/workshop.md). Edit the shell, window or finishes and check for clashes before rendering. `make workshop-proof` verifies locality and injects two bad joints. `make workshop-capture` records a close pass over the sill.

@@ -1,0 +1,40 @@
+namespace lantern
+
+// Same player pixels as the file writer. Two rows per truecolor text cell.
+priv fn draw(g:Stage,p:Player,w:u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let rgb=render(g,p,w)
+    let bytes=std.bytes.Bytes.new()
+    bytes.push_bytes([27u8])
+    bytes.push_str("[H")
+    for y in 0..w*9/32 {
+        for x in 0..w {
+            let a=(2*y*w+x)*3
+            let b=a+3*w
+            bytes.push_bytes([27u8])
+            bytes.push_str("[38;2;${rgb[a]};${rgb[a+1]};${rgb[a+2]};48;2;${rgb[b]};${rgb[b+1]};${rgb[b+2]}m▀")
+        }
+        bytes.push_bytes([27u8])
+        bytes.push_str("[0m\r\n")
+    }
+    let hint=if p.lit { "Lamp lit!" } else if reach(p,g) { "F lights the lamp" } else { "Find the side door" }
+    bytes.push_str("WASD  QE turn  IK look  R reset  X quit  $hint")
+    bytes.push_bytes([27u8])
+    bytes.push_str("[K")
+    std.sys.Stdio.write_out(bytes.into_vec())?
+}
+
+priv fn play(g:Stage,w:u64) needs { std.sys.Stdio } fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    atelier.need(w==64 || w==96 || w==128,"play expects 64, 96 or 128 columns")?
+    let p=Player{}
+    while true {
+        draw(g,p,w)?
+        let input=std.bytes.Bytes.new()
+        if std.sys.Stdio.read_in_max(mut input,1)?==0 { break }
+        let keys=input.into_vec()
+        let k=keys[0]
+        if k==120 { break }
+        if k==114 { p=Player{}; continue }
+        if k==119 || k==97 || k==115 || k==100 || k==113 || k==101 || k==105 ||
+            k==107 || k==102 || k==99 { step(mut p,g,k)? }
+    }
+}

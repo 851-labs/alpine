@@ -1,0 +1,50 @@
+namespace kit
+
+test "fast box sweep selects the first thin wall in either direction" {
+    let p=Part{owner:"walls",finishes:[wood()],blocks:[
+        block("far","oak",3000,0,0,3001,1000,1000),
+        block("near","oak",1000,0,0,1001,1000,1000)]}
+    let s=scene(assemble([p])?)?
+    let h=atelier.v(0.25,0.1,0.1)
+    let a=s.sweep(atelier.v(-99.0,0.5,0.5),h,atelier.V{x:1000.0})
+    assert a.hit && !a.inside && a.index==1 && a.normal.x== -1.0
+    assert (a.fraction-0.09975).abs()<1e-12
+    let b=s.sweep(atelier.v(103.0,0.5,0.5),h,atelier.V{x:-1000.0})
+    assert b.hit && b.index==0 && b.normal.x==1.0
+    assert (b.fraction-0.099749).abs()<1e-12
+}
+
+test "flush resting, inward contact and initial overlap are distinct" {
+    let p=Part{owner:"floor",finishes:[wood()],blocks:[block("tile","oak",0,0,0,1000,1000,1000)]}
+    let s=scene(assemble([p])?)?
+    let h=atelier.v(0.25,0.25,0.25)
+    let c=atelier.v(0.5,1.25,0.5)
+    assert !s.sweep(c,h,atelier.V{x:2.0}).hit
+    assert !s.sweep(c,h,atelier.V{y:1.0}).hit
+    assert !s.sweep(c,h,atelier.V{}).hit
+    let down=s.sweep(c,h,atelier.V{y:-1.0})
+    assert down.hit && !down.inside && down.fraction==0.0 && down.normal.y==1.0
+    let overlap=s.sweep(atelier.v(0.5,1.24,0.5),h,atelier.V{})
+    assert overlap.hit && overlap.inside && overlap.fraction==0.0
+    let start=atelier.v(-1.25,0.75,0.5)
+    assert !s.sweep(start,h,atelier.v(2.0,1.0,0.0)).hit
+    let corner=s.sweep(atelier.v(-1.0,2.0,0.5),atelier.V{},atelier.v(1.0,-1.0,0.0))
+    assert corner.hit && corner.fraction==1.0 && corner.normal.x== -1.0
+}
+
+test "expanded wedge clips the slope, tip and empty corner" {
+    let p=Part{owner:"ramp",finishes:[wood()],blocks:[wedge()]}
+    let s=scene(assemble([p])?)?
+    let h=atelier.v(0.2,0.1,0.05)
+    let down=atelier.V{y:-1.0}
+    let slope=s.sweep(atelier.v(0.4,0.9,0.3),h,down)
+    assert slope.hit && (slope.fraction-0.5).abs()<1e-12
+    assert (slope.normal.x+0.4472135955).abs()<1e-9 && slope.normal.y>0.89
+    let flush=atelier.v(0.4,0.4,0.3)
+    assert !s.sweep(flush,h,atelier.v(0.2,0.1,0.0)).hit
+    let inward=s.sweep(flush,h,down)
+    assert inward.hit && !inward.inside && inward.fraction==0.0
+    let tip=s.sweep(atelier.v(1.1,1.0,0.3),h,down)
+    assert tip.hit && tip.normal.y==1.0 && (tip.fraction-0.4).abs()<1e-12
+    assert !s.sweep(atelier.v(0.1,0.5,1.0),h,atelier.V{z:-2.0}).hit
+}

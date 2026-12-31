@@ -1,0 +1,69 @@
+namespace room
+
+@derive(Copy)
+pub struct Light {
+    key:atelier.V, sun:atelier.V, ambient:atelier.V
+    lamp:u64=0, power:f64=0.0, color:atelier.V=atelier.V{x:1.0,y:0.38,z:0.096}
+}
+
+priv fn sunlight(s:kit.Scene,l:Light,p:atelier.V,n:atelier.V) -> atelier.V {
+    if n.dot(l.key)>0.0 && s.trace(p.add(n.scale(0.00001)),l.key,true).distance>1e10 {
+        return l.sun
+    }
+    atelier.V{}
+}
+
+priv fn opaque(s:kit.Scene,l:Light,hit:kit.Hit,p:atelier.V,ray:atelier.V,width:f64,
+               sky:(atelier.V,atelier.V) -> atelier.V) -> atelier.V {
+    let b=s.solids[hit.index]
+    let n=hit.normal
+    let sample=b.sample(p,n,width,0.011)
+    if b.emission>0.0 { return sample.base.scale(b.emission) }
+    let eye=ray.scale(-1.0)
+    let contact=s.contact(p,n,0.135)
+    let ambient=l.ambient.scale(0.84+0.38*n.y)
+    let reflection=surface.reflection(eye,sample.normal)
+    let env=l.ambient.scale(0.86+0.54*reflection.y)
+    if b.tile.material.metallic>0.5 { env=sky(p,reflection) }
+    let warm=atelier.V{}
+    if l.power>0.0 && l.lamp<s.solids.len() {
+        if hit.index==l.lamp { return sample.base.scale(l.power*2.0) }
+        let lamp=s.solids[l.lamp].bounds
+        let delta=lamp.lo.mix(lamp.hi,0.5).sub(p)
+        let cosine=n.dot(surface.unit(delta))
+        let hit_lamp=s.trace(p.add(n.scale(0.00001)),surface.unit(delta),true)
+        if cosine>0.0 && hit_lamp.distance<1e10 && hit_lamp.index==l.lamp {
+            warm=l.color.scale(l.power*cosine/(0.32+delta.dot(delta)))
+        }
+    }
+    let light=surface.Lighting{eye,key:l.key,radiance:sunlight(s,l,p,n),
+        fill:ambient.add(warm).scale(contact),reflected:env.scale(contact)}
+    surface.shade(b.tile.material,sample,light).scale(0.36+0.64*contact)
+}
+
+// Caller supplies a unit direction and focal length in pixels. The second
+// trace starts inside the pane. Outside-in queries skip its exit surface.
+pub fn radiance(s:kit.Scene,l:Light,origin:atelier.V,ray:atelier.V,focal:f64,
+                sky:(atelier.V,atelier.V) -> atelier.V) -> atelier.V {
+    let hit=s.trace(origin,ray,false)
+    if hit.distance>1e10 { return sky(origin,ray) }
+    let p=origin.add(ray.scale(hit.distance))
+    let n=hit.normal
+    let eye=ray.scale(-1.0)
+    let mat=s.solids[hit.index].tile.material
+    let width=hit.distance/focal/std.num.max(0.1,n.dot(eye))
+    if mat.transmission<=0.0 { return opaque(s,l,hit,p,ray,width,sky) }
+    let start=p.add(ray.scale(0.00001))
+    let second=s.trace(start,ray,false)
+    let background=atelier.V{}
+    if second.distance<1e10 {
+        let q=start.add(ray.scale(second.distance))
+        let footprint=(hit.distance+second.distance)/focal/std.num.max(0.1,second.normal.dot(eye))
+        background=opaque(s,l,second,q,ray,footprint,sky)
+    } else { background=sky(p,ray) }
+    let pane=glazing.Pane{tint:mat.base.scale(s.solids[hit.index].tint),roughness:mat.roughness,
+        transmission:mat.transmission,ior:mat.ior}
+    let light=glazing.Light{eye,normal:n,key:l.key,sun:sunlight(s,l,p,n),
+        sky:sky(p,surface.reflection(eye,n))}
+    glazing.thin(pane,light,background)
+}

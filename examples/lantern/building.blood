@@ -1,0 +1,125 @@
+namespace lantern
+
+@derive(std.Json)
+priv struct Window { sill_projection_mm:i64, frame:str }
+@derive(std.Json)
+priv struct Entry { opening_mm:i64 }
+
+priv fn window(path:str) -> kit.Part needs { std.sys.Fs }
+    fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    let text=std.sys.Fs.read_text(path)?
+    let d=std.json.decode<Window>(text) catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+    }
+    atelier.need(d.sill_projection_mm>=260 && d.sill_projection_mm<=500,
+        "$path sill_projection_mm needs 260..500")?
+    let p=kit.Part{owner:path.clone()}
+    let w=kit.WindowStyle{prefix:"pane",frame:d.frame.clone(),pane:"glass",support:"post",accent:"metal"}
+    kit.deep_window(mut p,w,-900,800,900,2030,d.sill_projection_mm)
+    p.contacts.push(kit.touch("wall.below","pane.base","y"))
+    p.contacts.push(kit.touch("pane.head","wall.above","y"))
+    p.contacts.push(kit.touch("wall.left","pane.left","x"))
+    p.contacts.push(kit.touch("pane.right","wall.right","x"))
+    p
+}
+
+priv fn entry(path:str) -> kit.Part needs { std.sys.Fs }
+    fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    let text=std.sys.Fs.read_text(path)?
+    let d=std.json.decode<Entry>(text) catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+    }
+    atelier.need(d.opening_mm>=300 && d.opening_mm<=1800,"$path opening_mm needs 300..1800")?
+    let p=kit.Part{owner:path.clone()}
+    let back= -1500-d.opening_mm/2
+    let front=back+d.opening_mm
+    p.blocks.push(kit.block("entry.rear","wood",1840,150,-3300,2000,2230,back-100))
+    p.blocks.push(kit.block("entry.far","trim",1820,150,back-100,2090,2230,back))
+    p.blocks.push(kit.block("entry.near","trim",1820,150,front,2090,2230,front+100))
+    p.blocks.push(kit.block("entry.front","wood",1840,150,front+100,2000,2230,-160))
+    p.blocks.push(kit.block("entry.header","trim",1840,2230,-3300,2110,2390,-160))
+    p.blocks.push(kit.block("entry.top","wood",1840,2390,-3300,2000,2700,-160))
+    for i in 0..p.blocks.len() { p.blocks[i].grain="z" }
+    for id in ["rear","far","near","front"] {
+        p.contacts.push(kit.touch("entry.$id","entry.header","y"))
+        p.contacts.push(kit.touch("floor","entry.$id","y"))
+    }
+    p.contacts.push(kit.touch("entry.header","entry.top","y"))
+    p.contacts.push(kit.touch("entry.front","wall.right","z"))
+    p.contacts.push(kit.touch("entry.rear","entry.far","z"))
+    p.contacts.push(kit.touch("entry.near","entry.front","z"))
+    p.contacts.push(kit.mate("entry.top","gable"))
+    p
+}
+
+// Planks, shelves and books remain physical objects when seen through glass.
+priv fn room() -> kit.Part {
+    let p=kit.Part{owner:"room.blood"}
+    p.blocks.push(kit.block("floor","post",-2000,0,-3300,2000,150,0))
+    p.blocks.push(kit.block("rear","wood",-1840,150,-3300,1840,2700,-3140))
+    p.blocks.push(kit.block("left","wood",-2000,150,-3300,-1840,2700,-160))
+    for id in ["left","rear","wall.base"] { p.contacts.push(kit.touch("floor",id,"y")) }
+    p.contacts.push(kit.touch("left","rear","x"))
+    p.contacts.push(kit.touch("rear","entry.rear","x"))
+    p.contacts.push(kit.touch("left","wall.base","z"))
+    for row in 0..3 {
+        let y=840+row.to_i64()*480
+        p.blocks.push(kit.block("shelf.$row","post",-1520,y,-3140,1520,y+68,-2760))
+        p.contacts.push(kit.touch("rear","shelf.$row","z"))
+        for j in 0..18 {
+            let x= -1470+164*j.to_i64()
+            let h=220+((j*43+row*52)%130).to_i64()
+            let color=if (j+row)%5<2 { "trim" } else if j%3==0 { "glow" } else { "post" }
+            p.blocks.push(kit.block("book.$row.$j",color,x,y+68,-3070,x+135,y+68+h,-2810))
+            p.blocks.push(kit.block("band.$row.$j","metal",x,y+114,-2810,x+135,y+133,-2802))
+            p.contacts.push(kit.touch("shelf.$row","book.$row.$j","y"))
+            p.contacts.push(kit.touch("book.$row.$j","band.$row.$j","z"))
+        }
+    }
+
+    p.blocks.push(kit.block("bench","post",-1840,150,-2200,-1140,880,-800))
+    p.blocks.push(kit.block("counter","trim",-1840,880,-2270,-1040,978,-730))
+    p.blocks.push(kit.block("base","metal",-1630,978,-1730,-1170,1070,-1270))
+    p.blocks.push(kit.block("lantern","glow",-1550,1070,-1650,-1250,1510,-1350))
+    p.blocks.push(kit.block("shade","metal",-1640,1510,-1740,-1160,1560,-1260))
+    p.blocks.push(kit.prism("hood","trim","x",-1600,-1200,
+        [kit.uv(-1700,1560),kit.uv(-1300,1560),kit.uv(-1430,1730),kit.uv(-1570,1730)]))
+    p.blocks.push(kit.block("capstone","metal",-1480,1730,-1560,-1320,1790,-1440))
+    for z in [-1690i64,-1350] {
+        p.blocks.push(kit.block("guard.$z","post",-1250,1070,z,-1200,1510,z+40))
+        p.contacts.push(kit.touch("base","guard.$z","y"))
+        p.contacts.push(kit.touch("guard.$z","shade","y"))
+    }
+    p.contacts.push(kit.touch("floor","bench","y"))
+    p.contacts.push(kit.touch("bench","counter","y"))
+    p.contacts.push(kit.touch("counter","base","y"))
+    p.contacts.push(kit.touch("base","lantern","y"))
+    p.contacts.push(kit.touch("lantern","shade","y"))
+    p.contacts.push(kit.mate("shade","hood"))
+    p.contacts.push(kit.mate("hood","capstone"))
+    p
+}
+
+priv fn recipe(name:str,path:str,roof_path:str) -> kit.Part needs { std.sys.Fs }
+    fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    if name=="shell" { return eaves.facade(path,false)? }
+    if name=="roof" { return eaves.roof(path,eaves.pitch(path)?)? }
+    if name=="snow" { return eaves.snow(path,eaves.pitch(roof_path)?)? }
+    if name=="window" { return window(path)? }
+    if name=="entry" { return entry(path)? }
+    if name=="finishes" { return workshop.finishes(path)? }
+    fail .Invalid("unexpected part $name")
+}
+
+priv fn pack(paths:[str]) -> str needs { std.sys.Fs } fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    let parts:Vec<kit.Part> = []
+    for path in paths {
+        let text=std.sys.Fs.read_text(path)?
+        let p=std.json.decode<kit.Part>(text) catch {
+            std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+        }
+        parts.push(move p)
+    }
+    parts.push(room())
+    kit.bake(parts)?
+}

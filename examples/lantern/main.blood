@@ -1,0 +1,66 @@
+namespace lantern
+
+priv fn number(s:str) -> u64 fails { atelier.Issue } {
+    std.num.parse_u64(s) catch { _ => fail .Invalid("expected unsigned integer $s") }
+}
+
+priv fn controls(g:Stage,keys:[u8]) -> Player fails { atelier.Issue } {
+    let p=Player{}
+    for key in keys { step(mut p,g,key)? }
+    p
+}
+
+priv fn run(args:[str]) needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    atelier.need(args.len()>=2,"lantern part|bake|check|walk|play|frame|film")?
+    let op=args[0]
+    if op=="part" && args.len()==5 {
+        let p=recipe(args[1],args[2],args[3])?
+        p.owner="${args[1]}.part.json"
+        std.sys.write_text(args[4],std.json.encode(p))?
+        return
+    }
+    if op=="bake" && args.len()>2 {
+        let text=pack(args[2..])?
+        std.sys.write_text(args[1],text)?
+        return
+    }
+    let g=stage(args[1])?
+    if op=="check" && args.len()==2 {
+        std.sys.Stdio.write_out(std.json.encode(proof(g)?))?
+        std.sys.Stdio.write_out("\n")?
+        return
+    }
+    if op=="play" && args.len()==3 { play(g,number(args[2])?)?; return }
+    if op=="walk" && (args.len()==3 || args.len()==5) {
+        let p=controls(g,args[2])?
+        if args.len()==5 { frame(g,p,number(args[3])?,args[4])? }
+        std.sys.Stdio.write_out(std.json.encode(p))?
+        std.sys.Stdio.write_out("\n")?
+        return
+    }
+    if op=="film" && args.len()==2 {
+        let p=Player{}
+        for i in 0..156 {
+            std.sys.Stdio.write_out(render(g,p,768))?
+            step(mut p,g,tape(i))?
+        }
+        atelier.need(p.lit,"lamp unreachable at tick 156")?
+        return
+    }
+    atelier.need(op=="frame" && args.len()==5,"frame FILE TICK WIDTH OUT.ppm")?
+    let tick=number(args[2])?
+    atelier.need(tick<=156,"tick past end of tape")?
+    frame(g,replay(g,tick)?,number(args[3])?,args[4])?
+}
+
+pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    provide { std.sys.Host } {
+        run(std.os.args()) catch {
+            atelier.Issue.Invalid {reason} => {
+                std.sys.Stdio.eprintln(std.json.encode(atelier.Error{error:reason.clone()}))
+                std.sys.Process.exit(2)
+            }
+            _ => ?
+        }
+    }
+}

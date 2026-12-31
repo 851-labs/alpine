@@ -1,0 +1,46 @@
+{
+  "finishes": [
+    {
+      "name": "wood", "version": 1, "pattern": "timber", "repeat_m": 2,
+      "base_srgb": {"x": 201, "y": 126, "z": 59},
+      "roughness": 0.57, "contrast": 0.19, "relief": 0.038,
+      "metallic": 0, "transmission": 0, "ior": 1.47
+    },
+    {
+      "name": "post", "version": 1, "pattern": "timber", "repeat_m": 2,
+      "base_srgb": {"x": 104, "y": 53, "z": 35},
+      "roughness": 0.62, "contrast": 0.16, "relief": 0.041,
+      "metallic": 0, "transmission": 0, "ior": 1.47
+    },
+    {
+      "name": "trim", "version": 1, "pattern": "satin", "repeat_m": 1,
+      "base_srgb": {"x": 32, "y": 153, "z": 150},
+      "roughness": 0.34, "contrast": 0.025, "relief": 0.009,
+      "metallic": 0, "transmission": 0, "ior": 1.5
+    },
+    {
+      "name": "metal", "version": 1, "pattern": "satin", "repeat_m": 1,
+      "base_srgb": {"x": 204, "y": 126, "z": 56},
+      "roughness": 0.32, "contrast": 0.055, "relief": 0.018,
+      "metallic": 1, "transmission": 0, "ior": 1.5
+    },
+    {
+      "name": "glass", "version": 1, "pattern": "solid", "repeat_m": 1,
+      "base_srgb": {"x": 209, "y": 234, "z": 249},
+      "roughness": 0.12, "contrast": 0, "relief": 0,
+      "metallic": 0, "transmission": 0.94, "ior": 1.49
+    },
+    {
+      "name": "snow", "version": 1, "pattern": "powder", "repeat_m": 2,
+      "base_srgb": {"x": 216, "y": 236, "z": 255},
+      "roughness": 0.9, "contrast": 0.064, "relief": 0.041,
+      "metallic": 0, "transmission": 0, "ior": 1.31
+    },
+    {
+      "name": "glow", "version": 1, "pattern": "solid", "repeat_m": 1,
+      "base_srgb": {"x": 255, "y": 195, "z": 101},
+      "roughness": 0.48, "contrast": 0, "relief": 0,
+      "metallic": 0, "transmission": 0, "ior": 1.5
+    }
+  ]
+}

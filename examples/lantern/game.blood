@@ -1,0 +1,95 @@
+namespace lantern
+
+priv struct Stage { model:kit.Part, scene:kit.Scene, lamp:u64, light:atelier.V }
+
+priv fn stage(path:str) -> Stage needs { std.sys.Fs } fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    let house=kit.unpack(std.sys.Fs.read_text(path)?,path)?
+    let floor=house.blocks[house.index("floor")?]
+    let site=kit.Part{owner:"yard"}
+    let l=floor.lo.x
+    let r=floor.hi.x
+    let a=floor.lo.z
+    let b=floor.hi.z
+    let y=floor.hi.y
+    site.blocks.push(kit.block("north","snow",-30000,0,-30000,30000,y,a))
+    site.blocks.push(kit.block("south","snow",-30000,0,b,30000,y,30000))
+    site.blocks.push(kit.block("west","snow",-30000,0,a,l,y,b))
+    site.blocks.push(kit.block("east","snow",r,0,a,30000,y,b))
+    let model=kit.assemble([house,site])?
+    let scene=kit.scene(model)?
+    let lamp=model.index("lantern")?
+    let box=scene.solids[lamp].bounds
+    let light=box.lo.mix(box.hi,0.5)
+    Stage{model:move model,scene:move scene,lamp,light}
+}
+
+@derive(Copy,std.Json)
+priv struct Player {
+    tick:u64=0, center:atelier.V=atelier.V{x:0.0,y:0.99,z:7.0}
+    yaw:f64=0.0, pitch:f64=0.064, travel:f64=0.0
+    contacts:u64=0, lit:bool=false
+}
+
+priv fn body() -> atelier.V { atelier.v(0.24,0.84,0.24) }
+priv fn eye(p:Player) -> atelier.V {
+    p.center.add(atelier.V{y:0.51+0.021*(p.travel*6.0).sin()})
+}
+priv fn forward(p:Player) -> atelier.V {
+    atelier.v(p.yaw.sin(),0.0,-p.yaw.cos())
+}
+priv fn right(p:Player) -> atelier.V {
+    atelier.v(p.yaw.cos(),0.0,p.yaw.sin())
+}
+
+priv fn reach(p:Player,g:Stage) -> bool {
+    let ray=g.light.sub(eye(p))
+    if ray.length()>1.55 || forward(p).dot(surface.unit(ray))<0.77 { return false }
+    let hit=g.scene.trace(eye(p),surface.unit(ray),false)
+    hit.index==g.lamp && hit.distance<1.55
+}
+
+// A command advances the same 1/24 s step in the live player and the tape.
+priv fn step(mut p:Player,g:Stage,key:u8) fails { atelier.Issue } {
+    p.tick=p.tick+1
+    let turn=0.08726646259971647
+    if key==113 || key==99 { p.yaw=p.yaw-turn }
+    if key==101 { p.yaw=p.yaw+turn }
+    if key==105 { p.pitch=std.num.min(1.2,p.pitch+0.05) }
+    if key==107 { p.pitch=std.num.max(-1.2,p.pitch-0.05) }
+    if key==102 && reach(p,g) { p.lit=true }
+    let delta=atelier.V{}
+    if key==119 { delta=forward(p) }
+    else if key==115 { delta=forward(p).scale(-1.0) }
+    else if key==97 { delta=right(p).scale(-1.0) }
+    else if key==100 || key==99 { delta=right(p) }
+    else {
+        atelier.need(key==46 || key==113 || key==101 || key==102 || key==105 || key==107,
+            "tick ${p.tick} unknown command byte $key")?
+        return
+    }
+    let move_result=g.scene.slide(p.center,body(),delta.scale(0.125))
+    atelier.need(!move_result.inside,"tick ${p.tick} player inside a solid")?
+    if move_result.blocked { p.contacts=p.contacts+1 }
+    let next=move_result.center
+    if next.x.abs()>24.0 || next.z.abs()>24.0 { return }
+    p.travel=p.travel+next.sub(p.center).length()
+    p.center=next
+}
+
+priv fn tape(i:u64) -> u8 {
+    if i<44 { return 119 }
+    if i<50 { return 46 }
+    if i<66 { return 100 }
+    if i<84 { return 99 }
+    if i<96 { return 100 }
+    if i<126 { return 119 }
+    if i<131 { return 107 }
+    if i==137 { return 102 }
+    46
+}
+
+priv fn replay(g:Stage,ticks:u64) -> Player fails { atelier.Issue } {
+    let p=Player{}
+    for i in 0..ticks { step(mut p,g,tape(i))? }
+    p
+}

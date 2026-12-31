@@ -1,0 +1,88 @@
+namespace kit
+
+@derive(Copy)
+pub struct Sweep {
+    hit:bool=false, index:u64=0, fraction:f64=1.0, normal:atelier.V=atelier.V{}, inside:bool=false
+}
+
+priv struct SweepInterval {
+    enter:f64=0.0, leave:f64=2.0, normal:atelier.V=atelier.V{}, inside:bool=true
+}
+
+// Intersect the open interiors. A flush face only admits inward motion.
+// Snap roundoff at the start and end of the segment.
+priv fn sweep_face(mut span:SweepInterval,n:atelier.V,gap:f64,speed:f64) -> bool {
+    if gap>= -1e-11 {
+        if speed>=0.0 { return false }
+        let t=if gap<=1e-11 { 0.0 } else { gap/(-speed) }
+        if t>1.0 {
+            if gap+speed>1e-11 { return false }
+            t=1.0
+        }
+        if span.inside || t>span.enter {
+            span.inside=false
+            span.enter=t
+            span.normal=n
+        }
+    } else if speed>0.0 {
+        span.leave=std.num.min(span.leave,(-gap)/speed)
+    }
+    // Coincident entry and exit only graze an edge or vertex.
+    span.leave>span.enter*(1.0+1e-14)
+}
+
+priv fn sweep_axis(mut span:SweepInterval,n:atelier.V,lo:f64,hi:f64,d:f64) -> bool {
+    if !sweep_face(mut span,n.scale(-1.0),lo,-d) { return false }
+    sweep_face(mut span,n,-hi,d)
+}
+
+// In the profile plane the expanded polygon has the edge normals of
+// both summands. Keep all box axes even for prisms with sloping sides.
+priv fn sweep_leaf(s:Scene,id:u64,center:atelier.V,half:atelier.V,delta:atelier.V) -> Sweep {
+    let bounds=s.solids[id].bounds
+    let lo=bounds.lo.sub(half).sub(center)
+    let hi=bounds.hi.add(half).sub(center)
+    let span=SweepInterval{}
+    if !sweep_axis(mut span,atelier.V{x:1.0},lo.x,hi.x,delta.x) { return Sweep{} }
+    if !sweep_axis(mut span,atelier.V{y:1.0},lo.y,hi.y,delta.y) { return Sweep{} }
+    if !sweep_axis(mut span,atelier.V{z:1.0},lo.z,hi.z,delta.z) { return Sweep{} }
+    for j in s.solids[id].first..s.solids[id].end {
+        let plane=s.planes[j]
+        let n=plane.n
+        let radius=n.x.abs()*half.x+n.y.abs()*half.y+n.z.abs()*half.z
+        let speed=n.dot(delta)
+        let scale=(n.x*delta.x).abs()+(n.y*delta.y).abs()+(n.z*delta.z).abs()
+        if speed.abs()<=1e-15*scale { speed=0.0 }
+        if !sweep_face(mut span,n,n.dot(center)-plane.offset-radius,speed) { return Sweep{} }
+    }
+    Sweep{hit:true,index:id,fraction:span.enter,normal:span.normal,inside:span.inside}
+}
+
+// Metres, nonnegative half extents (zero for a point). Strict initial
+// overlap has no entry normal. Prefer overlap, then lower index on ties.
+pub fn Scene.sweep(s:Scene,center:atelier.V,half:atelier.V,delta:atelier.V) -> Sweep {
+    let target=center.add(delta)
+    let pad=half.add(atelier.v(1e-11,1e-11,1e-11))
+    let lo=lower(center,target).sub(pad)
+    let hi=upper(center,target).add(pad)
+    let best=Sweep{}
+    let i=0u64
+    while i<s.nodes.len() {
+        let node=s.nodes[i]
+        let b=node.box
+        if hi.x<b.lo.x || hi.y<b.lo.y || hi.z<b.lo.z || lo.x>b.hi.x || lo.y>b.hi.y || lo.z>b.hi.z {
+            i=node.skip
+            continue
+        }
+        i=i+1
+        if i!=node.skip { continue }
+        let cut=sweep_leaf(s,node.index,center,half,delta)
+        if !cut.hit || cut.fraction>best.fraction { continue }
+        if best.hit && cut.fraction==best.fraction {
+            if best.inside && !cut.inside { continue }
+            if best.inside==cut.inside && best.index<cut.index { continue }
+        }
+        best=cut
+    }
+    best
+}

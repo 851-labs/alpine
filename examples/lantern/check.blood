@@ -1,0 +1,35 @@
+namespace lantern
+
+@derive(std.Json)
+priv struct Proof {
+    blocks:u64, joints:u64, sill_face_mm:i64, stop_mm:i64, roof_mm:i64
+    material:str, path_open:bool, player:Player
+}
+
+// Compare render rays with independent movement queries on the loaded file.
+priv fn proof(g:Stage) -> Proof fails { atelier.Issue } {
+    let start=atelier.v(0.0,0.99,3.0)
+    let f=atelier.V{z:-1.0}
+    let stop=g.scene.slide(start,body(),f.scale(5.0))
+    let sill=g.model.index("pane.sill")?
+    let face=g.scene.trace(atelier.v(0.0,0.76,3.0),f,false)
+    atelier.need(stop.blocked && !stop.inside && stop.first==sill && face.index==sill &&
+        (3.0-face.distance+body().z-stop.center.z).abs()<1e-8,"sill render and collision disagree")?
+    let drop=atelier.v(0.045,10.0,-1.5)
+    let down=atelier.V{y:-1.0}
+    let roof=g.scene.trace(drop,down,false)
+    let touch=g.scene.sweep(drop,atelier.V{},down.scale(10.0))
+    atelier.need(touch.hit && !touch.inside && touch.index==roof.index &&
+        (roof.distance-touch.fraction*10.0).abs()<1e-8,"roof ray and sweep disagree")?
+    let through=g.scene.trace(atelier.v(0.0,1.35,1.0),f,false)
+    atelier.need(through.index==g.model.index("pane.bay.1.lower")? &&
+        g.scene.solids[through.index].tile.material.transmission>0.0,"expected a clear center pane")?
+    let approach=replay(g,96)?
+    let door=g.scene.sweep(approach.center,body(),atelier.V{x:-4.0})
+    let p=replay(g,156)?
+    atelier.need(p.lit== !door.hit,"replay and entry clearance disagree at tick 156")?
+    let mm=(stop.center.z*1000.0+0.5).to_i64()
+    let height=((10.0-roof.distance)*1000.0+0.5).to_i64()
+    Proof{blocks:g.model.blocks.len(),joints:g.model.contacts.len(),sill_face_mm:g.model.blocks[sill].hi.z,
+        stop_mm:mm,roof_mm:height,material:g.model.blocks[sill].material.clone(),path_open:!door.hit,player:p}
+}

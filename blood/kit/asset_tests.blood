@@ -1,0 +1,37 @@
+namespace kit
+
+test "baked assets retain joint checks and have stable names in either order" {
+    let file=bake([frame(),insert(100)])?
+    assert file==bake([insert(100),frame()])?
+    let model=unpack(file,"shop")?
+    assert model.blocks[model.index("jamb")?].material=="oak"
+    let bad=Building{version:1,model:move model}
+    bad.model.blocks[1].lo.x=101
+    let rejected=try {
+        unpack(std.json.encode(bad),"shop")?
+        false
+    } catch { atelier.Issue.Invalid {reason} => reason.contains("gap 1 mm") }
+    assert rejected
+    bad.version=2
+    let future=try {
+        unpack(std.json.encode(bad),"shop")?
+        false
+    } catch { atelier.Issue.Invalid {reason} => reason.contains("version 2") }
+    assert future
+}
+
+test "a diagonal step slides to a second wall and stops, no teleport through a corner" {
+    let p=Part{owner:"room",finishes:[wood()],blocks:[
+        block("stop","oak",0,0,-100,2000,2000,0),
+        block("left","oak",-100,0,-100,0,2000,2000)]}
+    let s=scene(assemble([p])?)?
+    let c=atelier.v(0.5,1.0,1.25)
+    let h=atelier.v(0.2,0.5,0.2)
+    let r=s.slide(c,h,atelier.v(-1.0,0.0,-2.0))
+    assert r.blocked && !r.inside && r.first==1
+    assert (r.center.x-0.2).abs()<1e-10 && (r.center.z-0.2).abs()<1e-10
+    let out=s.slide(r.center,h,atelier.v(0.4,0.0,0.9))
+    assert !out.blocked && (out.center.z-1.1).abs()<1e-10
+    let trapped=s.slide(atelier.v(0.0,1.0,0.0),h,c)
+    assert trapped.inside && trapped.center.x==0.0
+}
