@@ -1,0 +1,27 @@
+namespace pennant
+
+test "the anchor stays fixed as the top rotates around it" {
+    let bind=atelier.identity().child(atelier.V{y: -0.5},atelier.V{})
+    let pose=atelier.identity().child(atelier.V{y: -0.5},atelier.V{z:90.0})
+    let data=Vec.filled<f32>(16,0.0)
+    assert pose.palette(bind,mut data,0)
+    assert !pose.palette(bind,mut data,1)
+    assert (data[4]+1.0).abs()<1e-5
+    assert (data[12]+0.5).abs()<1e-5
+    assert (data[13]+0.5).abs()<1e-5
+    assert data[15]==1.0
+}
+
+test "the near and far planes map to zero and one" {
+    let dst=Vec.filled<f32>(16,0.0)
+    let origin=atelier.V{}
+    let up=atelier.V{y:1.0}
+    let aim=atelier.V{z: -1.0}
+    assert atelier.camera_clip(origin,aim,up,90.0,2.0,1.0,10.0,mut dst)
+    assert (dst[0]-0.5).abs()<1e-5 && (dst[5]-1.0).abs()<1e-5
+    assert (dst[14]-dst[10]).abs()<1e-5 && dst[11] == -1.0
+    assert (dst[14]-10.0*dst[10]-10.0).abs()<1e-5
+    assert !atelier.camera_clip(origin,origin,up,90.0,2.0,1.0,10.0,mut dst)
+    assert !atelier.camera_clip(origin,up,up,90.0,2.0,1.0,10.0,mut dst)
+    assert !atelier.camera_clip(origin,aim,up,90.0,2.0,1.0,1.0,mut dst)
+}

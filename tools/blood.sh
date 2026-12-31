@@ -8,7 +8,7 @@ trap 'rm -rf -- "$TMPDIR"' EXIT
 export BLOOD_CACHE_DIR="$TMPDIR/cache"
 mkdir -m700 "$BLOOD_CACHE_DIR"
 entry=()
-if [[ ( ${4:-} == exe || ${4:-} == test ) && -n ${5:-} ]]; then
+if [[ ( ${4:-} == exe || ${4:-} == lib || ${4:-} == test ) && -n ${5:-} ]]; then
     # Keep only the flat app and its explicitly selected local packages in scope.
     mkdir -p "$TMPDIR/project/app"
     cp "$1"/*.blood "$TMPDIR/project/app/"
@@ -47,6 +47,6 @@ set --
 if [[ -n ${ALPINE_BLOOD_TARGET:-} ]]; then
     set -- --target "$ALPINE_BLOOD_TARGET"
 fi
-"${BLOOD:-blood}" build "$@" --rt-prefix "$prefix" --db "$TMPDIR/db" --release --emit staticlib \
+"${BLOOD:-blood}" build "${entry[@]}" "$@" --rt-prefix "$prefix" --db "$TMPDIR/db" --release --emit staticlib \
     --emit-header "$TMPDIR/$prefix.h" -o "$TMPDIR/$prefix.a"
 cp "$TMPDIR/$prefix."{a,h} "$out/"

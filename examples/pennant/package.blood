@@ -1,0 +1,6 @@
+Package {
+    name: "pennant"
+    entry: "pennant.main"
+    deps: [Dep { name: "atelier" }]
+    ffi: Ffi { symbols: ["pennant_*"] }
+}
