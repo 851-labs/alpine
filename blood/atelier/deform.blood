@@ -13,30 +13,60 @@ pub fn Pose.relative(rest:Pose,other:Pose) -> Pose {
 pub fn Mesh.weighted(m:Mesh) -> bool {
     m.vertices.len()>0 && m.vertices[0].weights.len()>0
 }
-pub fn Asset.validate_weights(a:Asset,m:Mesh) fails { Issue } {
+
+// Check the author's version before composition takes the maximum version.
+pub fn Asset.validate_part_weights(a:Asset,file:str) fails { Issue } {
+    for m in a.meshes {
+        m.validate_weight_values(a.version) catch {
+            Issue.Invalid { reason } => fail .Invalid("$file: $reason")
+        }
+    }
+}
+
+priv fn Mesh.validate_weight_values(m:Mesh,version:u64) fails { Issue } {
     let weighted=m.weighted()
     if weighted {
-        need(a.version>=2,"explicit weights need version 2: ${m.name}")?
-        need(m.second.is_empty(),"cannot combine explicit and legacy weights: ${m.name}")?
-        a.bone(m.joint)?
+        need(m.kind=="triangles","explicit weights need triangles at ${m.name} vertex 0")?
+        need(version>=2,"explicit weights need version 2 at ${m.name} vertex 0")?
+        need(m.second.is_empty(),"remove second for explicit weights at ${m.name} vertex 0")?
     }
     for i in 0..m.vertices.len() {
         let vertex=m.vertices[i]
         let n=vertex.weights.len()
-        if n==0 && !weighted { continue }
-        need(weighted && n>=1 && n<=4 && vertex.blend==0.0,"expected 1..4 weights at ${m.name} vertex $i")?
+        if !weighted {
+            if n>0 { fail .Invalid("missing weights at ${m.name} vertex 0 (vertex $i has weights)") }
+            continue
+        }
+        need(n>=1 && n<=4,"expected 1..4 weights at ${m.name} vertex $i, got $n")?
+        need(vertex.blend==0.0,"blend must be zero with explicit weights at ${m.name} vertex $i")?
         let sum=0.0
         for j in 0..n {
             let w=vertex.weights[j]
-            a.bone(w.bone)?
-            need(w.amount>0.0 && w.amount<=1.0,"invalid weight at ${m.name} vertex $i")?
+            need(w.amount>0.0 && w.amount<=1.0,"invalid weight ${w.amount} for ${w.bone} at ${m.name} vertex $i")?
             for k in 0..j {
                 need(w.bone!=vertex.weights[k].bone,"duplicate bone ${w.bone} at ${m.name} vertex $i")?
             }
             sum=sum+w.amount
         }
-        need((sum-1.0).abs()<=0.000001,"weight sum $sum at ${m.name} vertex $i")?
+        need((sum-1.0).abs()<=0.000001,"weight sum $sum at ${m.name} vertex $i, expected 1")?
     }
+}
+
+pub fn Asset.validate_weight_joints(a:Asset,m:Mesh) fails { Issue } {
+    if !m.weighted() { return }
+    a.bone(m.joint) catch { _ => fail .Invalid("mesh ${m.name} needs bind joint ${m.joint}") }
+    for i in 0..m.vertices.len() {
+        for w in m.vertices[i].weights {
+            a.bone(w.bone) catch {
+                _ => fail .Invalid("missing joint ${w.bone} at ${m.name} vertex $i")
+            }
+        }
+    }
+}
+
+pub fn Asset.validate_weights(a:Asset,m:Mesh) fails { Issue } {
+    m.validate_weight_values(a.version)?
+    a.validate_weight_joints(m)?
 }
 
 @derive(Copy)

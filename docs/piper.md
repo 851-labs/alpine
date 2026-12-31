@@ -6,7 +6,7 @@ A fox scout wears a rigid luminous band around a flexible tail. The opening is p
 
 ## Reproduce the proof
 
-Use Blood 0.0.25, Bash and GNU Make. No display is required.
+Use Blood 0.0.25, Bash and GNU Make. No display is required. See [checking skin weights](validation.md) for per-file diagnostics before rendering.
 
 ```sh
 make -j2 piper

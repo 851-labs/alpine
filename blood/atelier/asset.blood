@@ -47,6 +47,7 @@ pub fn asset_part(path:str) -> Asset needs { std.sys.Fs } fails { Issue, std.sys
     let raw=std.sys.Fs.read_text(path)?
     let part=std.json.decode<Asset>(raw) catch { _ => fail .Invalid("invalid asset JSON in $path") }
     need(part.version==1 || part.version==2,"unsupported asset version in $path")?
+    part.validate_part_weights(path)?
     part
 }
 
@@ -117,6 +118,14 @@ pub fn assemble(roots:[str]) -> Asset needs { std.sys.Fs } fails { Issue, std.sy
             a.meshes.push(mesh.clone())
         }
     }
+    // Joint definitions can come from a later part.
+    for mesh in a.meshes {
+        if owners.lookup("mesh/${mesh.name}") is .Some(file) {
+            a.validate_weight_joints(mesh) catch {
+                Issue.Invalid { reason } => fail .Invalid("$file: $reason")
+            }
+        }
+    }
     a
 }
 
@@ -182,6 +191,7 @@ pub fn Asset.validate(a:Asset) fails { Issue } {
         }
     }
     for mesh in a.meshes {
+        a.validate_weights(mesh)?
         a.anchor(mesh.joint)?
         a.paint(mesh.material)?
         if !mesh.second.is_empty() {
@@ -192,7 +202,6 @@ pub fn Asset.validate(a:Asset) fails { Issue } {
         need(mesh.sides>=3 && mesh.sides<=64,"expected 3..64 sides: ${mesh.name}")?
         if mesh.kind=="triangles" {
             mesh.validate_triangles()?
-            a.validate_weights(mesh)?
         } else if mesh.kind=="loft" {
             need(mesh.rings.len()>1,"loft needs rings: ${mesh.name}")?
             for r in mesh.rings {

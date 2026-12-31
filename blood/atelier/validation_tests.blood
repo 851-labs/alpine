@@ -1,0 +1,38 @@
+namespace atelier
+
+test "weighted parts must declare their own version before assembly" {
+    let part=Asset{meshes:[Mesh{name:"sleeve",kind:"triangles",material:"fabric",joint:"arm",
+        vertices:[Vertex{p:V{},weights:[Weight{bone:"arm",amount:1.0}]},
+                  Vertex{p:V{x:1.0},weights:[Weight{bone:"arm",amount:1.0}]},
+                  Vertex{p:V{y:1.0},weights:[Weight{bone:"hand",amount:1.0}]}],
+        indices:[0,1,2]}]}
+    let error=try {
+        part.validate_part_weights("cloth.part.json")?
+        ""
+    } catch { Issue.Invalid { reason } => reason.clone() }
+    assert error=="cloth.part.json: explicit weights need version 2 at sleeve vertex 0"
+
+    // The rig can be supplied by a separate part.
+    part.version=2
+    part.validate_part_weights("cloth.part.json")?
+    part.paints.push(Paint{name:"fabric",rgb:V{}})
+    part.joints.push(Joint{name:"arm"})
+    let missing=try {
+        part.validate()?
+        ""
+    } catch { Issue.Invalid { reason } => reason.clone() }
+    assert missing=="missing joint hand at sleeve vertex 2"
+    part.joints.push(Joint{name:"hand",parent:"arm"})
+    part.validate()?
+}
+
+test "procedural meshes cannot silently discard explicit weights" {
+    let a=Asset{version:2,paints:[Paint{name:"blue",rgb:V{}}],joints:[Joint{name:"root"}],
+        meshes:[Mesh{name:"cap",kind:"box",joint:"root",material:"blue",size:v(1.0,1.0,1.0),
+            vertices:[Vertex{p:V{},weights:[Weight{bone:"root",amount:1.0}]}]}]}
+    let rejected=try {
+        a.validate()?
+        false
+    } catch { Issue.Invalid { reason } => reason=="explicit weights need triangles at cap vertex 0" }
+    assert rejected
+}
