@@ -20,10 +20,11 @@ priv fn inspect_samples(array:std.json.Cursor,mode:str) fails { std.json.Bad,ate
             let sample=item
             loop {
                 if sample.next_field()? is .Some(f) {
-                    let common=mode!="blink" && (f.key_eq("head") || f.key_eq("points"))
+                    let common=(mode=="pair" || mode=="check") && (f.key_eq("head") || f.key_eq("points"))
+                    let paint=mode=="iris" && (f.key_eq("uv") || f.key_eq("points") || f.key_eq("target"))
                     let lids=mode=="blink" && (f.key_eq("left") || f.key_eq("right") || f.key_eq("wink"))
                     let reference=(mode=="check" && f.key_eq("target")) || (mode=="pair" && f.key_eq("locked"))
-                    if !f.key_eq("tick") && !common && !lids && !reference {
+                    if !f.key_eq("tick") && !common && !paint && !lids && !reference {
                         fail .Invalid("sample $i unknown field ${std.json.encode(f.key_str()?)}")
                     }
                 } else { break }
@@ -63,6 +64,7 @@ priv fn inspect(text:str,mode:str) fails { std.json.Bad,atelier.Issue } {
             else if !f.key_eq("version") && !f.key_eq("limit") &&
                 !(mode=="check" && (f.key_eq("names") || f.key_eq("neutral"))) &&
                 !(mode=="pair" && (f.key_eq("names") || f.key_eq("head_joint"))) &&
+                !(mode=="iris" && (f.key_eq("front") || f.key_eq("indices") || f.key_eq("at") || f.key_eq("neutral"))) &&
                 !(mode=="blink" && (f.key_eq("open") || f.key_eq("closed"))) {
                 fail .Invalid("unknown field ${std.json.encode(f.key_str()?)}")
             }

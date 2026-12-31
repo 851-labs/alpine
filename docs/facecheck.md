@@ -13,7 +13,7 @@ tool=build/facecheck/facecheck
 ```
 
 Use Blood 0.0.25. `make facecheck-build` builds only the tool. `make facecheck`
-checks exit codes for all four fixtures and malformed stdin. The final
+checks exit codes for all six fixtures and malformed stdin. The final
 standalone command above intentionally exits 1.
 
 ## Check a version 1 take against explicit targets
@@ -92,3 +92,10 @@ includes counts, first failure and the tick of the largest gap.
 All three commands accept a path or `-` and use the same exit codes.
 Only export points and weights you need for a particular comparison.
 [How the checks work](face.md) describes their limits.
+
+## Follow a painted landmark
+
+Use [facecheck iris](iris.md) to compare the head-space location of a paint
+coordinate against its intended position. Provide evaluated points and
+effective UVs for each tick. A fixed landmark can drift even when both lids
+move together.

@@ -1,0 +1,22 @@
+namespace facecheck
+
+test "hold the paint center through a blink or supply an intentional target" {
+    let data=r#"{"version":1,"limit":0.5,"at":[0.25,0.25],"front":[0,0,1],"neutral":[2,2,0],"indices":[0,1,2],"samples":[{"tick":0,"uv":[0,0,1,0,0,0.5],"points":[0,0,0,8,0,0,0,4,0]},{"tick":1,"uv":[0,0,1,0,0,1],"points":[0,0,0,8,0,0,0,4,0]},{"tick":2,"uv":[0,0,1,0,0,1],"points":[0,0,0,8,0,0,0,4,0],"target":[2,1,0]}]}"#
+    let result=iris(data)?
+    assert result.checked==3 && !result.pass && result.failed==1 && result.first_tick==1
+    assert result.point=="iris" && result.worst==1.0
+}
+
+test "uncovered paint reports its tick and malformed fields are refused" {
+    let data=r#"{"version":1,"limit":1,"at":[1,1],"front":[0,0,1],"neutral":[0,0,0],"indices":[0,1,2],"samples":[{"tick":42,"uv":[0,0,1,0,0,1],"points":[0,0,0,1,0,0,0,1,0]}]}"#
+    let message=try {
+        let result=iris(data)?
+        ""
+    } catch { atelier.Issue.Invalid {reason} => reason.clone() }
+    assert message.contains("tick 42") && message.contains("coverage")
+    let unknown=try {
+        let result=iris(r#"{"samples":[{"tick":5,"uvs":[1,2]}]}"#)?
+        ""
+    } catch { atelier.Issue.Invalid {reason} => reason.clone() }
+    assert unknown.contains("uvs")
+}

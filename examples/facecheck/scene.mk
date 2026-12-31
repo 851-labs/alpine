@@ -14,3 +14,5 @@ facecheck: $(facecheck)
 	@status=0; printf '{' | $(facecheck) check - || status=$$?; test "$$status" = 2
 	@status=0; $(facecheck) pair examples/facecheck/pair.json || status=$$?; test "$$status" = 1
 	$(facecheck) blink - < examples/facecheck/blink.json
+	$(facecheck) iris examples/facecheck/iris.json
+	@status=0; $(facecheck) iris - < examples/facecheck/slide.json || status=$$?; test "$$status" = 1

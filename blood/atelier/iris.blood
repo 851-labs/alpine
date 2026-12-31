@@ -1,0 +1,58 @@
+namespace atelier
+
+@derive(Copy)
+pub struct IrisUV { u:f64, v:f64 }
+
+@derive(Copy)
+pub struct IrisHit { point:V, triangle:u64, depth:f64 }
+
+priv fn iris_valid(p:IrisUV) -> bool {
+    face_magnitude(p.u.abs()) && face_magnitude(p.v.abs())
+}
+
+// Signed double area in paint space. Both windings are valid.
+priv fn iris_area(a:IrisUV,b:IrisUV,c:IrisUV) -> f64 {
+    (b.u-a.u)*(c.v-a.v)-(b.v-a.v)*(c.u-a.u)
+}
+
+// Larger projection toward the viewer wins. Exact ties keep the first triangle.
+pub fn iris_point(paint:[IrisUV],posed:[V],indices:[u64],at:IrisUV,front:V) -> IrisHit fails { Issue } {
+    need(iris_valid(at),"invalid iris paint coordinate")?
+    need(front.dot(front)>0.0 && face_magnitude(front.dot(front)),"invalid iris front direction")?
+    need(paint.len()==posed.len(),"iris paint and posed point counts differ")?
+    need(indices.len()>0 && indices.len()%3==0,"expected indexed iris triangles")?
+    for i in 0..paint.len() {
+        if !iris_valid(paint[i]) || !face_magnitude(posed[i].dot(posed[i])) {
+            fail .Invalid("invalid iris vertex $i")
+        }
+    }
+    let best=IrisHit{point:V{},triangle:0,depth:0.0}
+    let found=false
+    for i in 0..(indices.len()/3) {
+        let a=indices[3*i]
+        let b=indices[3*i+1]
+        let c=indices[3*i+2]
+        if a>=paint.len() || b>=paint.len() || c>=paint.len() {
+            fail .Invalid("bad iris index in triangle $i")
+        }
+        let area=iris_area(paint[a],paint[b],paint[c])
+        if !face_magnitude(area.abs()) { fail .Invalid("iris area overflow in triangle $i") }
+        if area==0.0 { continue }
+        let x=iris_area(paint[b],paint[c],at)/area
+        let y=iris_area(paint[c],paint[a],at)/area
+        let z=iris_area(paint[a],paint[b],at)/area
+        if !face_magnitude(x.abs()) || !face_magnitude(y.abs()) || !face_magnitude(z.abs()) {
+            fail .Invalid("invalid iris weights in triangle $i")
+        }
+        if x<0.0 || y<0.0 || z<0.0 { continue }
+        let point=posed[a].scale(x).add(posed[b].scale(y)).add(posed[c].scale(z))
+        let depth=point.dot(front)
+        if !face_magnitude(depth.abs()) { fail .Invalid("invalid iris depth in triangle $i") }
+        if !found || depth>best.depth {
+            best=IrisHit{point,triangle:i,depth}
+            found=true
+        }
+    }
+    need(found,"no iris coverage at (${at.u}, ${at.v})")?
+    best
+}

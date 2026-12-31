@@ -50,7 +50,7 @@ Use `make runner-stream` to [change visibility between frames](docs/runner.md#st
 
 Run `make runner-light` to [check the moving ground shadow](docs/runner.md#check-a-moving-shadow-on-cpu) against independent depth and lighting probes over 240 CPU frames. Use [`make runner-ground`](docs/runner.md#stream-two-passes) to check the same lighting through three reusable frame slots. The two-pass Metal version awaits hardware validation.
 
-Run `make atelier-test` to [check facial landmarks](docs/face.md) on a four-weight mask. The test follows a turning head and an authored jaw opening, then locates a lip pulled sideways during idle. Use [facecheck](docs/facecheck.md) to check evaluated points, compare two skinning passes or measure blink symmetry from a file or stdin.
+Run `make atelier-test` to [check facial landmarks](docs/face.md) on a four-weight mask. The test follows a turning head and an authored jaw opening, then locates a lip pulled sideways during idle. Use [facecheck](docs/facecheck.md) to check evaluated points, compare two skinning passes or measure blink symmetry from a file or stdin. Use [facecheck iris](docs/iris.md) to catch sliding paint on a moving eyelid.
 
 Run `make footing` for [foot placement checks on two different rigs](docs/footing.md). Use `build/footing/footing check FILE.json` with the posed foot markers from your own game. Use `build/footing/footing profile FILE.json` to [isolate a bad stance](docs/footing.md#find-a-single-bad-stance) and compare it with typical plant motion.
 

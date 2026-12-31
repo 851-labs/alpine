@@ -1,0 +1,50 @@
+namespace facecheck
+
+@derive(std.Json)
+priv struct PaintFrame {
+    tick:u64, uv:Vec<f64>, points:Vec<f64>, target:Vec<f64> = []
+}
+@derive(std.Json)
+priv struct PaintTake {
+    version:u64, limit:f64, at:Vec<f64>, front:Vec<f64>, neutral:Vec<f64>
+    indices:Vec<u64>, samples:Vec<PaintFrame>
+}
+
+priv fn paint_check(data:PaintTake) -> atelier.FaceReport fails { atelier.Issue } {
+    atelier.need(data.version==1,"expected facecheck version 1")?
+    atelier.need(data.at.len()==2,"expected UV pair in at")?
+    atelier.need(data.front.len()==3 && data.neutral.len()==3,"expected XYZ triples for front and neutral")?
+    let front=xyz(data.front,0)
+    let query=atelier.IrisUV{u:data.at[0],v:data.at[1]}
+    let take=atelier.FaceTake{limit:data.limit,landmarks:[],samples:[]}
+    take.landmarks.push(atelier.FaceLandmark{name:"iris",neutral:xyz(data.neutral,0)})
+    for s in data.samples {
+        let tick=s.tick
+        let n=s.points.len()/3
+        atelier.need(s.points.len()==n*3 && s.uv.len()==n*2,"expected matching XYZ and UV counts at tick $tick")?
+        atelier.need(s.target.len()==0 || s.target.len()==3,"expected XYZ target at tick $tick")?
+        let paint=Vec.with_capacity<atelier.IrisUV>(n)
+        let points=Vec.with_capacity<atelier.V>(n)
+        for i in 0..n {
+            paint.push(atelier.IrisUV{u:s.uv[2*i],v:s.uv[2*i+1]})
+            points.push(xyz(s.points,3*i))
+        }
+        let hit=atelier.iris_point(paint,points,data.indices,query,front) catch {
+            atelier.Issue.Invalid {reason} => fail .Invalid("tick $tick $reason")
+        }
+        let frame=atelier.FaceSample{tick,head:atelier.identity(),points:[hit.point]}
+        if s.target.len()!=0 { frame.target.push(xyz(s.target,0)) }
+        take.samples.push(move frame)
+    }
+    take.check()?
+}
+
+pub fn iris(text:str) -> atelier.FaceReport fails { atelier.Issue } {
+    try {
+        inspect(text,"iris")?
+        paint_check(std.json.decode<PaintTake>(text)?)?
+    } catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("expected $expected at byte $at")
+        atelier.Issue.Invalid {reason} => fail .Invalid(reason.clone())
+    }
+}

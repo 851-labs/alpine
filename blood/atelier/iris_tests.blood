@@ -1,0 +1,90 @@
+namespace atelier
+
+test "inversion uses interpolated depth across layers and keeps the first tie" {
+    let a=IrisUV{u:0.0,v:0.0}
+    let b=IrisUV{u:1.0,v:0.0}
+    let c=IrisUV{u:0.0,v:1.0}
+    let paint=[a,b,c,a,b,c]
+    let posed=[v(0.0,0.0,4.0),v(8.0,0.0,0.0),v(0.0,8.0,0.0),
+               v(1.0,0.0,2.0),v(9.0,0.0,2.0),v(1.0,8.0,2.0)]
+    let indices:Vec<u64> = [0,1,2,3,5,4]
+    let front=V{z:1.0}
+    let at=IrisUV{u:0.25,v:0.5}
+    let hit=iris_point(paint,posed,indices,at,front)?
+    assert hit.triangle==1 && hit.point.sub(v(3.0,4.0,2.0)).length()==0.0
+    let back=iris_point(paint,posed,indices,at,V{z:-1.0})?
+    assert back.triangle==0 && back.depth== -1.0
+    let tie=iris_point(paint,posed,indices,IrisUV{u:0.25,v:0.25},front)?
+    assert tie.triangle==0 && tie.depth==2.0
+    let edge=iris_point(paint,posed,indices,IrisUV{u:0.5,v:0.5},front)?
+    assert edge.triangle==1 && edge.point.x==5.0
+}
+
+// Two triangular sheets per lid. A paint switch changes the upper UV on
+// the near sheet while the posed points follow the same blink on both sides.
+priv fn iris_lid(base:f64,height:f64,switched:bool) -> f64 fails { Issue } {
+    let a=IrisUV{u:0.0,v:0.0}
+    let b=IrisUV{u:1.0,v:0.0}
+    let c=IrisUV{u:0.0,v:1.0}
+    let top=if switched { 2.0 } else { 1.0 }
+    let paint=[a,b,c,a,b,IrisUV{u:0.0,v:top}]
+    let points=[v(0.0,base,0.0),v(8.0,base,0.0),v(0.0,base+8.0,0.0),
+                v(0.0,base,1.0),v(8.0,base,1.0),v(0.0,base+height,1.0)]
+    let indices:Vec<u64> = [0,1,2,3,4,5]
+    let front=V{z:1.0}
+    let lid=iris_point(paint,points,indices,IrisUV{u:0.25,v:0.5},front)?
+    let steady=iris_point(paint,points,indices,IrisUV{u:0.25,v:0.0},front)?
+    assert steady.point.sub(v(2.0,base,1.0)).length()==0.0
+    assert lid.triangle==1
+    lid.point.y
+}
+
+priv fn iris_blink(delay:bool) -> FaceSyncReport fails { Issue } {
+    let heights:[f64;5]=[8.0,4.0,2.0,4.0,8.0]
+    let pairs:Vec<FaceControlPair> = []
+    let open_left=iris_lid(10.0,heights[0],false)?
+    let open_right=iris_lid(13.0,heights[0],false)?
+    for tick in 0..heights.len() {
+        let left=iris_lid(10.0,heights[tick],tick==1 || tick==2)?
+        let right=iris_lid(13.0,heights[tick],tick==2 || (tick==1 && !delay))?
+        pairs.push(FaceControlPair{tick,left:left-open_left,right:right-open_right})
+    }
+    face_sync(pairs,0.125)?
+}
+
+test "one late paint switch breaks a paired blink while the reference stays fixed" {
+    let synced=iris_blink(false)?
+    assert synced.pass && synced.checked==5 && synced.worst_gap==0.0
+    let late=iris_blink(true)?
+    assert !late.pass && late.failed==1 && late.first_tick==1
+    assert late.tick==1 && late.worst_gap==1.0
+}
+
+priv fn iris_invalid(paint:[IrisUV],points:[V],indices:[u64],at:IrisUV,front:V) -> bool {
+    try {
+        let unexpected=iris_point(paint,points,indices,at,front)?
+        false
+    } catch { Issue.Invalid {..} => true }
+}
+
+test "skip zero paint area and reject missing coverage or malformed input" {
+    let a=IrisUV{u:0.0,v:0.0}
+    let paint=[a,IrisUV{u:1.0,v:0.0},IrisUV{u:0.0,v:1.0},IrisUV{u:0.5,v:0.0}]
+    let points=[V{},V{x:1.0},V{y:1.0},V{z:5.0}]
+    let front=V{z:1.0}
+    let hit=iris_point(paint,points,[0,1,3,0,1,2],a,front)?
+    assert hit.triangle==1 && hit.depth==0.0
+    assert iris_invalid(paint,points,[0,1,3],a,front)
+    assert iris_invalid(paint,points,[0,1,2],IrisUV{u:0.9,v:0.9},front)
+    assert iris_invalid(paint,points,[],a,front)
+    assert iris_invalid(paint,points,[0,1],a,front)
+    assert iris_invalid(paint,points,[0,1,2,0,1,4],a,front)
+    assert iris_invalid(paint,[],[0,1,2],a,front)
+    assert iris_invalid(paint,points,[0,1,2],a,V{})
+    points[1].x=1e200
+    assert iris_invalid(paint,points,[0,1,2],a,front)
+    points[1].x=1.0
+    paint[1].u=1e200
+    paint[2].v=1e200
+    assert iris_invalid(paint,points,[0,1,2],a,front)
+}
