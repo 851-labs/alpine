@@ -1,0 +1,37 @@
+namespace atelier
+
+test "moving sun casters restore each changed texel once across an empty frame" {
+    let view=sun_view(V{},V{z:1.0},V{x:1.0},11,9,1.0)?
+    let ledge=Triangle{a:v(-5.0,-3.0,0.0),b:v(2.0,-3.0,0.0),c:v(-2.0,4.0,0.0),color:V{}}
+    let layered=view.canvas()
+    layered.cast(ledge)
+    let expected:u64=0
+    for frame in 0..4 {
+        let restored=layered.begin_frame()
+        assert restored==expected
+        let fresh=view.canvas()
+        fresh.cast(ledge)
+        for i in 0..99 { assert layered.buffer.depth[i]==fresh.buffer.depth[i] }
+
+        if frame!=2 {
+            let x=if frame==1 { 2.0f64 } else { -2.0f64 }
+            // Same footprint, two winning depths followed by a losing one.
+            for z in [1.0f64,3.0f64,2.0f64] {
+                let wing=Triangle{a:v(x-2.0,-2.0,z),b:v(x+2.0,-2.0,z),c:v(x,2.0,z),color:V{}}
+                layered.cast(wing)
+                fresh.cast(wing)
+            }
+        }
+
+        // Only moving geometry can leave positive depth in this fixture.
+        expected=0
+        for i in 0..99 {
+            assert layered.buffer.depth[i]==fresh.buffer.depth[i]
+            if fresh.buffer.depth[i]>0.0 { expected=expected+1 }
+        }
+        assert (expected==0)==(frame==2)
+        for p in [v(-2.0,0.0,2.5),v(2.0,0.0,2.5),v(-0.5,-1.5,0.5),v(-2.0,0.0,-0.5)] {
+            assert layered.visibility(p,0.01)==fresh.visibility(p,0.01)
+        }
+    }
+}

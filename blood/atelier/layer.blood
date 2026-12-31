@@ -1,0 +1,25 @@
+namespace atelier
+
+@derive(Copy)
+pub struct ShadowDepth { index:u64,depth:f64 }
+
+pub struct ShadowLayer {
+    marked:Vec<bool> = []
+    saved:Vec<ShadowDepth> = []
+}
+
+// Cast fixed geometry once before the first call. Each subsequent frame
+// starts with that same depth map. Only the first winning write per texel
+// saves a depth, even when several moving surfaces cross in front of it.
+pub fn SunMap.begin_frame(mut map:SunMap) -> u64 {
+    if map.layer.marked.is_empty() {
+        map.layer.marked=Vec.filled<bool>(map.buffer.depth.len(),false)
+    }
+    let count=map.layer.saved.len()
+    for entry in map.layer.saved {
+        map.buffer.depth[entry.index]=entry.depth
+        map.layer.marked[entry.index]=false
+    }
+    map.layer.saved.truncate(0)
+    count
+}

@@ -112,10 +112,12 @@ priv fn Buffer.crossing(mut buf:Buffer,cam:Lens,a:V,b:V,c:V,color:V) {
 }
 
 priv fn Buffer.fill(mut buf:Buffer,cam:Lens,a:V,b:V,c:V,color:V) {
-    buf.raster(cam.width,cam.height,a,b,c,color)
+    let layer=ShadowLayer{}
+    buf.raster(cam.width,cam.height,a,b,c,color,mut layer)
 }
 
-priv fn Buffer.raster(mut buf:Buffer,width:u64,height:u64,a:V,b:V,c:V,color:V) {
+priv fn Buffer.raster(mut buf:Buffer,width:u64,height:u64,a:V,b:V,c:V,color:V,mut layer:ShadowLayer) {
+    let track=!layer.marked.is_empty()
     let det=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
     if det.abs()<0.0000001 { return }
     let ux=(c.y-a.y)/det
@@ -139,6 +141,10 @@ priv fn Buffer.raster(mut buf:Buffer,width:u64,height:u64,a:V,b:V,c:V,color:V) {
             let d=a.z+u*(b.z-a.z)+w*(c.z-a.z)
             let i=y*width+x
             if d>buf.depth[i] {
+                if track && !layer.marked[i] {
+                    layer.saved.push(ShadowDepth{index:i,depth:buf.depth[i]})
+                    layer.marked[i]=true
+                }
                 buf.depth[i]=d
                 if buf.rgb.len()==0 { continue }
                 buf.rgb[i*3]=red
@@ -159,6 +165,7 @@ pub fn render(cam:Lens, triangles:[Triangle]) -> Buffer {
 // Nearest blockers win even when their coordinates relative to center are negative.
 pub struct SunMap {
     frame:Pose,width:u64,height:u64,texel:f64,buffer:Buffer
+    layer:ShadowLayer=ShadowLayer{}
 }
 
 // A host can build a light camera without allocating a CPU depth texture.
@@ -202,7 +209,7 @@ pub fn SunMap.cast(mut map:SunMap,tri:Triangle) {
     let a=map.location(tri.a)
     let b=map.location(tri.b)
     let c=map.location(tri.c)
-    map.buffer.raster(map.width,map.height,a,b,c,V{})
+    map.buffer.raster(map.width,map.height,a,b,c,V{},mut map.layer)
 }
 
 priv fn SunMap.tap(map:SunMap,x:f64,y:f64,z:f64) -> f64 {

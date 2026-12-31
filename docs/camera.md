@@ -165,7 +165,7 @@ units toward the sun. Too little can cause self-shadowing, too much can
 detach a contact shadow.
 
 This is a CPU depth map with a fixed footprint. Budget eight bytes per texel.
-Rebuild it for moving casters or changes in light direction. It assumes
+Rebuild it when the projection changes. It assumes
 opaque geometry and leaves material response and tone mapping to the caller.
 
 For sloping faces use `sun.visibility_on(point,geometric_normal,bias)`.
@@ -175,6 +175,37 @@ blocker. Use the geometric face normal before applying any normal map.
 At grazing incidence the plane estimate becomes less reliable. A normal
 with a component below 0.000001 in magnitude along the light direction
 falls back to a constant test depth.
+
+## Moving shadows under a fixed light
+
+Use one CPU depth map for a level with a moving player and fixed scenery.
+Cast the scenery before the first call to `begin_frame`. Keep the map
+alive across frames, even when the player camera moves.
+
+```blood
+let map=view.canvas()
+for tri in scenery { map.cast(tri) }
+for frame in frames {
+    let restored=map.begin_frame()
+    for tri in frame.casters { map.cast(tri) }
+    // Sample visibility or export depth here.
+}
+```
+
+Call `begin_frame` even on a frame with no moving casters. It restores the
+previously covered scenery and returns the number of distinct texels
+restored, initially zero. A closer write saves the old depth only once per
+texel. Later writes to that texel still use the usual nearest-depth test.
+A moving object behind a fixed wall costs no saved depths there.
+
+This uses one boolean per texel plus a saved index and depth per changed
+texel, with space retained across frames. For a moving sun, a new map
+extent or a change to the fixed geometry, start with a fresh canvas. If
+most texels change every frame, rebuilding can be cheaper. Calling
+`cast` without ever calling `begin_frame` keeps the original behavior.
+
+Run `make runner-test` to compare the layered map with a complete redraw
+across overlapping casters, movement and an empty frame.
 
 ## Sharing a light projection
 
