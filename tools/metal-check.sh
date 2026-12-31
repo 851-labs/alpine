@@ -22,7 +22,7 @@ TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/pennant.XXXXXXXX")
 export TMPDIR
 trap 'rm -rf -- "$TMPDIR"' EXIT
 export CLANG_MODULE_CACHE_PATH="$TMPDIR/modules"
-xcrun clang++ -std=c++17 -O2 -Wall -Wextra -fobjc-arc -DALPINE_METAL \
+xcrun clang++ -arch arm64 -mmacosx-version-min=15.0 -std=c++17 -O2 -Wall -Wextra -fobjc-arc -DALPINE_METAL \
     -I"$lib" tests/pennant.cpp platform/metal/probe.mm "$lib/pennant.a" \
     -framework Foundation -framework Metal -o "$TMPDIR/probe"
 "$TMPDIR/probe" "$TMPDIR"

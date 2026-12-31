@@ -13,7 +13,7 @@ struct Mesh {
 };
 
 // Synchronous offscreen test. Callers supply eight floats per vertex for
-// world and clip coordinates, plus width * height * 4 bytes for RGBA8.
+// world and clip coordinates, plus width * height * 4 bytes for RGBA8 and one float per depth pixel.
 bool probe(const char *shader, Mesh mesh, unsigned width, unsigned height,
-           float *samples, uint8_t *rgba);
+           float *samples, uint8_t *rgba, float *depth);
 }

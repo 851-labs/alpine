@@ -24,6 +24,10 @@ blank frame, a pixel outside the shape and a hole along an internal edge.
 
 The Metal probe is experimental. The first verified run covers the Linux CPU path. Apple hardware validation is pending.
 
+This probe targets Apple silicon, macOS 15 or newer and a macOS 15 SDK.
+It requests [Metal 3.1](https://developer.apple.com/documentation/metal/mtllanguageversion/version3_1)
+and uses a top-left framebuffer origin.
+
 On a Mac with Blood, GNU Make and the Apple developer tools already available,
 run `make pennant-metal` with GNU Make. Alternatively, prepare an Apple silicon
 library in a **separate output directory** on a Blood cross-build host.
@@ -41,8 +45,8 @@ bash tools/metal-check.sh build/apple/pennant build/metal
 
 The shell script uses the existing Apple compiler, Foundation and Metal.
 It needs no game, display, signing, network access or application install.
-The test submits a real indexed draw to a 640 × 480 RGBA8 texture in each
-pose. It also dispatches an inspection kernel that calls the same vertex
+The test submits a real indexed draw to 640 × 480 RGBA8 and Depth32Float
+targets in each pose. It clears depth to one and uses less-or-equal with writes enabled. It also dispatches an inspection kernel that calls the same vertex
 math and reads back six world and clip vectors per pose. Both stages request conservative
 [Metal math](https://developer.apple.com/documentation/metal/mtlcompileoptions/mathmode)
 with fast math disabled. The kernel and the draw are separate. The silhouette test checks the rasterized result.
@@ -54,6 +58,9 @@ Success requires all of the following.
 - The readback has no missing or extra coverage outside a one-pixel band
   around the visible outline. Internal edges have no exemption. Both tints
   must appear with at least 100 pixels apiece.
+- A sample near each triangle centroid matches projected depth within
+  0.00001 and perspective-correct tint within two byte values per channel.
+  This checks raster depth and tint placement independently of the kernel.
 - The process exits zero and prints `PASS Metal readback and two raster frames`.
   Only then use the new `pennant-0.ppm` and `pennant-1.ppm`. The RGB files
   preserve the clear color. Alpha is used as a coverage mask during testing.
@@ -84,6 +91,35 @@ The generated header gives element counts as separate arguments.
 | Palette | Four column-major float4x4 matrices |
 | Clip | One column-major float4x4 matrix |
 
+### Upload an existing Atelier rig
+
+For a validated indexed mesh, resolve the binding once in the same joint
+order used by the animation sampler. These are the two calls that fill the
+static buffers and the per-pose buffer, respectively.
+
+```blood
+let rest=asset.pose(0,true)?
+let binding=asset.bind_mesh(mesh,rest)?
+let vertices=Vec.filled<f32>(12*mesh.vertices.len(),0.0)
+let joints=Vec.filled<u16>(4*mesh.vertices.len(),0)
+let matrices=Vec.filled<f32>(16*rest.len(),0.0)
+assert binding.pack_skin(rest,tint,mut vertices,mut joints)
+let frame=asset.pose(tick,false)?
+assert atelier.skin_palette(rest,frame,mut matrices)
+```
+
+Keep the vertex and joint arrays between ticks. Upload triangle indices
+separately in their authored order after checking they fit in 16 bits. Tint
+is linear RGB in [0,1]. Repack when the mesh, weights, bind pose or joint
+order changes. Recompute only the palette for an animation edit. The
+[packing code](../blood/atelier/skin_buffers.blood) handles one to four
+influences, zeroes unused slots and rejects inconsistent rest points.
+Discard the output on failure. The
+[regression](../blood/atelier/skin_buffers_tests.blood) decodes the packed
+values and compares them with `Binding.points` across five sampled poses.
+
+### Remaining platform code
+
 The reusable [Metal probe](../platform/metal/probe.hpp) accepts those layouts
 with other mesh sizes. The [native bridge](../platform/metal/probe.mm) creates
 the device, compiles [MSL](../platform/metal/skin.metal), creates resources,
@@ -94,6 +130,6 @@ schedule uploads and draws without waiting per object.
 Blood owns the data, animation, bind conversion and camera. The platform
 bridge remains Objective-C++, shaders remain hand-written MSL and the
 independent verifier is C++17. This first probe does not cover presentation,
-material translation, normal skinning, depth testing, lighting, scene
+material translation, normal skinning, lighting, scene
 submission or performance. Keep existing render paths until their outputs
 are independently checked.

@@ -1,0 +1,61 @@
+namespace atelier
+
+// Resolve an existing binding once. Reuse this vertex buffer at every pose.
+// Each record is three float4 values (point, weights, linear tint). Each
+// matching joint record is a ushort4. Discard outputs on false.
+pub fn Binding.pack_skin(b:Binding,rest:[Pose],tint:V,mut vertex:[f32],mut joints:[u16]) -> bool {
+    let count=b.ends.len()
+    if count==0 || count>65536 || vertex.len()!=12*count || joints.len()!=4*count ||
+        rest.is_empty() || rest.len()>65536 ||
+        !(tint.x>=0.0 && tint.x<=1.0 && tint.y>=0.0 && tint.y<=1.0 &&
+          tint.z>=0.0 && tint.z<=1.0) { return false }
+    let start:u64=0
+    for i in 0..count {
+        let end=b.ends[i]
+        if end<=start || end-start>4 || end>b.influences.len() { return false }
+        let base=i*12
+        let first=b.influences[start]
+        if first.joint>=rest.len() { return false }
+        let point=rest[first.joint].point(first.point)
+        if !(point.dot(point)<=1e30) { return false }
+        vertex[base]=point.x.to_f32()
+        vertex[base+1]=point.y.to_f32()
+        vertex[base+2]=point.z.to_f32()
+        vertex[base+3]=1.0
+        let total=0.0
+        for k in 0..4 {
+            if start+k<end {
+                let w=b.influences[start+k]
+                if w.joint>=rest.len() || !(w.amount>=0.0 && w.amount<=1.0) { return false }
+                let gap=rest[w.joint].point(w.point).sub(point)
+                if !(gap.length()<=1e-7*(1.0+point.length())) { return false }
+                joints[4*i+k]=w.joint.to_u16()
+                vertex[base+4+k]=w.amount.to_f32()
+                total=total+w.amount
+            } else {
+                joints[4*i+k]=0
+                vertex[base+4+k]=0.0
+            }
+        }
+        if (total-1.0).abs()>1e-6 { return false }
+        vertex[base+8]=tint.x.to_f32()
+        vertex[base+9]=tint.y.to_f32()
+        vertex[base+10]=tint.z.to_f32()
+        vertex[base+11]=1.0
+        start=end
+    }
+    start==b.influences.len()
+}
+
+// Only the palette changes when playing an animation.
+pub fn skin_palette(rest:[Pose],frame:[Pose],mut matrices:[f32]) -> bool {
+    if rest.is_empty() || rest.len()>65536 || rest.len()!=frame.len() ||
+       matrices.len()!=16*rest.len() { return false }
+    for i in 0..rest.len() {
+        if !frame[i].palette(rest[i],mut matrices,i) { return false }
+    }
+    for i in 0..matrices.len() {
+        if !(matrices[i].abs()<=1e30) { return false }
+    }
+    true
+}

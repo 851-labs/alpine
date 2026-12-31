@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -99,12 +100,69 @@ bool negative_controls(const Packet &p) {
     return !bad.evaluate(samples);
 }
 
+// Probe a pixel near each triangle centroid. Depth is linear in screen
+// coordinates. Tint is perspective-correct, with weights divided by clip W.
+struct Pixel {
+    size_t index;
+    double z;
+    double rgb[3];
+};
+
+Pixel reference_pixel(int frame, int t) {
+    const double tint[][3] = {{.06,.79,.84},{1,.32,.17},{1,.79,.17}};
+    double x[3], y[3], z[3], w[3];
+    for (int j=0; j<3; ++j) {
+        auto c = metal_reference::vertex(frame,expected[3*t+j]);
+        x[j] = width*(1+c.x/c.w)*.5;
+        y[j] = height*(1-c.y/c.w)*.5;
+        z[j] = c.z/c.w;
+        w[j] = c.w;
+    }
+    const unsigned u = unsigned((x[0]+x[1]+x[2])/3);
+    const unsigned v = unsigned((y[0]+y[1]+y[2])/3);
+    if (u>=width || v>=height) std::abort();
+    const double dx=u+.5-x[0],dy=v+.5-y[0];
+    const double a=x[1]-x[0], b=x[2]-x[0], c=y[1]-y[0], d=y[2]-y[0];
+    const double s=(d*dx-b*dy)/(a*d-b*c), r=(a*dy-c*dx)/(a*d-b*c);
+    double lambda[] = {1-s-r,s,r};
+    Pixel out{v*width+u,0,{}};
+    double sum=0;
+    for (int j=0; j<3; ++j) {
+        out.z += lambda[j]*z[j];
+        const double weight=lambda[j]/w[j];
+        sum += weight;
+        for (int k=0; k<3; ++k)
+            out.rgb[k] += weight*tint[expected[3*t+j]/2][k];
+    }
+    for (auto &channel : out.rgb) channel *= 255/sum;
+    return out;
+}
+
+bool matches(const Pixel &p, float z, const unsigned char *rgb) {
+    if (!(std::abs(p.z-z)<=1e-5)) return false;
+    for (int i=0; i<3; ++i) if (!(std::abs(p.rgb[i]-rgb[i])<=2)) return false;
+    return true;
+}
+
+bool pixel_controls(int frame) {
+    for (int t=0;t<4;++t) {
+        const auto p=reference_pixel(frame,t);
+        unsigned char rgb[3];
+        for (int k=0; k<3; ++k) rgb[k]=std::lround(p.rgb[k]);
+        if (!matches(p,float(p.z),rgb) || matches(p,1.f,rgb)) return false;
+        std::swap(rgb[0],rgb[2]);
+        if (matches(p,float(p.z),rgb)) return false;
+    }
+    return true;
+}
+
 #ifdef ALPINE_METAL
 bool capture(const Packet &p, int frame, const char *directory) {
     float points[48]{};
     std::vector<unsigned char> rgba(width*height*4);
+    std::vector<float> depth(width*height);
     alpine::metal::Mesh mesh{6,4,12,p.vertex,p.joints,p.indices,p.palette,p.clip};
-    if (!alpine::metal::probe("platform/metal/skin.metal",mesh,width,height,points,rgba.data()) ||
+    if (!alpine::metal::probe("platform/metal/skin.metal",mesh,width,height,points,rgba.data(),depth.data()) ||
         !compare(points,frame,"Metal")) return false;
     double ndc[6][2];
     for (int i=0; i<6; ++i) {
@@ -113,6 +171,16 @@ bool capture(const Packet &p, int frame, const char *directory) {
         ndc[i][1] = c.y/c.w;
     }
     if (!metal_mask::check(rgba.data(),width,height,ndc)) return false;
+    for (int t=0; t<4; ++t) {
+        const auto q=reference_pixel(frame,t);
+        const auto rgb=rgba.data()+4*q.index;
+        if (!matches(q,depth[q.index],rgb)) {
+            std::fprintf(stderr, "frame=%d triangle=%d pixel=%zu depth=%.8g expected=%.8g "
+                "rgb=%u,%u,%u expected=%.2f,%.2f,%.2f\n", frame,t,q.index,depth[q.index],
+                q.z,unsigned(rgb[0]),unsigned(rgb[1]),unsigned(rgb[2]),q.rgb[0],q.rgb[1],q.rgb[2]);
+            return false;
+        }
+    }
     unsigned warm = 0, cool = 0;
     for (size_t j=0; j<rgba.size(); j+=4) {
         if (!rgba[j+3]) continue;
@@ -149,7 +217,7 @@ int main(int argc, char **argv) {
     if (p.fill(-1) || p.fill(2) || pennant_last_trap_code()) return 1;
     for (int frame=0; frame<=1; ++frame) {
         float samples[48];
-        if (!p.fill(frame) || !p.evaluate(samples) || !compare(samples,frame,"CPU")) return 1;
+        if (!pixel_controls(frame) || !p.fill(frame) || !p.evaluate(samples) || !compare(samples,frame,"CPU")) return 1;
         if (frame==1 && !negative_controls(p)) return 1;
 #ifdef ALPINE_METAL
         if (!capture(p,frame,argv[1])) return 1;

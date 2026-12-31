@@ -1,0 +1,59 @@
+namespace atelier
+
+// Decode the same column-major record as the shader, independently of Pose.
+priv fn unpack_skin(vertex:[f32],joints:[u16],palette:[f32],i:u64) -> V {
+    let out=V{}
+    for k in 0..4 {
+        let offset=16*joints[4*i+k].to_u64()
+        let weight=vertex[12*i+4+k].to_f64()
+        for col in 0..4 {
+            let j=offset+4*col
+            let axis=v(palette[j].to_f64(),palette[j+1].to_f64(),palette[j+2].to_f64())
+            out=out.add(axis.scale(weight*vertex[12*i+col].to_f64()))
+        }
+    }
+    out
+}
+
+test "one packed mesh follows a rotated hierarchy over multiple poses" {
+    let a=Asset{version:2,joints:[
+        Joint{name:"root",at:v(0.12,0.2,0.09),rest:V{y:32.0}},
+        Joint{name:"bend",parent:"root",at:V{y:0.5},rest:V{z: -40.0}},
+        Joint{name:"left",parent:"bend",at:V{x: -0.3},rest:V{x:7.0}},
+        Joint{name:"right",parent:"bend",at:V{x:0.3},rest:V{x: -19.0}}
+    ],tracks:[
+        Track{joint:"root",keys:[Key{tick:0},Key{tick:20,turn:v(2.0,23.0,7.0)}]},
+        Track{joint:"bend",keys:[Key{tick:0},Key{tick:20,turn:V{x:55.0}}]},
+        Track{joint:"left",keys:[Key{tick:0},Key{tick:20,offset:V{z:0.07}}]}
+    ]}
+    let m=Mesh{name:"fin",kind:"triangles",joint:"bend",material:"blue",
+        offset:V{x:0.12},indices:[0,1,2],vertices:[
+            Vertex{p:v(-0.2,0.1,0.03),weights:[Weight{bone:"left",amount:1.0}]},
+            Vertex{p:v(0.2,0.1,-0.04),weights:[Weight{bone:"right",amount:1.0}]},
+            Vertex{p:v(0.0,0.7,0.1),weights:[Weight{bone:"right",amount:0.4},
+                Weight{bone:"root",amount:0.1},Weight{bone:"bend",amount:0.3},
+                Weight{bone:"left",amount:0.2}]}]}
+    a.validate_weights(m)?
+    let rest=a.pose(0,true)?
+    let skin=a.bind_mesh(m,rest)?
+    let vertices=Vec.filled<f32>(36,8.0)
+    let joints=Vec.filled<u16>(12,99)
+    let palette=Vec.filled<f32>(64,0.0)
+    assert skin.pack_skin(rest,v(0.1,0.5,1.0),mut vertices,mut joints)
+    assert joints[0]==2 && joints[1]==0 && vertices[5]==0.0
+    assert joints[8]==3 && joints[9]==0 && joints[10]==1 && joints[11]==2
+    assert vertices[10]==1.0 && vertices[11]==1.0
+    for step in 0..5 {
+        let frame=a.pose(5*step,false)?
+        let expected=skin.points(frame)
+        assert skin_palette(rest,frame,mut palette)
+        for i in 0..3 {
+            assert unpack_skin(vertices,joints,palette,i).sub(expected[i]).length()<1e-6
+        }
+    }
+    let short=Vec.filled<f32>(63,0.0)
+    assert !skin_palette(rest,rest,mut short)
+    let wrong=rest.clone()
+    wrong[2].p.x=wrong[2].p.x+0.01
+    assert !skin.pack_skin(wrong,V{},mut vertices,mut joints)
+}
