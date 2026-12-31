@@ -31,4 +31,19 @@ test "omitting optional fields still selects the documented defaults" {
     let take=parse_input("example.json",text)?
     let r=take.check()?
     assert r.pass && r.hover.worst==0.5 && r.correction.checked==0
+    let input=load_input("example.json",text)?
+    assert input.encode_report(r)==std.json.encode(r)
+}
+
+test "first and worst slide retain the source time of the exact marker" {
+    let text=r#"{"version":1,"name":"step","limits":{"slide":1,"hover":1,"sink":1},"samples":[{"tick":3,"foot":"L","mode":"plant","point":[0,2,0],"target":[0,0,0]},{"tick":3,"source_tick":80,"foot":"R","mode":"plant","point":[2,0,0],"target":[0,0,0]},{"tick":4,"source_tick":80,"foot":"R","mode":"plant","point":[0,0,0],"target":[0,0,0]},{"tick":5,"source_tick":83,"foot":"R","mode":"plant","point":[3,0,0],"target":[0,0,0]}]}"#
+    let input=load_input("step.json",text)?
+    let p=stance.profile(input.take)?
+    let m=p.report.slide
+    assert m.failed==2 && m.first_tick==3 && m.tick==5 && m.worst==3.0
+    assert p.stances.len()==2 && p.stances[1].count==3
+    let report=input.encode_report(p.report)
+    assert report.contains("\"first_source_tick\":80") && report.contains("\"source_tick\":83")
+    assert report.contains("\"source_tick\":null")
+    assert input.encode_profile(p).contains(report)
 }

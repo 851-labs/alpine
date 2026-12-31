@@ -1,0 +1,53 @@
+namespace footing
+
+// The checker has already resolved ties and validated uniqueness per marker.
+priv fn source(input:Input,tick:u64,foot:str) -> Option<u64> {
+    if foot.is_empty() { return .None }
+    for i in 0..input.clock.len() {
+        let s=input.take.samples[i]
+        if s.tick==tick && s.foot==foot { return input.clock[i].source_tick.clone() }
+    }
+    .None
+}
+
+@derive(std.Json)
+priv struct TimedMetric {
+    limit:f64, checked:u64, failed:u64
+    worst:f64, tick:u64, foot:str, source_tick:Option<u64>
+    first_tick:u64, first_foot:str, first_source_tick:Option<u64>
+}
+
+priv fn metric(input:Input,m:atelier.ContactMetric) -> TimedMetric {
+    TimedMetric{limit:m.limit,checked:m.checked,failed:m.failed,
+        worst:m.worst,tick:m.tick,foot:m.foot.clone(),source_tick:source(input,m.tick,m.foot),
+        first_tick:m.first_tick,first_foot:m.first_foot.clone(),
+        first_source_tick:source(input,m.first_tick,m.first_foot)}
+}
+
+@derive(std.Json)
+priv struct TimedReport {
+    name:str, pass:bool, samples:u64, plants:u64, slides:u64, free:u64
+    slide:TimedMetric, hover:TimedMetric, sink:TimedMetric, correction:TimedMetric
+}
+
+priv fn timed(input:Input,r:atelier.ContactReport) -> TimedReport {
+    TimedReport{name:r.name.clone(),pass:r.pass,samples:r.samples,plants:r.plants,
+        slides:r.slides,free:r.free,slide:metric(input,r.slide),hover:metric(input,r.hover),
+        sink:metric(input,r.sink),correction:metric(input,r.correction)}
+}
+
+@derive(std.Json)
+priv struct TimedProfile {
+    report:TimedReport, typical:Option<stance.Medians>, stances:Vec<stance.PlantStance>
+}
+
+pub fn Input.encode_report(input:Input,r:atelier.ContactReport) -> str {
+    if input.clock.is_empty() { return std.json.encode(r) }
+    std.json.encode(timed(input,r))
+}
+
+pub fn Input.encode_profile(input:Input,p:stance.Profile) -> str {
+    if input.clock.is_empty() { return std.json.encode(p) }
+    std.json.encode(TimedProfile{report:timed(input,p.report),
+        typical:p.typical.clone(),stances:p.stances.clone()})
+}

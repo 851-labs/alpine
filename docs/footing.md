@@ -49,6 +49,21 @@ A planted marker travels with a platform, then lifts into free motion.
    Without paired poses, omit that limit. The report then shows zero
    correction checks. No conclusion about overcorrection is possible.
 
+### Match live and replay samples
+
+Keep `tick` as the frame index for a replay. Add an optional `source_tick`
+to each marker to record the simulation tick that supplied the pose. For
+example, replay frames 3 and 4 can both carry `"source_tick":80`. Use the
+same simulation clock in the live export. Only `tick` controls ordering,
+marker uniqueness and stance boundaries.
+
+When any sample supplies `source_tick`, each metric in `check` and in the
+`report` of `profile` includes `source_tick` for the worst sample and
+`first_source_tick` for the first failure. Each comes from the exact
+`tick` and `foot` pair. A missing sample clock or absent event gives
+`null`. Zero is a valid clock value. Use unsigned 64-bit integers. Omit
+the field throughout to retain the original report format.
+
 ### Declare intent explicitly
 
 | Mode | Checks | Example |

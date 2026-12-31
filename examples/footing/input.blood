@@ -2,8 +2,9 @@ namespace footing
 
 // A misspelled optional field would silently select its default. Walk the
 // keys without building a second copy of every coordinate and frame.
-priv fn fields(obj:std.json.Cursor,label:str,allowed:[str]) fails { std.json.Bad,atelier.Issue } {
+priv fn fields(obj:std.json.Cursor,label:str,allowed:[str]) -> bool fails { std.json.Bad,atelier.Issue } {
     let c=obj
+    let timed=false
     loop {
         if c.next_field()? is .Some(f) {
             let known=false
@@ -11,23 +12,26 @@ priv fn fields(obj:std.json.Cursor,label:str,allowed:[str]) fails { std.json.Bad
                 if f.key_eq(name) { known=true; break }
             }
             if !known { fail .Invalid("$label unknown field ${std.json.encode(f.key_str()?)}") }
+            if f.key_eq("source_tick") { timed=true }
         } else { break }
     }
+    timed
 }
 
-priv fn inspect(path:str,text:str) fails { std.json.Bad,atelier.Issue } {
+priv fn inspect(path:str,text:str) -> bool fails { std.json.Bad,atelier.Issue } {
     let root=std.json.Cursor.new(text)
+    let timed=false
     loop {
         if root.next_field()? is .Some(f) {
             let key=f.key_str()?
             if key=="limits" {
-                fields(f.value,"$path limits",["slide","hover","sink","correction"])?
+                let _=fields(f.value,"$path limits",["slide","hover","sink","correction"])?
             } else if key=="samples" {
                 let samples=f.value
                 let i=0u64
                 loop {
                     if samples.next_elem()? is .Some(item) {
-                        fields(item,"$path sample $i",["tick","foot","mode","point","target","normal","raw"])?
+                        if fields(item,"$path sample $i",["tick","source_tick","foot","mode","point","target","normal","raw"])? { timed=true }
                         i=i+1
                     } else { break }
                 }
@@ -36,14 +40,34 @@ priv fn inspect(path:str,text:str) fails { std.json.Bad,atelier.Issue } {
             }
         } else { break }
     }
+    timed
 }
 
-pub fn parse_input(path:str,text:str) -> atelier.ContactTake fails { atelier.Issue } {
+// Decode only the extra column alongside the original contact take.
+@derive(std.Json)
+pub struct ClockSample { source_tick:Option<u64> = .None }
+
+@derive(std.Json)
+priv struct Clock { samples:Vec<ClockSample> }
+
+pub struct Input { take:atelier.ContactTake, clock:Vec<ClockSample> = [] }
+
+pub fn load_input(path:str,text:str) -> Input fails { atelier.Issue } {
     try {
-        inspect(path,text)?
-        std.json.decode<atelier.ContactTake>(text)?
+        let timed=inspect(path,text)?
+        let input=Input{take:std.json.decode<atelier.ContactTake>(text)?}
+        if timed {
+            let clock=std.json.decode<Clock>(text)?
+            input.clock=move clock.samples
+        }
+        move input
     } catch {
         std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
         atelier.Issue.Invalid {reason} => fail .Invalid(reason.clone())
     }
+}
+
+pub fn parse_input(path:str,text:str) -> atelier.ContactTake fails { atelier.Issue } {
+    let input=load_input(path,text)?
+    move input.take
 }

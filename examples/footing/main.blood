@@ -46,11 +46,11 @@ priv fn demo() -> Demo fails { atelier.Issue } {
     result
 }
 
-priv fn read(path:str) -> atelier.ContactTake needs { std.sys.Fs,std.sys.Stdio }
+priv fn read(path:str) -> Input needs { std.sys.Fs,std.sys.Stdio }
     fails { atelier.Issue,std.sys.IoError,std.Malformed } {
     let text=if path=="-" { std.sys.Stdio.read_all_bytes(67108864)?.to_str()? }
              else { std.sys.Fs.read_text(path)? }
-    parse_input(path,text)?
+    load_input(path,text)?
 }
 
 priv fn run(args:[str]) -> bool needs { std.sys.Fs,std.sys.Stdio }
@@ -74,14 +74,14 @@ priv fn run(args:[str]) -> bool needs { std.sys.Fs,std.sys.Stdio }
         "footing demo | emit NAME | check FILE... | profile FILE...")?
     let passed=true
     for path in args[1..] {
-        let take=read(path)?
+        let input=read(path)?
         if args[0]=="profile" {
-            let result=stance.profile(take)?
-            std.sys.Stdio.write_out(std.json.encode(result))?
+            let result=stance.profile(input.take)?
+            std.sys.Stdio.write_out(input.encode_profile(result))?
             if !result.report.pass { passed=false }
         } else {
-            let result=take.check()?
-            std.sys.Stdio.write_out(std.json.encode(result))?
+            let result=input.take.check()?
+            std.sys.Stdio.write_out(input.encode_report(result))?
             if !result.pass { passed=false }
         }
         std.sys.Stdio.write_out("\n")?
