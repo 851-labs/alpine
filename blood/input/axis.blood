@@ -4,7 +4,6 @@ pub fn main() {}
 
 // Quantize signed controller input to a digital command.
 // A negative dead zone behaves like zero.
-@export("alpine_axis_turn")
 pub fn turn(raw:i32, dead:i32) -> i32 {
     let threshold = if dead < 0 { 0 } else { dead }
     if raw > threshold { 1 } else if raw < -threshold { -1 } else { 0 }
@@ -17,3 +16,6 @@ test "symmetric inclusive dead zone" {
     assert turn(-501,500) == -1
     assert turn(0,-1) == 0
 }
+
+@export("alpine_axis_turn")
+pub fn turn_abi(raw:i32, dead:i32) -> i32 { turn(raw,dead) }

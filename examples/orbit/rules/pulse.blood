@@ -1,17 +1,14 @@
 namespace orbit
 
 // Each pulse has a safe arc and a hazard across the ring.
-@export("orbit_target")
 pub fn target(wave:i32) -> i32 {
     (wave * 43 + (wave % 5) * 18 + 20) % 120
 }
 
-@export("orbit_period")
 pub fn period(wave:i32) -> i32 {
     if wave < 10 { 100 - wave * 4 } else { 60 }
 }
 
-@export("orbit_hit")
 pub fn hit(position:i32, center:i32) -> i32 {
     let delta = (position + 120 - center) % 120
     if delta <= 6 || delta >= 114 { 1 }

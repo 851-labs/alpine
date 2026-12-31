@@ -1,0 +1,70 @@
+namespace sim
+
+@derive(Copy,std.Eq)
+priv struct Trail { x:i64, last:i64 }
+priv fn walk(state:Trail,input:i64,tick:u64) -> Result<Trail,str> {
+    if input==0 || state.x+input>20 { return .Err("rejected step") }
+    .Ok(Trail{x:state.x+input,last:state.x})
+}
+
+test "restore at tick 3, evict, wrap and correct the native trail fixture" {
+    let h=history<Trail,i64>(Trail{x:9,last:5},3,2)
+    for step in [1i64,2,3] { h.step(step,walk)? }
+    assert h.oldest()==4 && h.current.x==15
+    assert !h.correct(3,5,walk)? && !h.correct(6,5,walk)?
+    let ok=h.correct(4,0,walk) catch { Rejected {tick,..} => tick!=4 }
+    assert !ok && h.current.x==15
+    assert h.correct(4,7,walk)?
+    assert h.current.last==17
+    assert h.correct(5,1,walk)? && h.current.x==18
+    assert h.at(4)==Option.Some(Trail{x:10,last:9})
+    assert h.at(6)==Option.Some(h.current)
+    assert h.at(3) is .None
+}
+
+test "a later rejection leaves the previous suffix and the old command intact" {
+    let h=history<Trail,i64>(Trail{x:1,last:0},0,4)
+    for i in 0..4 { h.step(3,walk)? }
+    let ok=h.correct(1,12,walk) catch { Rejected {tick,..} => tick!=3 }
+    assert !ok && h.current.x==13
+    assert h.at(2)==Option.Some(Trail{x:7,last:4})
+    assert h.correct(0,4,walk)? && h.current.x==14
+    let failed=try {
+        h.step(0,walk)?
+        false
+    } catch { Rejected {tick,..} => tick==4 }
+    assert failed && h.tick==4 && h.oldest()==0 && h.current.x==14
+}
+
+test "zero capacity still steps" {
+    let h=history<Trail,i64>(Trail{x:0,last:0},0,0)
+    h.step(1,walk)?
+    assert h.oldest()==1 && !h.correct(0,2,walk)?
+}
+
+priv fn tally(x:u64,y:u64,t:u64) -> Result<u64,str> { .Ok((x*17+y+t)%65521) }
+
+test "every retained correction across repeated wraps agrees with replay from origin" {
+    for cap in [1u64,2,3,7,16] {
+        let h=history<u64,u64>(13,5,cap)
+        for i in 0..60 { h.step(i%9,tally)? }
+        for t in h.oldest()..h.tick {
+            let copy=h.clone()
+            assert copy.correct(t,10,tally)?
+            let reference=history<u64,u64>(13,5,0)
+            for i in 0..60 {
+                reference.step(if i+5==t { 10 } else { i%9 },tally)?
+                if reference.tick>=h.oldest() { assert copy.at(reference.tick)==Option.Some(reference.current) }
+            }
+        }
+    }
+}
+
+test "an exhausted clock cannot partially commit a step" {
+    let h=history<u64,u64>(4,18446744073709551615,2)
+    let rejected=try {
+        h.step(0,tally)?
+        false
+    } catch { Rejected {..} => true }
+    assert rejected && h.frames.len()==0 && h.current==4
+}

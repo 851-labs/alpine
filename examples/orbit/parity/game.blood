@@ -1,0 +1,32 @@
+namespace parity
+
+@derive(Copy)
+pub struct State {
+    angle:i32=0, wave:i32=0, age:i32=0
+    points:i32=0, combo:i32=0, result:i32=0, hits:i32=0
+}
+
+// The clock and history do not know the rules. Every output, including the
+// score on an arrival tick, reads the same pre-command state as native World.
+pub fn step(before:State,turn:i32,tick:u64) -> Result<State,str> {
+    if turn< -1 || turn>1 { return .Err("bad turn") }
+    let next=before
+    next.angle=orbit.steer(before.angle,turn)
+    if before.age+1==orbit.period(before.wave) {
+        next.wave=before.wave+1
+        next.age=0
+        let hit=orbit.hit(before.angle,orbit.target(before.wave))
+        next.result=hit
+        next.points=orbit.points(before.points,before.combo,hit)
+        next.combo=if hit==1 { before.combo+1 } else { 0 }
+        if hit==1 { next.hits=before.hits+1 }
+    } else {
+        next.age=before.age+1
+    }
+    .Ok(next)
+}
+
+pub fn row(phase:str,h:sim.History<State,i32>) -> str {
+    let s=h.current
+    "$phase ${h.tick} ${s.angle} ${s.wave} ${s.age} ${s.points} ${s.combo} ${s.result} ${s.hits}"
+}

@@ -26,7 +26,7 @@ Run `make beacon-kits` to compose two optional equipment packages in parallel an
 
 Crosswind’s simulation and runtime, the asset loader, mesh generation, materials, rig, animation, skinning, CPU rasterizer and verification harness run in Blood. JSON holds editable data. Bash and Make bootstrap builds. FFmpeg packages optional images and movies.
 
-The existing fixed-step world, collision, history, native rendering and window code still use C++17 with Blood gameplay. The existing feature planner and screenshot checks still use Python. Keep those paths usable through migration. Move behavior into Blood behind repeatable fixtures, compare state and images at known ticks, and preserve the pinned native interfaces for consumers. The first Blood game bundle targets the build host. Broader gameplay systems and cross-platform packaging still need migration and verification.
+The native world, collision, history, rendering and window interfaces still use C++17 with Blood gameplay. The clock and history now have Blood implementations with native parity tests. The existing feature planner and screenshot checks still use Python. Keep those paths usable through migration. Move behavior into Blood behind repeatable fixtures, compare state and images at known ticks, and preserve the pinned native interfaces for consumers. The first Blood game bundle targets the build host. Broader gameplay systems and cross-platform packaging still need migration and verification.
 
 ## Ride Skyferry
 
@@ -62,6 +62,10 @@ make play
 ```
 
 Run `make screenshot-test` with Python 3 and FFmpeg to check that the documentation PNGs use RGB24 and decode to fully opaque, nonblank frames. The optional `make display-test` also exercises a fresh Orbit capture using Xvfb, xauth, xdotool, xwd and timeout. Run `make screenshots` to regenerate the images from Orbit, Relay, Tideway, Skyferry, Beacon, Crosswind and Piper. This builds the Relay window with CMake and Ninja.
+
+## Run a simulation in Blood
+
+Use [the Blood clock and history package](docs/simulation.md) to drive fixed steps and correct retained inputs. `make parity` compares a Blood Orbit host with the native host, including the first scoring correction and every tick of the full game.
 
 ## Embed a simulation
 

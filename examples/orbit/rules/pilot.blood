@@ -1,6 +1,5 @@
 namespace orbit
 
-@export("orbit_move")
 pub fn steer(position:i32, direction:i32) -> i32 {
     (position + direction + 120) % 120
 }

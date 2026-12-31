@@ -9,12 +9,18 @@ export BLOOD_CACHE_DIR="$TMPDIR/cache"
 mkdir -m700 "$BLOOD_CACHE_DIR"
 entry=()
 if [[ ${4:-} == exe && -n ${5:-} ]]; then
-    # Isolate a flat Blood app and its local library from unrelated packages.
-    mkdir -p "$TMPDIR/project/"{app,lib}
+    # Keep only the flat app and its explicitly selected local packages in scope.
+    mkdir -p "$TMPDIR/project/app"
     cp "$1"/*.blood "$TMPDIR/project/app/"
-    cp "$5"/*.blood "$TMPDIR/project/lib/"
+    index=0
+    for package in "${@:5}"; do
+        member="$TMPDIR/project/packages/$index"
+        mkdir -p "$member"
+        cp "$package"/*.blood "$member/"
+        index=$((index+1))
+    done
     cd "$TMPDIR/project"
-    echo 'Workspace { members: ["app","lib"] }' >workspace.blood
+    echo 'Workspace { members: ["app","packages/*"] }' >workspace.blood
     entry=("$3.main")
 else
     cd "$1"

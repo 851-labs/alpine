@@ -1,0 +1,70 @@
+namespace sim
+
+pub struct Rejected { tick:u64, reason:str }
+@derive(Copy)
+pub struct Frame<S:Copy,I:Copy> { before:S, input:I }
+pub struct History<S:Copy,I:Copy> {
+    current:S, tick:u64, capacity:u64, head:u64=0
+    frames:Vec<Frame<S,I>> = []
+}
+
+pub fn history<S:Copy,I:Copy>(initial:S,tick:u64,capacity:u64) -> History<S,I> {
+    History<S,I>{current:initial,tick,capacity}
+}
+pub fn History.oldest<S:Copy,I:Copy>(h:History<S,I>) -> u64 { h.tick-h.frames.len() }
+
+priv fn History.index<S:Copy,I:Copy>(h:History<S,I>,tick:u64) -> u64 {
+    // Until the first wrap, slots start at zero even for restored games
+    // whose initial tick did not coincide with a multiple of capacity.
+    let start=h.tick-h.frames.len()
+    if h.frames.len()<h.capacity { return tick-start }
+    (h.head+(tick-start))%h.capacity
+}
+
+pub fn History.at<S:Copy,I:Copy>(h:History<S,I>,tick:u64) -> Option<S> {
+    if tick==h.tick { return .Some(h.current) }
+    if tick<h.oldest() || tick>h.tick { return .None }
+    .Some(h.frames[h.index(tick)].before)
+}
+
+pub fn History.step<S:Copy,I:Copy>(mut h:History<S,I>,input:I,
+    rule:(S,I,u64) -> Result<S,str>) fails { Rejected } {
+    if h.tick==18446744073709551615 { fail Rejected{tick:h.tick,reason:"tick exhausted"} }
+    let next=match rule(h.current,input,h.tick) {
+        .Ok(s) => s
+        .Err(reason) => fail Rejected{tick:h.tick,reason:reason.clone()}
+    }
+    if h.capacity>0 {
+        let saved=Frame<S,I>{before:h.current,input}
+        if h.frames.len()<h.capacity { h.frames.push(saved) }
+        else {
+            h.frames[h.head]=saved
+            h.head=(h.head+1)%h.capacity
+        }
+    }
+    h.current=next
+    h.tick=h.tick+1
+}
+
+// Replay in temporary storage. A rejecting rule must leave every retained
+// snapshot and every input, including the replacement, untouched.
+pub fn History.correct<S:Copy,I:Copy>(mut h:History<S,I>,tick:u64,replacement:I,
+    rule:(S,I,u64) -> Result<S,str>) -> bool fails { Rejected } {
+    if tick<h.oldest() || tick>=h.tick { return false }
+    let state=h.frames[h.index(tick)].before
+    let staged=Vec.with_capacity<Frame<S,I>>(h.tick-tick)
+    for t in tick..h.tick {
+        let input=if t==tick { replacement } else { h.frames[h.index(t)].input }
+        staged.push(Frame<S,I>{before:state,input})
+        state=match rule(state,input,t) {
+            .Ok(s) => s
+            .Err(reason) => fail Rejected{tick:t,reason:reason.clone()}
+        }
+    }
+    for i in 0..staged.len() {
+        let index=h.index(tick+i)
+        h.frames[index]=staged[i].clone()
+    }
+    h.current=state
+    true
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "parity"
+    entry: "parity.main"
+    deps: [Dep { name: "sim" }, Dep { name: "orbit" }, Dep { name: "axis" }]
+}

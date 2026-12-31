@@ -1,0 +1,17 @@
+namespace orbit
+
+// Preserve the native entry points while Blood consumers import plain rules.
+@export("orbit_move")
+pub fn steer_abi(position:i32, direction:i32) -> i32 { steer(position,direction) }
+
+@export("orbit_target")
+pub fn target_abi(wave:i32) -> i32 { target(wave) }
+
+@export("orbit_period")
+pub fn period_abi(wave:i32) -> i32 { period(wave) }
+
+@export("orbit_hit")
+pub fn hit_abi(position:i32, center:i32) -> i32 { hit(position,center) }
+
+@export("orbit_score")
+pub fn points_abi(score:i32, combo:i32, result:i32) -> i32 { points(score,combo,result) }

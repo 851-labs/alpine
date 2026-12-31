@@ -1,0 +1,69 @@
+namespace parity
+
+pub enum Failure { Mismatch { detail:str } }
+
+priv fn compare(rows:[str],index:u64,actual:str) fails { Failure } {
+    if index>=rows.len() { fail .Mismatch("native trace ended before $actual") }
+    if rows[index]!=actual { fail .Mismatch("native ${rows[index]}, Blood $actual") }
+}
+
+priv fn verify(rows:[str]) fails { Failure,sim.Rejected } {
+    let predicted=sim.history<State,i32>(State{},0,100)
+    for i in 0..100 {
+        let turn=axis.turn(if i<13 { 32000 } else { 0 },4000)
+        predicted.step(turn,step)?
+        compare(rows,i,row("predict",predicted))?
+    }
+    assert predicted.current.hits==0 && predicted.correct(98,1,step)?
+    assert predicted.tick==100 && predicted.current.points==10
+    compare(rows,100,row("correct",predicted))?
+    let index:u64=101
+    let clock=sim.Clock{}
+    for ns in [1i64,16666665,1,4000000,33333333,2312345678,-2,0,7681234] {
+        let count=clock.advance(ns)
+        compare(rows,index,"clock $ns $count ${clock.phase}")?
+        index=index+1
+    }
+    let h=sim.history<State,i32>(State{},0,0)
+    for i in 0..1420 {
+        let diff=(orbit.target(h.current.wave)-h.current.angle+120)%120
+        let turn:i32=if diff==0 { 0 } else if diff<=60 { 1 } else { -1 }
+        h.step(turn,step)?
+        compare(rows,index,row("game",h))?
+        index=index+1
+    }
+    if index!=rows.len() { fail .Mismatch("native trace has extra rows") }
+    assert h.current.points==580 && h.current.wave==20 && h.current.hits==20
+}
+
+pub fn main() fails { std.sys.IoError,sim.Rejected,Failure } {
+    provide { std.sys.Host } {
+        let args=std.os.args()
+        assert args.len()==1
+        let native=std.sys.command(args[0])
+        native.args.push("--trace")
+        native.timeout_ns=10000000000
+        let output=std.sys.Process.run_status(native)?
+        if output.status!=std.sys.Exit.Code(0) { fail .Mismatch("native trace failed") }
+        let rows=output.stdout.trim().lines()
+        verify(rows) catch {
+            Failure.Mismatch {detail} => {
+                std.sys.Stdio.eprintln(detail)
+                std.sys.Process.exit(1)
+            }
+            _ => ?
+        }
+        // A native regression must stop at its first mismatched observation.
+        let drift=rows.clone()
+        drift[110]="game 1 injected drift"
+        let caught=try {
+            verify(drift)?
+            false
+        } catch {
+            Failure.Mismatch { detail } => detail.contains("game 1 injected drift, Blood game 1 ")
+            _ => ?
+        }
+        assert caught
+        std.sys.Stdio.write_out("{\"matched_rows\":${rows.len()},\"correction_tick\":98,\"ticks\":1420,\"hits\":20,\"points\":580}\n")?
+    }
+}

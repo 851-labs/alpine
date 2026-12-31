@@ -1,0 +1,32 @@
+namespace sim
+
+pub struct Clock { hz:u32=60, max_steps:u32=8, phase:u64=0 }
+
+// Units of phase are billionths of a step. Keep the remainder even when a
+// long stall would exceed the catch-up budget, without multiplying raw ns.
+pub fn Clock.advance(mut c:Clock,ns:i64) -> u32 {
+    assert c.hz>0 && c.max_steps>0 && c.phase<1000000000
+    if ns<=0 { return 0 }
+    let elapsed=ns.to_u64()
+    let hz=c.hz.to_u64()
+    let cap=c.max_steps.to_u64()
+    let seconds=elapsed/1000000000
+    c.phase=c.phase+(elapsed%1000000000)*hz
+    let partial=c.phase/1000000000
+    c.phase=c.phase%1000000000
+    if seconds>cap/hz { return c.max_steps }
+    std.num.min(cap,seconds*hz+partial).to_u32()
+}
+pub fn Clock.fraction(c:Clock) -> f64 { c.phase.to_f64()/1000000000.0 }
+
+test "fixed step clock preserves fractions over stalls" {
+    let clock=Clock{}
+    let steps:u32=0
+    for i in 0..1000 { steps=steps+clock.advance(1000000) }
+    assert steps==60 && clock.fraction()==0.0
+    assert clock.advance(2001000000)==8 && clock.advance(-1)==0
+    assert clock.phase==60000000
+    assert clock.advance(9223372036854775807)==8
+    let high=Clock{hz:4294967295,max_steps:4294967295}
+    assert high.advance(1999999999)==4294967295
+}
