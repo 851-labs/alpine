@@ -1,0 +1,60 @@
+namespace atelier
+
+// Replace complete local poses. Keep every other integer sample, including holds.
+pub fn Track.correct_poses(track:Track,edits:[Key],max_new_keys:u64) -> Track fails { Issue } {
+    track.validate_keys("asset")?
+    let first=track.keys[0].tick
+    let last=track.keys[track.keys.len()-1].tick
+    let targets=Map.new<u64,Key>()
+    let ticks:Vec<u64> = []
+    for edit in edits {
+        let tick=edit.tick
+        if tick<=first || tick>=last {
+            fail .Invalid("track ${track.joint} correction tick $tick must be strictly between $first and $last")
+        }
+        if targets.lookup(tick) is .Some(previous) {
+            fail .Invalid("track ${track.joint} duplicate correction at tick ${previous.tick}")
+        }
+        targets.insert(tick,edit)
+        ticks.push(tick)
+    }
+
+    // A correction on a shared boundary touches both spans. Charge each once
+    // and check the whole budget before expanding any span.
+    ticks.sort()
+    let bake=Vec.filled<bool>(track.keys.len(),false)
+    let next:u64=0
+    let remaining=max_new_keys
+    for i in 1..track.keys.len() {
+        let left=track.keys[i-1].tick
+        let right=track.keys[i].tick
+        while next<ticks.len() && ticks[next]<left { next=next+1 }
+        if next<ticks.len() && ticks[next]<=right {
+            let count=right-left-1
+            if count>remaining {
+                fail .Invalid("track ${track.joint} corrections exceed $max_new_keys new keys in span $left to $right")
+            }
+            remaining=remaining-count
+            bake[i]=count>0
+        }
+    }
+
+    let keys:Vec<Key> = []
+    keys.push(track.keys[0])
+    for i in 1..track.keys.len() {
+        let left=track.keys[i-1]
+        let right=track.keys[i]
+        if bake[i] {
+            // Always interpolate from the unedited endpoints.
+            let span=Track{joint:track.joint.clone(),keys:[left,right]}
+            let start=left.tick+1
+            for tick in start..right.tick {
+                if targets.lookup(tick) is .Some(pose) { keys.push(pose) }
+                else { keys.push(span.sample(tick)) }
+            }
+        }
+        if targets.lookup(right.tick) is .Some(pose) { keys.push(pose) }
+        else { keys.push(right) }
+    }
+    Track{joint:track.joint.clone(),keys:move keys}
+}

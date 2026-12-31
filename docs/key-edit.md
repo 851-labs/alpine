@@ -4,6 +4,8 @@ Use `Track.insert_sampled_key(tick, max_new_keys)` in Blood to prepare a
 one-frame correction. It returns a new track with the original motion at
 every integer tick. The input stays available for comparison or undo.
 
+For several complete pose changes at once, [correct a batch of ticks](pose-edits.md).
+
 For a wrist keyed at 2, 6, 11 and 15, two editors can request ticks 4 and 9.
 Apply both requests to the joint owner's track in either order.
 

@@ -1,0 +1,85 @@
+namespace atelier
+
+priv fn ankle_motion() -> Track {
+    Track{joint:"ankle",keys:[
+        Key{tick:2,turn:v(2.0,3.0,7.0),offset:v(1.0,2.0,3.0)},
+        Key{tick:7,turn:v(-4.0,9.0,21.0),offset:v(3.0,1.0,5.0)},
+        Key{tick:11,turn:v(11.0,-3.0,2.0),offset:v(-2.0,1.0,4.0)},
+        Key{tick:15,turn:v(8.0,1.0,0.0),offset:v(4.0,2.0,1.0)}
+    ]}
+}
+
+priv fn check_ankle_edits(source:Track,result:Track,edits:[Key]) fails { Issue } {
+    result.validate_keys("corrected")?
+    assert result.joint==source.joint
+    for tick in 0..19 {
+        let expected=source.sample(tick)
+        for edit in edits {
+            if edit.tick==tick { expected=edit }
+        }
+        let actual=result.sample(tick)
+        need(actual.turn.x==expected.turn.x && actual.turn.y==expected.turn.y && actual.turn.z==expected.turn.z,
+            "ankle turn mismatch at tick $tick")?
+        need(actual.offset.x==expected.offset.x && actual.offset.y==expected.offset.y && actual.offset.z==expected.offset.z,
+            "ankle offset mismatch at tick $tick")?
+    }
+}
+
+test "two corrections in one gap share the bake in either order" {
+    let source=ankle_motion()
+    let plant=Key{tick:4,turn:v(1.0,-2.0,3.0),offset:v(2.0,0.0,-1.0)}
+    let lift=Key{tick:6,offset:v(0.0,5.0,0.0)}
+    let batch=source.correct_poses([plant,lift],4)?
+    let reversed=source.correct_poses([lift,plant],4)?
+    assert batch.keys.len()==8
+    check_ankle_edits(source,batch,[plant,lift])?
+    assert std.json.encode(batch)==std.json.encode(reversed)
+
+    let planted=source.correct_poses([plant],4)?
+    let lifted=source.correct_poses([lift],4)?
+    let forward=planted.correct_poses([lift],0)?
+    let backward=lifted.correct_poses([plant],0)?
+    assert std.json.encode(batch)==std.json.encode(forward)
+    assert std.json.encode(batch)==std.json.encode(backward)
+    assert std.json.encode(source)==std.json.encode(ankle_motion())
+}
+
+test "correcting an existing key protects both slopes and leaves distant keys sparse" {
+    let source=ankle_motion()
+    let reset=Key{tick:7}
+    let result=source.correct_poses([reset],7)?
+    check_ankle_edits(source,result,[reset])?
+    assert result.keys.len()==11
+    assert result.keys[9].tick==11 && result.keys[10].tick==15
+    let plant=Key{tick:4,offset:v(0.0,1.0,0.0)}
+    let mixed=source.correct_poses([reset,plant],7)?
+    check_ankle_edits(source,mixed,[plant,reset])?
+    assert mixed.keys.len()==11
+    let unchanged=source.correct_poses([],0)?
+    assert std.json.encode(unchanged)==std.json.encode(source)
+}
+
+priv fn rejected_corrections(source:Track,edits:[Key],limit:u64) -> str {
+    let before=std.json.encode(source)
+    let error=try {
+        let unexpected=source.correct_poses(edits,limit)?
+        std.json.encode(unexpected)
+    } catch { Issue.Invalid { reason } => reason.clone() }
+    assert std.json.encode(source)==before
+    error
+}
+
+test "correction failures preserve the original and enforce one total growth budget" {
+    let source=ankle_motion()
+    let a=Key{tick:4}
+    let b=Key{tick:9}
+    assert rejected_corrections(source,[b,a],6)=="track ankle corrections exceed 6 new keys in span 7 to 11"
+    let result=source.correct_poses([b,a],7)?
+    check_ankle_edits(source,result,[a,b])?
+    assert rejected_corrections(source,[a,b,a],7)=="track ankle duplicate correction at tick 4"
+    assert rejected_corrections(source,[a,Key{tick:2}],7)=="track ankle correction tick 2 must be strictly between 2 and 15"
+    assert rejected_corrections(source,[Key{tick:15}],7)=="track ankle correction tick 15 must be strictly between 2 and 15"
+    assert rejected_corrections(source,[Key{tick:18}],7)=="track ankle correction tick 18 must be strictly between 2 and 15"
+    let broken=Track{joint:"ankle",keys:[Key{tick:2},Key{tick:7},Key{tick:7}]}
+    assert rejected_corrections(broken,[a],7)=="asset: track ankle key 2 tick 7 must be greater than previous tick 7"
+}
