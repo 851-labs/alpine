@@ -1,0 +1,47 @@
+namespace stride
+
+// Express the sole point in ankle space and its desired landing in world
+// space. Measure the posed rig so errors in the parent chain count too.
+@derive(std.Json)
+pub struct Plants {
+    samples:u64=0, worst_error:f64=0.0, tick:u64=0, foot:str=""
+}
+
+pub fn Plants.check(mut p:Plants,foot:str,tick:u64,ankle:atelier.Pose,
+                    sole:atelier.V,target:atelier.V) {
+    let error=ankle.point(sole).sub(target).length()
+    if p.samples==0 || error>p.worst_error {
+        p.tick=tick
+        p.foot=foot.clone()
+        p.worst_error=error
+    }
+    p.samples=p.samples+1
+}
+
+// The fixture's contact schedule is independent of the solver. At 24 Hz
+// the track moves 0.09 units per tick. Left and right stances alternate.
+pub fn Plants.observe(mut p:Plants,tick:u64,left:atelier.Pose,right:atelier.Pose) {
+    if tick>=36 && tick<60 { return }
+    let cycle=if tick<36 { (tick+2)%16 } else { (tick-60+8)%16 }
+    let phase=cycle%8
+    if phase>=6 { return }
+    let sole=atelier.v(0.0,-0.153,0.04)
+    let z=0.265-0.09*phase.to_f64()
+    if cycle<8 {
+        p.check("R",tick,right,sole,atelier.v(-0.35+0.167,0.0,z))
+    } else {
+        p.check("L",tick,left,sole,atelier.v(-0.35-0.167,0.0,z))
+    }
+}
+
+test "a rotated ankle and an incorrect plant identify the worst foot and tick" {
+    let p=Plants{}
+    let ankle=atelier.identity().child(atelier.V{y:1.0},atelier.V{x:90.0})
+    let sole=atelier.V{y:-1.0}
+    p.check("L",7,ankle,sole,atelier.v(0.0,1.0,-1.0))
+    assert p.worst_error<0.000001
+    p.check("R",15,ankle,sole,atelier.v(0.0,1.0,-0.95))
+    p.check("L",23,ankle,sole,atelier.v(0.0,1.0,-0.99))
+    assert p.samples==3 && p.foot=="R" && p.tick==15
+    assert (p.worst_error-0.05).abs()<0.000001
+}

@@ -42,6 +42,22 @@ build/atelier/atelier measure build/stride/after.json 97
 build/atelier/atelier preview build/stride/after.json build/stride/landing.ppm 63 52 9
 ```
 
+## Find foot sliding in the baked poses
+
+`plants` compares 57 scheduled foot contacts across both feet. At each
+one it transforms a point on the sole from ankle space into world space,
+then compares it to a moving target on the track. A stationary foot can
+still slide relative to this surface. The check skips flight and recovery
+steps. It records the worst tick, side and Euclidean distance in model
+units. The improved take must stay within 0.000001 units, and the
+straight-legged comparison must reproduce more than 0.1 units of error.
+
+To reuse [the contact check](../examples/stride/contacts.blood), give
+`Plants.check` a side name, tick, posed joint, local contact point and
+world target. Replace the example's stance schedule and dimensions with
+your own. One point per stance sample catches sliding at that location.
+It does not measure toe or heel intersections elsewhere on the boot.
+
 ## Use the helpers with another rig
 
 `atelier.solve_leg(link, down, forward, pitch)` returns local thigh,
@@ -63,5 +79,5 @@ root height at the apex and RMS movement of skinned scarf vertices in
 chest space per tick. Removing chest movement isolates the fabric.
 Nine clearance probes test all three fabric panels against the tail,
 tip and metal band. The main panel also has area and edge strain limits.
-The checks report the worst tick on failure. The checks cover the
-tail and scarf interaction. They leave other pairs untested.
+Failures identify the worst tick. Other collision pairs are outside
+this check.

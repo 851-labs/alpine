@@ -3,7 +3,7 @@ namespace stride
 @derive(std.Json)
 priv struct Range {
     lift:f64, ankle_min:f64, ankle_max:f64, knee_flex:f64, cloth_rms:f64
-    scarf_clearance:f64=9.0, max_strain:f64=0.0
+    scarf_clearance:f64=9.0, max_strain:f64=0.0, plants:Plants=Plants{}
 }
 
 @derive(std.Json)
@@ -45,6 +45,7 @@ priv fn inspect(actor:atelier.Asset) -> Range fails { atelier.Issue } {
     }
     for tick in 0..97 {
         let frame=actor.pose(tick,false)?
+        stats.plants.observe(tick,frame[left],frame[right])
         let y=std.num.min(frame[left].p.y,frame[right].p.y)
         stats.ankle_min=std.num.min(stats.ankle_min,y)
         stats.ankle_max=std.num.max(stats.ankle_max,y)
@@ -71,6 +72,9 @@ priv fn execute(args:[str]) needs { std.sys.Fs,std.sys.Stdio }
     let before=inspect(a)?
     let after=inspect(b)?
     let report=std.json.encode(Comparison{before:before.clone(),after:after.clone()})
+    atelier.need(before.plants.samples==57 && after.plants.samples==57 &&
+        before.plants.worst_error>0.1 && after.plants.worst_error<0.000001,
+        "plant regression $report")?
     atelier.need(before.knee_flex<0.001 && after.knee_flex>45.0 &&
         before.cloth_rms<0.000001 && after.cloth_rms>0.001 &&
         after.lift>0.8 && after.ankle_min>0.12 && after.ankle_max>0.95,
