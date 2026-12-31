@@ -81,11 +81,17 @@ inline Contact cast_box(Vec3 start, double radius, Vec3 delta, const Box& box) {
         double b = d.dot(v);
         if (b >= 0) continue;
         double c = d.dot(d)-radius*radius;
-        double discriminant = b*b - v.dot(v)*c;
+        // Use the distance across the path. The two squared terms in
+        // b*b - v.dot(v)*c almost cancel for a long, head-on sweep.
+        Vec3 cross = d.cross(v);
+        double discriminant = radius*radius*v.dot(v) - cross.dot(cross);
         if (discriminant <= 0) continue;
-        double t = std::max(0., c/(-b+std::sqrt(discriminant)));
-        if (t <= span + 1e-12)
-            return {std::min(1.,lo+t), (d+v*t).unit(), 0, box.id, true};
+        double root = std::sqrt(discriminant);
+        double t = std::max(0., c/(-b+root));
+        if (t <= span + 1e-12) {
+            Vec3 normal = v.cross(cross) - v*root;
+            return {std::min(1.,lo+t), normal/normal.length(), 0, box.id, true};
+        }
     }
     return {};
 }

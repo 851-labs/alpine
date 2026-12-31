@@ -11,6 +11,8 @@ bool near(double a, double b) { return std::abs(a-b)<1e-6; }
 
 int main() {
     std::vector<Box> wall{{{0,0,0},{.02,2,2},7,1}};
+    auto distant = sweep_sphere({{{-1,-1,-1},{1,1,1},2}}, {10000001,0,0}, .05, {-20000000,0,0});
+    assert(distant.hit && std::abs(distant.fraction-.4999999975)<1e-13 && distant.normal.x==1);
     auto fast = sweep_sphere(wall,{-8,1,1},.5,{20,0,0});
     assert(fast.hit && fast.id==7 && near(fast.fraction,7.5/20) && fast.normal.x==-1);
     assert(!sweep_sphere(wall,{-8,1,1},.5,{20,0,0},2).hit);

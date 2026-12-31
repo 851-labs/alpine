@@ -1,0 +1,6 @@
+Package {
+    name: "collision"
+    version: "0.1.0"
+    entry: "collision.main"
+    ffi: Ffi { symbols: ["alpine_collision_*"] }
+}

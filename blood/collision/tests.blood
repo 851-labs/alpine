@@ -1,0 +1,35 @@
+namespace collision
+
+test "a long path does not erase the radius of a small projectile" {
+    let boxes:Vec<f64> = [2.0,0.0,0.0,0.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0]
+    let world=Vec.filled<f64>(words(1),0.0)
+    let result=Vec.filled<f64>(6,0.0)
+    assert build(boxes,mut world)==1
+    let q:Vec<f64> = [10000001.0,0.0,0.0,-20000000.0,0.0,0.0,0.05,0.0]
+    assert sweep(world,q,mut result)==1
+    assert result[0]==2.0 && result[2]==1.0
+    assert (result[1]-0.4999999975).abs()<1e-13
+}
+
+test "a stationary capsule may touch but may not overlap" {
+    let boxes:Vec<f64> = [7.0,0.0,0.0,0.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0]
+    let world=Vec.filled<f64>(words(1),0.0)
+    let result=Vec.filled<f64>(6,0.0)
+    assert build(boxes,mut world)==1
+    assert sweep(world,[0.0,3.0,0.0,0.0,0.0,0.0,0.5,1.5],mut result)==0
+    assert sweep(world,[0.0,2.75,0.0,0.0,0.0,0.0,0.5,1.5],mut result)==1
+    assert result[0]==7.0 && result[1]==0.0 && result[3]==1.0 && result[5]==0.25
+    assert sweep(world,[0.0,0.0,0.0,0.0,0.0,0.0,0.5,0.0],mut result)==1
+    assert result[2] == -1.0 && result[5]==1.5
+}
+
+test "rounded edges and near misses differ from expanded box tests" {
+    let boxes:Vec<f64> = [3.0,0.0,0.0,0.0,1.0,1.0,1.0,1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0]
+    let world=Vec.filled<f64>(words(1),0.0)
+    let result=Vec.filled<f64>(6,0.0)
+    assert build(boxes,mut world)==1
+    assert sweep(world,[3.6,0.0,1.8,-4.0,0.0,0.0,1.0,0.0],mut result)==1
+    assert (result[1]-0.5).abs()<1e-9 && (result[4]-0.8).abs()<1e-9
+    assert sweep(world,[4.0,1.8,1.8,-8.0,0.0,0.0,1.0,0.0],mut result)==0
+    assert result[1]==1.0 && result[4]==0.0
+}

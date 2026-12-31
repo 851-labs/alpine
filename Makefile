@@ -90,3 +90,18 @@ $(client_dir)/client-test: tests/client.cpp $(client_lib).a $(client_lib).h
 native-client-build: $(client_lib).a $(client_lib).h
 native-client: $(client_dir)/client-test
 	$(client_dir)/client-test
+
+# Host-owned read-only collision data and a native parity check.
+queries_dir := $(OUT)/queries
+queries_lib := $(queries_dir)/alpine_collision
+$(queries_lib).a $(queries_lib).h &: blood/collision $(wildcard blood/collision/*.blood) tools/blood.sh
+	bash tools/blood.sh blood/collision $(queries_dir) alpine_collision
+$(queries_dir)/collision-host: tests/collision_host.cpp include/alpine/collision.hpp include/alpine/space.hpp $(queries_lib).a $(queries_lib).h
+	$(compile) -pthread -I$(queries_dir) $< $(queries_lib).a -o $@
+
+.PHONY: queries queries-build queries-test
+queries-build: $(queries_lib).a $(queries_lib).h
+queries-test:
+	bash tools/blood.sh blood/collision $(queries_dir) alpine_collision test
+queries: $(queries_dir)/collision-host
+	$(queries_dir)/collision-host

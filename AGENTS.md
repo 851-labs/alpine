@@ -71,6 +71,7 @@ for native dependencies. Pick the checks that cover your change.
 | [Native client handles](docs/native-client.md) | `make native-client` links the generated C ABI and exercises simultaneous clients, correction, reset and rejoin |
 | Crosswind game, replay or bundle | `make crosswind` for every single-input delay, `make crosswind-recovery` for the comparison clip |
 | Native simulation, collision or rasterizer | `make core` |
+| [Shared collision queries](docs/queries.md) | `make queries-test queries core` for Blood, concurrent readers and native parity |
 | Orbit rules or native bindings | `make rules` during edits, then `make test` |
 | Feature ownership and composition | `make plan`, `make relay` and `make demo` |
 | 3D traversal or character movement | `make tideway` or `make skyferry` |

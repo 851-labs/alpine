@@ -1,0 +1,203 @@
+namespace collision
+
+// Scalar, stack-only math for a host calling the standalone archive.
+@derive(Copy)
+priv struct V { x:f64=0.0,y:f64=0.0,z:f64=0.0 }
+
+priv fn vec(x:f64,y:f64,z:f64) -> V { V{x,y,z} }
+priv fn V.add(v:V,b:V) -> V { vec(v.x+b.x,v.y+b.y,v.z+b.z) }
+priv fn V.sub(v:V,b:V) -> V { vec(v.x-b.x,v.y-b.y,v.z-b.z) }
+priv fn V.scale(v:V,s:f64) -> V { vec(v.x*s,v.y*s,v.z*s) }
+priv fn V.dot(v:V,b:V) -> f64 { v.x*b.x+v.y*b.y+v.z*b.z }
+priv fn V.cross(v:V,b:V) -> V {
+    vec(v.y*b.z-v.z*b.y,v.z*b.x-v.x*b.z,v.x*b.y-v.y*b.x)
+}
+priv fn V.gap(v:V,h:V) -> V {
+    vec(v.x-std.num.clamp(v.x,-h.x,h.x),v.y-std.num.clamp(v.y,-h.y,h.y),
+        v.z-std.num.clamp(v.z,-h.z,h.z))
+}
+
+@derive(Copy)
+priv struct Contact {
+    hit:bool=false, fraction:f64=1.0, normal:V=V{}, depth:f64=0.0
+}
+
+priv fn direction(x:f64) -> f64 { if x<=0.0 { -1.0 } else { 1.0 } }
+
+priv fn embedded(p:V,h:V,r:f64) -> Contact {
+    let x=h.x-p.x.abs()
+    let y=h.y-p.y.abs()
+    let z=h.z-p.z.abs()
+    if x<=y && x<=z {
+        return Contact{hit:true,fraction:0.0,normal:V{x:direction(p.x)},depth:r+x}
+    }
+    if y<=z {
+        return Contact{hit:true,fraction:0.0,normal:V{y:direction(p.y)},depth:r+y}
+    }
+    Contact{hit:true,fraction:0.0,normal:V{z:direction(p.z)},depth:r+z}
+}
+
+// Return the next time this coordinate crosses either slab. Visiting at
+// most six breakpoints avoids a dynamic array or per-query sorting.
+priv fn boundary(p:f64,d:f64,h:f64,at:f64,end:f64) -> f64 {
+    if d==0.0 { return end }
+    let a=(-h-p)/d
+    let b=(h-p)/d
+    let t=end
+    if a>at && a<t { t=a }
+    if b>at && b<t { t=b }
+    t
+}
+
+priv fn outside(x:f64,d:f64,h:f64) -> f64 {
+    if x.abs()>h { d } else { 0.0 }
+}
+
+// On each interval the vector from the nearest box point to the moving
+// center is affine. Intersect its squared length with r². A double root
+// is a graze and must not stop travel parallel to a wall.
+priv fn cast(p:V,d:V,h:V,r:f64) -> Contact {
+    let start=p.gap(h)
+    let dd=start.dot(start)
+    if dd==0.0 { return embedded(p,h,r) }
+    let rr=r*r
+    if dd<rr {
+        let distance=dd.sqrt()
+        return Contact{hit:true,fraction:0.0,normal:start.scale(1.0/distance),depth:r-distance}
+    }
+    let t:f64=0.0
+    while t<1.0 {
+        let end=boundary(p.x,d.x,h.x,t,1.0)
+        end=boundary(p.y,d.y,h.y,t,end)
+        end=boundary(p.z,d.z,h.z,t,end)
+        let mid=p.add(d.scale((t+end)*0.5))
+        let v=vec(outside(mid.x,d.x,h.x),outside(mid.y,d.y,h.y),outside(mid.z,d.z,h.z))
+        let gap=p.add(d.scale(t)).gap(h)
+        let approach= -gap.dot(v)
+        if approach>0.0 {
+            let c=gap.dot(gap)-rr
+            // Measure distance across the path. Subtracting the squared
+            // distance along a long throw can erase a small radius.
+            let cross=gap.cross(v)
+            let disc=rr*v.dot(v)-cross.dot(cross)
+            if disc>0.0 {
+                let dt=std.num.max(0.0,c/(approach+disc.sqrt()))
+                if dt<=end-t+1e-13 {
+                    let n=v.cross(cross).sub(v.scale(disc.sqrt()))
+                    return Contact{hit:true,fraction:std.num.min(t+dt,1.0),normal:n.scale(1.0/n.dot(n).sqrt())}
+                }
+            }
+        }
+        t=end
+    }
+    Contact{}
+}
+
+pub fn main() {}
+
+priv fn read(a:[f64],i:u64) -> V { vec(a[i],a[i+1],a[i+2]) }
+priv fn put(mut a:[f64],i:u64,v:V) {
+    a[i]=v.x
+    a[i+1]=v.y
+    a[i+2]=v.z
+}
+
+priv fn basis(x:V,y:V,z:V) -> bool {
+    let eps=1e-6
+    (x.dot(x)-1.0).abs()<=eps && (y.dot(y)-1.0).abs()<=eps &&
+    (z.dot(z)-1.0).abs()<=eps && x.dot(y).abs()<=eps &&
+    x.dot(z).abs()<=eps && y.dot(z).abs()<=eps
+}
+
+priv fn extent(x:f64,y:f64,z:f64,h:V) -> f64 {
+    h.x*x.abs()+h.y*y.abs()+h.z*z.abs()
+}
+
+@export("alpine_collision_words")
+pub fn words(count:u64) -> u64 {
+    if count>1000000 { return 0 }
+    3+22*count
+}
+
+// The host owns the storage. Publish it to readers only after success.
+// Each row has broad-phase min/max followed by the box in its local basis.
+@export("alpine_collision_build")
+pub fn build(boxes:[f64],mut world:[f64]) -> i32 {
+    if world.is_empty() { return 0 }
+    world[0]=0.0
+    let count=boxes.len()/16
+    if count*16!=boxes.len() || world.len()!=words(count) { return 0 }
+    let tilted=false
+    for i in 0..count {
+        let j=i*16
+        let id=boxes[j]
+        if !(id>=0.0 && id<=4294967295.0) || id.to_u64().to_f64()!=id { return 0 }
+        let p=read(boxes,j+1)
+        let h=read(boxes,j+4)
+        let x=read(boxes,j+7)
+        let y=read(boxes,j+10)
+        let z=read(boxes,j+13)
+        if !(p.dot(p)<=1e24 && h.x>0.0 && h.y>0.0 && h.z>0.0 && h.dot(h)<=1e24 &&
+            basis(x,y,z)) { return 0 }
+        if x.y!=0.0 || z.y!=0.0 { tilted=true }
+        let bounds=vec(extent(x.x,y.x,z.x,h),extent(x.y,y.y,z.y,h),extent(x.z,y.z,z.z,h))
+        let at=3+i*22
+        put(mut world,at,p.sub(bounds))
+        put(mut world,at+3,p.add(bounds))
+        for k in 0..16 { world[at+6+k]=boxes[j+k] }
+    }
+    world[1]=count.to_f64()
+    world[2]=if tilted { 1.0 } else { 0.0 }
+    world[0]=31001.0
+    1
+}
+
+priv fn project(v:V,x:V,y:V,z:V) -> V { vec(v.dot(x),v.dot(y),v.dot(z)) }
+
+// Query and result are disjoint host arrays. Reject unsupported worlds as
+// a whole, so a broad-phase miss cannot silently change the contract.
+@export("alpine_collision_sweep")
+pub fn sweep(world:[f64],query:[f64],mut result:[f64]) -> i32 {
+    if world.len()<3 || world[0]!=31001.0 || (world.len()-3)%22!=0 ||
+       world[1]!=((world.len()-3)/22).to_f64() || query.len()!=8 || result.len()!=6 { return -1 }
+    let start=read(query,0)
+    let delta=read(query,3)
+    let radius=query[6]
+    let half=query[7]
+    if !(start.dot(start)<=1e24 && delta.dot(delta)<=1e24 &&
+        radius>0.0 && radius<=1e12 && half>=0.0 && half<=1e12) { return -1 }
+    if half>0.0 && world[2]!=0.0 { return -2 }
+    let target=start.add(delta)
+    let lo=vec(std.num.min(start.x,target.x)-radius,std.num.min(start.y,target.y)-radius-half,
+               std.num.min(start.z,target.z)-radius)
+    let hi=vec(std.num.max(start.x,target.x)+radius,std.num.max(start.y,target.y)+radius+half,
+               std.num.max(start.z,target.z)+radius)
+    let best=Contact{}
+    let id:f64=0.0
+    let at=3u64
+    while at<world.len() {
+        let row=at
+        at=at+22
+        if hi.x<world[row] || lo.x>world[row+3] || hi.y<world[row+1] ||
+           lo.y>world[row+4] || hi.z<world[row+2] || lo.z>world[row+5] { continue }
+        let center=read(world,row+7)
+        let h=read(world,row+10)
+        let x=read(world,row+13)
+        let y=read(world,row+16)
+        let z=read(world,row+19)
+        h.y=h.y+half
+        let c=cast(project(start.sub(center),x,y,z),project(delta,x,y,z),h,radius)
+        if c.hit && (!best.hit || c.fraction<best.fraction) {
+            best=c
+            let n=c.normal
+            best.normal=x.scale(n.x).add(y.scale(n.y)).add(z.scale(n.z))
+            id=world[row+6]
+            if best.fraction==0.0 { break }
+        }
+    }
+    result[0]=id
+    result[1]=best.fraction
+    put(mut result,2,best.normal)
+    result[5]=best.depth
+    if best.hit { 1 } else { 0 }
+}
