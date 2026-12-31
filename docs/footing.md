@@ -136,3 +136,5 @@ lengths and marker offsets. Each has a run, a 90-degree pivot and a jump
 with landing. `make footing` requires all six clean takes to pass and
 reproduces four failures by changing individual measurements. Run
 `make stride-footing` for an [export from a complete baked character](stride.md#send-the-baked-poses-through-footing).
+
+See [suggesting plant windows](spans.md) to find stable intervals in sampled heel and toe motion before marking intent.

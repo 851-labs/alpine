@@ -1,0 +1,64 @@
+namespace stance
+
+pub struct SoleSample {
+    tick:u64
+    heel_m:f64, heel_speed_mps:f64
+    toe_m:f64, toe_speed_mps:f64
+}
+
+pub struct SpanLimits {
+    enter_m:f64, hold_m:f64
+    enter_mps:f64, hold_mps:f64
+    min_ticks:u64
+}
+
+pub struct PlantSpan { start_tick:u64, end_tick:u64 }
+
+priv fn span_number(value:f64) -> bool {
+    value>=0.0 && value<=1.7976931348623157e308
+}
+
+priv fn near_support(s:SoleSample,distance:f64,speed:f64) -> bool {
+    (s.heel_m.abs()<=distance && s.heel_speed_mps<=speed) ||
+    (s.toe_m.abs()<=distance && s.toe_speed_mps<=speed)
+}
+
+// One foot, inclusive ticks. A heel and toe can hand off within a span.
+pub fn suggest_plants(samples:Vec<SoleSample>,limits:SpanLimits)
+    -> Vec<PlantSpan> fails { atelier.Issue } {
+    atelier.need(span_number(limits.enter_m) && span_number(limits.hold_m) &&
+        limits.enter_m<=limits.hold_m,"invalid plant clearance limits")?
+    atelier.need(span_number(limits.enter_mps) && span_number(limits.hold_mps) &&
+        limits.enter_mps<=limits.hold_mps,"invalid plant speed limits")?
+    atelier.need(limits.min_ticks>=2,"plant requires at least two ticks")?
+    let spans:Vec<PlantSpan> = []
+    let count=0u64
+    let start=0u64
+    let previous=0u64
+    for i in 0..samples.len() {
+        let s=samples[i]
+        atelier.need(i==0 || s.tick>previous,"plant ticks must strictly increase")?
+        atelier.need(span_number(s.heel_m.abs()) && span_number(s.toe_m.abs()),
+            "invalid sole clearance")?
+        atelier.need(span_number(s.heel_speed_mps) && span_number(s.toe_speed_mps),
+            "invalid tangential speed")?
+        if s.tick-previous!=1 { count=0 }
+        previous=s.tick
+        if count==0 {
+            if !near_support(s,limits.enter_m,limits.enter_mps) { continue }
+            start=s.tick
+        } else if !near_support(s,limits.hold_m,limits.hold_mps) {
+            count=0
+            continue
+        }
+        count=count+1
+        // Publish only confirmed runs, retaining the original touchdown.
+        if count==limits.min_ticks {
+            spans.push(PlantSpan{start_tick:start,end_tick:s.tick})
+        } else if count>limits.min_ticks {
+            let last=spans.len()-1
+            spans[last].end_tick=s.tick
+        }
+    }
+    spans
+}
