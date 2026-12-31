@@ -1,0 +1,75 @@
+namespace atelier
+
+pub struct FaceLandmark { name:str, neutral:V }
+
+// Gather only the evaluated points of interest, in landmark order.
+// A nonempty target replaces the neutral positions for this tick alone.
+pub struct FaceSample {
+    tick:u64, head:Pose, points:Vec<V>, target:Vec<V> = []
+}
+
+pub struct FaceTake {
+    limit:f64, landmarks:Vec<FaceLandmark>, samples:Vec<FaceSample>
+}
+
+pub struct FaceReport {
+    pass:bool=true, checked:u64=0, failed:u64=0, first_tick:u64=0
+    worst:f64=0.0, point:str="", tick:u64=0
+}
+
+priv fn face_magnitude(n:f64) -> bool {
+    n>=0.0 && n<=1.7976931348623157e308
+}
+
+// Transpose is the inverse only for an orthonormal frame. Reject mirrors too.
+priv fn face_rigid(h:Pose) -> bool {
+    let eps=1e-6
+    face_magnitude(h.p.dot(h.p)) &&
+        (h.x.dot(h.x)-1.0).abs()<=eps && (h.y.dot(h.y)-1.0).abs()<=eps &&
+        (h.z.dot(h.z)-1.0).abs()<=eps && h.x.dot(h.y).abs()<=eps &&
+        h.x.dot(h.z).abs()<=eps && h.y.dot(h.z).abs()<=eps &&
+        h.x.cross(h.y).dot(h.z)>0.0
+}
+
+pub fn FaceTake.check(take:FaceTake) -> FaceReport fails { Issue } {
+    let count=take.landmarks.len()
+    need(face_magnitude(take.limit),"invalid face distance limit")?
+    need(count>0 && take.samples.len()>0,"face check needs landmarks and samples")?
+    let names=Set.new<str>()
+    for mark in take.landmarks {
+        need(!mark.name.trim().is_empty() && names.insert(mark.name.clone()),
+            "empty or duplicate face landmark: ${mark.name}")?
+        need(face_magnitude(mark.neutral.dot(mark.neutral)),"invalid neutral at ${mark.name}")?
+    }
+    let report=FaceReport{}
+    for i in 0..take.samples.len() {
+        let sample=take.samples[i]
+        let tick=sample.tick
+        need(i==0 || tick>take.samples[i-1].tick,"unordered face tick $tick")?
+        need(face_rigid(sample.head),"invalid rigid head at tick $tick")?
+        need(sample.points.len()==count,"expected $count face points at tick $tick")?
+        let expressive=sample.target.len()>0
+        need(!expressive || sample.target.len()==count,"expected $count face targets at tick $tick")?
+        for j in 0..count {
+            let mark=take.landmarks[j]
+            let expected=if expressive { sample.target[j] } else { mark.neutral }
+            let actual=sample.head.unrotate(sample.points[j].sub(sample.head.p))
+            let distance=actual.sub(expected).length()
+            if !face_magnitude(distance) {
+                fail .Invalid("invalid face point or target at ${mark.name} tick $tick")
+            }
+            if report.checked==0 || distance>report.worst {
+                report.worst=distance
+                report.point=mark.name.clone()
+                report.tick=tick
+            }
+            report.checked=report.checked+1
+            if distance>take.limit {
+                if report.pass { report.first_tick=tick }
+                report.pass=false
+                report.failed=report.failed+1
+            }
+        }
+    }
+    report
+}

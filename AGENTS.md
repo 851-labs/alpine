@@ -53,6 +53,7 @@ for native dependencies. Pick the checks that cover your change.
 | [Repeating finishes](docs/nook.md) | `make nook-test` for wrap and motion, `make nook-compare` for six-metre panels, `make nook` for two lighting angles and `make nook-capture` for the window sweep |
 | [Stylized surface shading and maps](docs/glint.md) | `make glint-test` for lighting, detail and color space, `make glint` for the gallery, `make glint-wood` for one material and `make glint-capture` for the moving camera |
 | Asset library, sockets or gear | `make atelier-test` for quick edits, then `make beacon beacon-kits` |
+| [Face landmarks](docs/face.md) | `make atelier-test` for rigid head motion, expression targets and unwanted deformation |
 | [Skin weight diagnostics](docs/validation.md) | `make atelier-test` for invalid parts, then `make piper` for a multi-part model |
 | [Animation track validation](docs/tracks.md) and [sampled keys](docs/key-edit.md) | `make atelier-test` for key order and edit equivalence, then `make beacon` for a complete character |
 | [Spawn selection](docs/spawn.md) | `make sim-test` for order, occupancy, ties and coordinate limits |
