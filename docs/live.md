@@ -52,6 +52,26 @@ local test harness. Bind seats to authenticated peers in a deployed game.
    both ends. Failure exits nonzero. Children have bounded lifetimes
    and the parent cleans up its own outstanding children on error.
 
+## Checking playout on receipt
+
+Each client pushes only applied decoder frames into its own
+[playout buffer](playout.md), using sequence × 50 ms as source time.
+On receipt it probes halfway between consecutive accepted frames. This
+checks source-time sampling without running a wall-clock render loop.
+
+- `playout_samples` counts verified midpoint brackets across clients.
+  Each must contain exactly the IDs visible at both endpoints. Both rows
+  must match that viewer’s projections, including owner-only energy.
+- `playout_rival_pairs` counts rival pilot pairs checked in those brackets.
+- `playout_cuts` counts verified blackout resets. The gap exceeds the
+  2,000 ms limit. After recovery, both the last pre-outage timestamp and
+  the gap midpoint must return no sample.
+
+Each client must report one cut and check rivals. Its first frame and
+the first frame after the cut contribute no midpoint, so the total
+`playout_samples` must equal `verified_views` minus 24. These counters
+travel in the final pipe report and add no UDP bytes.
+
 ## Measured on local UDP
 
 Five consecutive Linux x86-64 release runs on one machine gave these

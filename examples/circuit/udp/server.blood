@@ -18,6 +18,7 @@ pub struct Live {
     outage_ticks:u64=40, worst_recovery_ack_ms:u64=0, worst_finish_ack_ms:u64=0
     verified_views:u64=0, rival_checks:u64=0, stale:u64=0, repair_requests:u64=0
     converged:u64=0
+    playout_samples:u64=0, playout_rival_pairs:u64=0, playout_cuts:u64=0
 }
 
 priv fn collect(fd:std.os.Fd,mut peers:Vec<Peer>,mut stats:Live)

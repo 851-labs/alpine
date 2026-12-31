@@ -41,11 +41,48 @@ pub struct Ready { pid:u32, seat:u32, port:u16 }
 pub struct ResultCard {
     seat:u32, received:u64=0, feedback:u64=0, applied:u64=0, stale:u64=0
     requests:u64=0, checked_rivals:u64=0, last:u64=0, recovered_full:bool=false
+    playout_samples:u64=0, playout_rival_pairs:u64=0, playout_cuts:u64=0
+}
+
+// Probe source milliseconds on receipt. A 40-tick blackout separates
+// accepted frames by at least 41 ticks, beyond the 2,000 ms buffer limit.
+priv fn probe(mut report:ResultCard,mut buffer:replica.Playout,move frame:replica.Frame,
+              current:[replica.Row]) fails { replica.Fault } {
+    let seat=report.seat
+    let last=report.last
+    let seq=frame.seq
+    let midpoint=(last+seq)*25
+    replica.require(buffer.push(seq*50,move frame)?,"seat $seat rejected playout seq $seq")?
+    if last==0 { return }
+    if last<=40 && seq>=81 {
+        replica.require(buffer.sample(last*50) is .None && buffer.sample(midpoint) is .None,
+                        "seat $seat retained pre-outage view at $seq")?
+        report.playout_cuts=report.playout_cuts+1
+        return
+    }
+    if buffer.sample(midpoint) is .Some(b) {
+        replica.require(b.from_seq==last && b.to_seq==seq && b.span==(seq-last)*50 && b.elapsed*2==b.span,
+                        "seat $seat wrong midpoint at $seq")?
+        // Exactly the shared IDs, with both endpoints in this viewer's schema.
+        let previous=circuit.project(std.num.min(last,140u64),seat,0)
+        let i=0u64
+        let j=0u64
+        for row in previous {
+            while j<current.len() && current[j].id<row.id { j=j+1 }
+            if j==current.len() || current[j].id!=row.id { continue }
+            replica.require(i<b.rows.len() && b.rows[i].before==row && b.rows[i].after==current[j],
+                            "seat $seat wrong playout row ${row.id} at $seq")?
+            if row.id<=12 && row.id!=seat { report.playout_rival_pairs=report.playout_rival_pairs+1 }
+            i=i+1
+        }
+        replica.require(i==b.rows.len(),"seat $seat extra playout row at $seq")?
+        report.playout_samples=report.playout_samples+1
+    } else { fail .Invalid("seat $seat missing midpoint at $seq") }
 }
 
 // The client uses the analytic race as an oracle only after decoding.
 // No oracle data goes into the receiver or its feedback.
-priv fn verify(mut report:ResultCard,frame:replica.Frame) fails { replica.Fault } {
+priv fn verify(mut report:ResultCard,mut buffer:replica.Playout,move frame:replica.Frame) fails { replica.Fault } {
     let seat=report.seat
     let seq=frame.seq
     let expected=circuit.project(std.num.min(seq,140u64),seat,0)
@@ -63,6 +100,7 @@ priv fn verify(mut report:ResultCard,frame:replica.Frame) fails { replica.Fault 
         }
     }
     replica.require(own,"seat $seat lost owner at $seq")?
+    probe(mut report,mut buffer,move frame,expected)?
     report.last=seq
     report.applied=report.applied+1
 }
@@ -78,6 +116,7 @@ pub fn client(port:u16,seat:u32)
     std.sys.Stdio.write_out(std.json.encode(ready))?
     std.sys.Stdio.write_out("\n")?
     let report=ResultCard{seat}
+    let buffer=replica.playout(2000)
     let start=std.perf.now_ns()
     let trimmed=false
     while std.perf.now_ns()-start<30000000000 {
@@ -95,8 +134,8 @@ pub fn client(port:u16,seat:u32)
             if receipt.applied {
                 let frame=receiver.view()?
                 if report.last<=40 && frame.seq>=81 { report.recovered_full=true }
-                verify(mut report,frame)?
-                if !trimmed && frame.seq>=104 {
+                verify(mut report,mut buffer,move frame)?
+                if !trimmed && report.last>=104 {
                     receiver.trim()
                     trimmed=true
                 }
@@ -107,4 +146,22 @@ pub fn client(port:u16,seat:u32)
         } else { pause() }
     }
     fail .Invalid("seat $seat timed out waiting for server")
+}
+
+test "decoded midpoints exclude new rivals and restart after the blackout" {
+    let route=replica.Route{viewer:1,session:1}
+    let sender=route.sender()?
+    let receiver=route.receiver()?
+    let buffer=replica.playout(2000)
+    let report=ResultCard{seat:1}
+    // A fifth rival enters radar at tick 25. Only four span the first pair.
+    for seq in [24u64,25u64,40u64,82u64,83u64] {
+        let packet=sender.send(seq,circuit.project(seq,1,0))?
+        let receipt=receiver.receive(packet.bytes)?
+        assert receipt.applied
+        verify(mut report,mut buffer,receiver.view()?)?
+        if seq==25 { assert report.playout_rival_pairs==4 }
+    }
+    assert report.playout_cuts==1 && report.playout_samples==3
+    assert report.playout_rival_pairs==13
 }

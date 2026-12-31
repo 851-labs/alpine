@@ -59,6 +59,11 @@ priv fn launch() -> Live needs { std.sys.Process,std.sys.Net,std.sys.Clock }
         let status=std.sys.IoChild.wait(move child)?
         replica.require(status==std.sys.Exit.Code(0) && r.seat.to_u64()==seat && r.last>=140 &&
                         r.recovered_full && r.checked_rivals>0,"failed client $seat")?
+        replica.require(r.playout_cuts==1 && r.playout_samples+2==r.applied && r.playout_rival_pairs>0,
+                        "incomplete playout for seat $seat")?
+        stats.playout_samples=stats.playout_samples+r.playout_samples
+        stats.playout_rival_pairs=stats.playout_rival_pairs+r.playout_rival_pairs
+        stats.playout_cuts=stats.playout_cuts+r.playout_cuts
         stats.converged=stats.converged+1
         stats.verified_views=stats.verified_views+r.applied
         stats.rival_checks=stats.rival_checks+r.checked_rivals
