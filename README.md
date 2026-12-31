@@ -28,7 +28,7 @@ Run `make replication` to [measure 12-player snapshot traffic](docs/replication.
 
 Run `make replication-playout` to [sample visible remote players at 60 Hz](docs/playout.md) between delayed 20 Hz snapshots.
 
-Run `make replication-inputs` to [recover missed button releases](docs/commands.md) from later packets and check how the game handles longer gaps. Run `make replication-radio` to [send commands and acknowledgements over loopback UDP](docs/radio.md) with a scripted missing release and a late packet.
+Run `make replication-inputs` to [recover missed button releases](docs/commands.md) from later packets and check how the game handles longer gaps. Run `make replication-radio` to [send commands and acknowledgements over loopback UDP](docs/radio.md) with a scripted missing release and a late packet. Use `make replication-tail` to [retry a lost final release when the player goes idle](docs/radio.md#when-the-release-is-the-last-input).
 
 For a native game with its own transport, run `make native-client` to [test persistent per-client prediction handles](docs/native-client.md). The Blood library retains commands and stages corrections while the host supplies the game rule.
 

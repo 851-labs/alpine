@@ -6,3 +6,7 @@ $(radio_demo): $(foreach pkg,$(radio_packages),$(wildcard $(pkg)/*.blood) $(pkg)
 .PHONY: replication-radio
 replication-radio: $(radio_demo)
 	$(radio_demo)
+
+.PHONY: replication-tail
+replication-tail: $(radio_demo)
+	$(radio_demo) --tail

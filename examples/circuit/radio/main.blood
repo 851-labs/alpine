@@ -97,7 +97,107 @@ priv fn trial() -> Report needs { std.sys.Net,std.sys.Clock } fails { replica.Fa
 
 pub fn main() fails { std.sys.IoError,replica.Fault } {
     provide { std.sys.Host } {
-        std.sys.Stdio.write_out(std.json.encode(trial()?))?
+        let args=std.os.args()
+        if args.len()==0 {
+            std.sys.Stdio.write_out(std.json.encode(trial()?))?
+        } else {
+            replica.require(args.len()==1 && args[0]=="--tail","usage: radio [--tail]")?
+            std.sys.Stdio.write_out(std.json.encode(tail_trial()?))?
+        }
         std.sys.Stdio.write_out("\n")?
     }
+}
+
+@derive(std.Json)
+pub struct TailReport {
+    transport:str="udp-loopback", releases_dropped:u64=0, acks_dropped:u64=0
+    retries:u64=0, releases_applied:u64=0, duplicates:u64=0
+    retired:bool=false, old_rejected:bool=false, fresh_sequence:u64=0
+}
+
+priv fn retired(sender:replica.CommandSender) -> bool {
+    try {
+        let packet=sender.resend()?
+        false
+    } catch { replica.Fault.Invalid {reason} => reason=="no pending commands" }
+}
+
+priv fn wrong_session(mut inbox:replica.CommandInbox,data:[u8]) -> bool {
+    try {
+        let added=inbox.receive(data)?
+        false
+    } catch { replica.Fault.Invalid {reason} => reason=="wrong session" }
+}
+
+// Settle the press so the next datagram contains only sequence 2.
+priv fn press(client:std.os.Fd,server:std.os.Fd,mut sender:replica.CommandSender,mut inbox:replica.CommandInbox)
+    needs { std.sys.Net,std.sys.Clock } fails { replica.Fault,std.sys.IoError } {
+    let data=transfer(client,server,sender.send(1,[1])?,"press")?
+    replica.require(inbox.receive(data)?==1,"missing press")?
+    replica.require(inbox.take()==Option.Some(replica.Command{seq:1,bytes:[1]}),"wrong press")?
+    let ack=transfer(server,client,inbox.feedback()?,"press ack")?
+    replica.require(sender.feedback(ack)? && retired(sender),"press still pending")?
+}
+
+priv fn tail_trial() -> TailReport needs { std.sys.Net,std.sys.Clock } fails { replica.Fault,std.sys.IoError } {
+    let client=socket()?
+    defer std.sys.Net.close_quiet(move client)
+    let server=socket()?
+    defer std.sys.Net.close_quiet(move server)
+    let route=replica.Route{viewer:1,session:1}
+    let sender=route.command_sender()?
+    let inbox=route.command_inbox()?
+    let stats=TailReport{}
+    press(client,server,mut sender,mut inbox)?
+
+    // Drop the last input before UDP. Only the fixed tick clock advances now.
+    let release=sender.send(2,[0])?
+    stats.releases_dropped=1
+    let retry_at=5u64
+    for tick in 3..9 {
+        if tick<retry_at { continue }
+        retry_at=tick+3
+        let packet=sender.resend()?
+        replica.require(packet==release,"retry changed at tick $tick")?
+        let data=transfer(client,server,packet,"retry tick $tick")?
+        stats.retries=stats.retries+1
+        let added=inbox.receive(data)?
+        if tick==5 {
+            replica.require(added==1,"missing release at tick 5")?
+            replica.require(inbox.take()==Option.Some(replica.Command{seq:2,bytes:[0]}),"wrong release at tick 5")?
+            stats.releases_applied=stats.releases_applied+1
+        } else {
+            replica.require(added==0,"duplicate buffered at tick $tick")?
+            stats.duplicates=stats.duplicates+1
+        }
+        replica.require(inbox.take() is .None && inbox.sequence()==2,"extra input at tick $tick")?
+
+        // Even a duplicate needs feedback. Discard the first reply before UDP.
+        let reply=inbox.feedback()?
+        if tick==5 {
+            stats.acks_dropped=1
+            continue
+        }
+        let ack=transfer(server,client,reply,"release ack tick $tick")?
+        replica.require(sender.feedback(ack)?,"ack did not advance at tick $tick")?
+        stats.retired=retired(sender)
+        break
+    }
+    replica.require(stats.retries==2 && stats.retired,"release still pending after tick 8")?
+
+    // Reuse both sockets and the viewer. The old release is exactly next in sequence.
+    let fresh=replica.Route{viewer:1,session:2}
+    let next_sender=fresh.command_sender()?
+    let next_inbox=fresh.command_inbox()?
+    press(client,server,mut next_sender,mut next_inbox)?
+    let old=transfer(client,server,release,"old release")?
+    stats.old_rejected=wrong_session(mut next_inbox,old)
+    replica.require(stats.old_rejected && next_inbox.take() is .None && next_inbox.sequence()==1,"old release affected round 2")?
+    let held=transfer(client,server,next_sender.send(2,[1])?,"round 2 held")?
+    replica.require(next_inbox.receive(held)?==1,"missing round 2 input")?
+    replica.require(next_inbox.take()==Option.Some(replica.Command{seq:2,bytes:[1]}),"wrong round 2 input")?
+    stats.fresh_sequence=next_inbox.sequence()
+    let ack=transfer(server,client,next_inbox.feedback()?,"round 2 ack")?
+    replica.require(stats.fresh_sequence==2 && next_sender.feedback(ack)? && retired(next_sender),"round 2 unsettled")?
+    stats
 }
