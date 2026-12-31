@@ -14,3 +14,7 @@ replication: $(circuit)
 .PHONY: replica-test
 replica-test:
 	bash tools/blood.sh blood/replica $(circuit_dir) replica test
+
+.PHONY: replication-budget
+replication-budget: $(circuit)
+	$(circuit) budget

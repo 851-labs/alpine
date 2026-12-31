@@ -8,7 +8,7 @@ priv struct Link {
     lost:u64=0, reordered:u64=0, copies:u64=0
 }
 priv struct Peer {
-    viewer:u32, server:replica.Sender, client:replica.Receiver
+    route:replica.Route, server:replica.Sender, client:replica.Receiver
     down:Link=Link{}, up:Link=Link{}
     recovered:u64=0, reacquired:u64=0, converged:u64=0
 }
@@ -56,17 +56,26 @@ priv fn Link.arrivals(mut link:Link,tick:u64) -> Vec<Flight> {
     move due
 }
 
-priv fn verify(frame:replica.Frame,viewer:u32) fails { replica.Fault } {
+priv fn verify(frame:replica.Frame,route:replica.Route) fails { replica.Fault } {
+    let viewer=route.viewer
     let seq=frame.seq
     let expected=project(std.num.min(seq,400u64),viewer,0)
+    if route.budget<1200 {
+        // Check membership against the game's ranking without calling fit.
+        rank(viewer,mut expected)?
+        let count=frame.rows.len()
+        replica.require(count>=1 && count<=expected.len(),"viewer $viewer seq $seq required rows")?
+        expected=expected.slice(0,count)
+        expected.sort_by_key { row => row.id }
+    }
     replica.require(frame.rows.len()==expected.len(),"viewer $viewer seq $seq visibility")?
     for i in 0..expected.len() {
         replica.require(frame.rows[i]==expected[i],"viewer $viewer seq $seq row $i diverged")?
     }
 }
 
-priv fn Peer.step(mut p:Peer,tick:u64,mut stats:Report) fails { replica.Fault } {
-    let viewer=p.viewer
+priv fn Peer.step(mut p:Peer,tick:u64,mut stats:Report,mut limit:Limit) fails { replica.Fault } {
+    let viewer=p.route.viewer
     let salt=viewer.to_u64()
     // Simulate a local loss of cached bases. Keep the displayed frame
     // and its sequence so a late packet still cannot rewind the view.
@@ -78,7 +87,7 @@ priv fn Peer.step(mut p:Peer,tick:u64,mut stats:Report) fails { replica.Fault } 
     }
     if tick<=stats.sends_per_player {
         let state_tick=std.num.min(tick,stats.moving_ticks)
-        let packet=p.server.send(tick,project(state_tick,viewer,0))?
+        let packet=limit.send(mut p.server,p.route,tick,project(state_tick,viewer,0))?
         if packet.base!=0 { stats.deltas=stats.deltas+1 }
         stats.full_snapshot_bytes=stats.full_snapshot_bytes+packet.full_bytes
         stats.snapshot_bytes=stats.snapshot_bytes+packet.bytes.len()
@@ -93,7 +102,7 @@ priv fn Peer.step(mut p:Peer,tick:u64,mut stats:Report) fails { replica.Fault } 
             let frame=p.client.view()?
             let seq=frame.seq
             replica.require(seq>previous,"viewer $viewer tick $tick sequence rewind")?
-            verify(frame,viewer)?
+            verify(frame,p.route)?
             if seq>160 && p.recovered==0 { p.recovered=tick-160 }
             if seq>=280 && p.reacquired==0 { p.reacquired=tick-280 }
             if seq>=stats.moving_ticks && p.converged==0 { p.converged=tick-stats.moving_ticks }
@@ -107,25 +116,25 @@ priv fn Peer.step(mut p:Peer,tick:u64,mut stats:Report) fails { replica.Fault } 
     }
 }
 
-pub fn trial() -> Report fails { replica.Fault } {
+priv fn simulate(mut limit:Limit) -> Report fails { replica.Fault } {
     let stats=Report{}
     let peers:Vec<Peer> = []
     for seat in 1..(stats.players+1) {
-        let route=replica.Route{viewer:seat.to_u32(),session:1}
-        peers.push(Peer{viewer:route.viewer,server:route.sender()?,client:route.receiver()?})
+        let route=replica.Route{viewer:seat.to_u32(),session:1,budget:limit.budget}
+        peers.push(Peer{route,server:route.sender()?,client:route.receiver()?})
     }
     // Hold the finish state while still sending through the same lossy
     // links, then drain all in-flight datagrams in both directions.
     for tick in 1..(stats.sends_per_player+15) {
-        for i in 0..peers.len() { peers[i].step(tick,mut stats)? }
+        for i in 0..peers.len() { peers[i].step(tick,mut stats,mut limit)? }
     }
     for p in peers {
-        let seat=p.viewer
+        let seat=p.route.viewer
         replica.require(p.recovered>0 && p.recovered<=10,"viewer $seat missed outage recovery")?
         replica.require(p.reacquired>0 && p.reacquired<=24,"viewer $seat missed cache recovery")?
         replica.require(p.converged>0 && p.converged<=10,"viewer $seat missed finish")?
         replica.require(p.up.queue.is_empty() && p.down.queue.is_empty(),"undrained link")?
-        verify(p.client.view()?,seat)?
+        verify(p.client.view()?,p.route)?
         stats.converged=stats.converged+1
         stats.max_outage_recovery_ticks=std.num.max(stats.max_outage_recovery_ticks,p.recovered)
         stats.max_cache_recovery_ticks=std.num.max(stats.max_cache_recovery_ticks,p.reacquired)
@@ -141,22 +150,42 @@ pub fn trial() -> Report fails { replica.Fault } {
     stats.up_bytes_per_second_per_player=stats.feedback_bytes*stats.hz/player_ticks
     stats.full_down_bytes_per_second_per_player=stats.full_snapshot_bytes*stats.hz/player_ticks
     // Include reverse traffic in the saving and hold the fixture to 15%.
-    replica.require((stats.snapshot_bytes+stats.feedback_bytes)*100<=stats.full_snapshot_bytes*85,"bandwidth regression")?
+    if limit.budget==1200 {
+        replica.require((stats.snapshot_bytes+stats.feedback_bytes)*100<=stats.full_snapshot_bytes*85,"bandwidth regression")?
+    } else {
+        replica.require(limit.limited_frames>0 && stats.max_snapshot_bytes<=limit.budget,"budget regression")?
+    }
     replica.require(stats.snapshots_lost>0 && stats.feedback_lost>0 && stats.requests>0,"missing loss case")?
     replica.require(stats.snapshots_reordered>0 && stats.feedback_reordered>0,"missing reordering")?
     stats
 }
 
+pub fn trial() -> Report fails { replica.Fault } {
+    let limit=Limit{budget:1200}
+    simulate(mut limit)?
+}
+
+@derive(std.Json)
+pub struct Capped { limit:Limit, traffic:Report }
+
+priv fn run(args:[str]) -> str fails { replica.Fault } {
+    if args.len()==0 { return std.json.encode(trial()?) }
+    replica.require(args.len()==1 && args[0]=="budget","usage: circuit [budget]")?
+    let limit=Limit{budget:48}
+    let traffic=simulate(mut limit)?
+    std.json.encode(Capped{limit:move limit,traffic:move traffic})
+}
+
 pub fn main() fails { std.sys.IoError, replica.Fault } {
     provide { std.sys.Host } {
-        let report=trial() catch {
+        let report=run(std.os.args()) catch {
             replica.Fault.Invalid {reason} => {
                 std.sys.Stdio.eprintln(reason)
                 std.sys.Process.exit(1)
                 return
             }
         }
-        std.sys.Stdio.write_out(std.json.encode(report))?
+        std.sys.Stdio.write_out(report)?
         std.sys.Stdio.write_out("\n")?
     }
 }

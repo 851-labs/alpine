@@ -1,0 +1,46 @@
+namespace circuit
+
+// Apply gameplay priority after privacy and radar culling. The owner
+// always wins. Rank the rest by distance on the loop, then stable ID.
+pub fn rank(viewer:u32,mut rows:Vec<replica.Row>) fails { replica.Fault } {
+    let center= -1i32
+    for row in rows {
+        if row.id==viewer { center=row.fields[0] }
+    }
+    replica.require(center>=0,"viewer $viewer missing from radar")?
+    rows.sort_by_key { row =>
+        let gap=(row.fields[0]+1200-center)%1200
+        let distance=std.num.min(gap,1200-gap)
+        if row.id==viewer { 0u64 }
+        else { distance.to_u64()*4096+row.id.to_u64() }
+    }
+}
+
+@derive(std.Json)
+pub struct Limit {
+    budget:u64, candidates:u64=0, omitted:u64=0, limited_frames:u64=0, min_retained:u64=128
+}
+
+pub fn Limit.send(mut limit:Limit,mut server:replica.Sender,route:replica.Route,
+                  tick:u64,move rows:Vec<replica.Row>) -> replica.Packet fails { replica.Fault } {
+    if limit.budget==1200 { return server.send(tick,move rows)? }
+    rank(route.viewer,mut rows)?
+    let fit=route.fit(tick,rows,1)?
+    limit.candidates=limit.candidates+rows.len()
+    limit.omitted=limit.omitted+fit.omitted
+    limit.min_retained=std.num.min(limit.min_retained,fit.rows.len())
+    if fit.omitted>0 { limit.limited_frames=limit.limited_frames+1 }
+    let packet=server.send(tick,move fit.rows)?
+    replica.require(packet.full_bytes==fit.full_bytes,"viewer ${route.viewer} tick $tick sizing")?
+    packet
+}
+
+test "pilot takes precedence over a bolt on top of it and distance wraps at zero" {
+    let rows:Vec<replica.Row> = [
+        replica.Row{id:1,fields:[1199]},replica.Row{id:3,fields:[1]},
+        replica.Row{id:4,fields:[0]},replica.Row{id:105,fields:[0]}
+    ]
+    rank(4,mut rows)?
+    assert rows[0].id==4 && rows[1].id==105
+    assert rows[2].id==1 && rows[3].id==3
+}

@@ -1,0 +1,59 @@
+namespace replica
+
+test "every byte budget matches an exhaustive sender search across ID and sequence boundaries" {
+    let ranked:Vec<Row> = [
+        Row{id:4294967295,fields:[-1]},Row{id:1,fields:[3,4,5]},
+        Row{id:129,fields:[200,-65]},Row{id:127,fields:[-64000]},
+        Row{id:128,fields:[1]},Row{id:2,fields:[42]},Row{id:4194305,fields:[300]}
+    ]
+    for seq in [127u64,128u64,4294967295u64] {
+        let sizes:Vec<u64> = []
+        for count in 0..(ranked.len()+1) {
+            let rows=ranked.slice(0,count)
+            rows.sort_by_key { row => row.id }
+            let s=Route{viewer:1,session:1}.sender()?
+            sizes.push(s.send(seq,move rows)?.bytes.len())
+        }
+        for cap in 16..58 {
+            let route=Route{viewer:1,session:1,budget:cap}
+            let fit=route.fit(seq,ranked,0)?
+            let count=fit.rows.len()
+            require(count+fit.omitted==ranked.len(),"seq $seq cap $cap count $count omissions")?
+            require(fit.full_bytes==sizes[count] && sizes[count]<=cap,"seq $seq cap $cap count $count wanted ${sizes[count]} measured ${fit.full_bytes}")?
+            for i in (count+1)..sizes.len() { require(sizes[i]>cap,"seq $seq cap $cap count $count also fits $i")? }
+            let s=route.sender()?
+            let packet=s.send(seq,fit.rows.clone())?
+            require(packet.bytes.len()==fit.full_bytes,"seq $seq cap $cap packet length")?
+            for row in fit.rows {
+                require(ranked.slice(0,count).contains(row),"seq $seq cap $cap count $count row ${row.id} is not in prefix")?
+            }
+        }
+    }
+}
+
+priv fn fails_fit(route:Route,ranked:[Row],required:u64) -> bool {
+    try {
+        let bad=route.fit(1,ranked,required)?
+        false
+    } catch { Fault.Invalid {..} => true }
+}
+
+test "mandatory prefix, omitted conflicts, row cap and no lower priority backfill" {
+    let route=Route{viewer:1,session:1,budget:16}
+    let small=Row{id:1,fields:[1]}
+    let large=Row{id:9,fields:Vec.filled<i32>(32,1)}
+    let last=Row{id:2,fields:[2]}
+    let ranked:Vec<Row> = [small.clone(),large.clone(),last.clone()]
+    assert route.fit(1,ranked,1)?.rows.len()==1
+    assert route.fit(1,[large.clone(),last.clone()],0)?.rows.len()==0
+    assert fails_fit(route,ranked,2)
+    assert fails_fit(route,ranked,4)
+    assert fails_fit(route,[small.clone(),large.clone(),small.clone()],1)
+    assert fails_fit(route,[small.clone(),large.clone(),Row{id:3,fields:[]}],1)
+    let many:Vec<Row> = []
+    for i in 1..131 { many.push(Row{id:i.to_u32(),fields:[1]}) }
+    let roomy=Route{viewer:1,session:1}
+    let fit=roomy.fit(1,many,1)?
+    assert fit.rows.len()==128 && fit.omitted==2
+    assert fails_fit(roomy,many,129)
+}

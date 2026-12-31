@@ -81,6 +81,44 @@ waiting for feedback. The actual delivery loops are in
   Validate game-specific ranges separately. Read the latest view only
   after the first applied snapshot.
 
+## Keep important rows under a hard cap
+
+Use `make replication-budget` to rerun the same impairment schedule
+with a **48-byte** payload limit. [Circuit's ranking](../examples/circuit/priority.blood)
+keeps the owner first, then nearby pilots and bolts by distance around
+the track. Equal distances use stable entity ID. Filter out private and
+out-of-range state before sorting by gameplay importance.
+
+```blood
+let route=replica.Route{viewer:4,session:8,budget:48}
+let server=route.sender()?
+let fit=route.fit(127,ranked,1)?
+let packet=server.send(127,move fit.rows)?
+```
+
+The last argument gives the number of leading rows that must fit. If
+they exceed the limit, selection fails and leaves sender history alone.
+A successful result takes the longest prefix that will fit as a full
+snapshot, up to 128 rows. Alpine never skips an expensive row to backfill
+with cheaper, lower-priority entities. It validates every ID and width,
+including omitted rows. It then returns the selected rows sorted by ID,
+the number omitted and the exact full-view size. Previously visible rows
+outside the new selection disappear on the receiver.
+
+Use the same route and sequence for selection and sending. Sequence and
+ID encodings have variable widths. A view that fits at tick 127 can cost
+one more byte at tick 128. Selection uses the codec directly and can
+measure several prefixes. Games whose full views already fit can send
+directly to avoid this work.
+
+In ten identical runs the cap affected 4,204 of 5,040 views and omitted
+16,870 of 45,708 candidate rows. Every view retained its owner and at
+least four more rows. The largest snapshot was 48 bytes. Average payload
+per player was 739 bytes/s down and 76 bytes/s up. All 12 reached their
+prioritized finish views within three ticks. This reduction includes
+sending fewer entities. Compare against the 227,798 full-view bytes for
+the **same selected rows** when measuring compression alone.
+
 ## Measure the link
 
 The deterministic trial sends 420 snapshots per recipient. The first 400

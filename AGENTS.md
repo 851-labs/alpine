@@ -54,7 +54,7 @@ for native dependencies. Pick the checks that cover your change.
 | [Fixed steps, history or input correction](docs/simulation.md) | `make sim-test` during edits, then `make parity` against native Orbit |
 | [Multiplayer](docs/multiplayer.md), transport or game views | `make multiplayer-test` for room and wire tests, `make multiplayer` for the separate-process demo |
 | [Prediction and interpolation](docs/prediction.md) | `make multiplayer-test` for deterministic replay, `make multiplayer-latency` for timed clients, `make multiplayer-capture` for a replay and `make auction` for a second game |
-| [Snapshot replication](docs/replication.md) | `make replica-test` for packet checks, `make replication-test` for game views, `make replication` for the 12-player traffic and recovery trial |
+| [Snapshot replication](docs/replication.md) | `make replica-test` for packet checks, `make replication-test` for game views, `make replication` for the 12-player traffic and recovery trial and `make replication-budget` for a 48-byte limit |
 | [Native client handles](docs/native-client.md) | `make native-client` links the generated C ABI and exercises simultaneous clients, correction, reset and rejoin |
 | Crosswind game, replay or bundle | `make crosswind` for every single-input delay, `make crosswind-recovery` for the comparison clip |
 | Native simulation, collision or rasterizer | `make core` |

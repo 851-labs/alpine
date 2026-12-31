@@ -22,18 +22,18 @@ priv fn header(route:Route,kind:u8,seq:u64) -> Vec<u8> {
     move bytes
 }
 
-priv fn Route.check(route:Route) fails { Fault } {
+priv fn check_route(route:Route) fails { Fault } {
     require(route.viewer!=0 && route.session!=0,"expected positive viewer and session")?
     require(route.budget>=16 && route.budget<=1200,"expected budget of 16..1200 bytes")?
 }
 
 pub fn Route.sender(route:Route) -> Sender fails { Fault } {
-    route.check()?
+    check_route(route)?
     Sender{route}
 }
 
 pub fn Route.receiver(route:Route) -> Receiver fails { Fault } {
-    route.check()?
+    check_route(route)?
     Receiver{route}
 }
 
@@ -44,7 +44,7 @@ pub fn Receiver.trim(mut c:Receiver) {
 }
 
 priv fn read_header(mut r:Reader,route:Route,data:[u8]) -> u64 fails { Fault } {
-    route.check()?
+    check_route(route)?
     require(data.len()<=route.budget,"packet exceeds budget")?
     require(read_int(mut r,data)?==route.viewer.to_u64(),"wrong viewer")?
     require(read_int(mut r,data)?==route.session.to_u64(),"wrong session")?
@@ -72,7 +72,7 @@ priv fn remember(mut history:Vec<Frame>,seq:u64,move rows:Vec<Row>) {
 // Serialize a single recipient's view. Every accepted view must also
 // fit on its own so a receiver can always recover in one packet.
 pub fn Sender.send(mut s:Sender,seq:u64,move rows:Vec<Row>) -> Packet fails { Fault } {
-    s.route.check()?
+    check_route(s.route)?
     require(seq>latest(s.history) && seq<=4294967295,"expected increasing sequence")?
     validate(rows)?
     let bytes=encode(s.route,seq,Frame{},rows)

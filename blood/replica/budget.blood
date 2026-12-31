@@ -1,0 +1,44 @@
+namespace replica
+
+// Keep a prefix in gameplay priority order, then put it in wire order.
+// Full-view size grows monotonically. Splitting an ID gap cannot shrink
+// its total token width, and each new row has at least one field.
+pub struct Selection { rows:Vec<Row>, full_bytes:u64, omitted:u64 }
+
+priv fn prefix(route:Route,seq:u64,priority:[Row],count:u64) -> Selection {
+    let rows:Vec<Row> = []
+    for i in 0..count { rows.push(priority[i].clone()) }
+    rows.sort_by_key { row => row.id }
+    let full_bytes=encode(route,seq,Frame{},rows).len()
+    Selection{rows:move rows,full_bytes,omitted:priority.len()-count}
+}
+
+// Validate all candidates before measuring, including those omitted.
+// Selection has no history side effects. Retry the same sequence on error.
+pub fn Route.fit(route:Route,seq:u64,priority:[Row],required:u64) -> Selection fails { Fault } {
+    check_route(route)?
+    require(seq>0 && seq<=4294967295,"sequence outside range")?
+    require(required<=priority.len() && required<=128,"invalid required count")?
+    let seen=Set.new<u32>()
+    for row in priority {
+        require(row.id!=0 && seen.insert(row.id),"expected unique positive row IDs")?
+        require(row.fields.len()>0 && row.fields.len()<=32,"expected 1..32 fields")?
+    }
+    let high=std.num.min(priority.len(),128u64)
+    let all=prefix(route,seq,priority,high)
+    if all.full_bytes<=route.budget { return move all }
+    require(high>required,"required rows exceed budget")?
+    high=high-1
+    let best=prefix(route,seq,priority,required)
+    require(best.full_bytes<=route.budget,"required rows exceed budget")?
+    let low=required
+    while low<high {
+        let mid=(low+high+1)/2
+        let probe=prefix(route,seq,priority,mid)
+        if probe.full_bytes<=route.budget {
+            low=mid
+            best=move probe
+        } else { high=mid-1 }
+    }
+    move best
+}
