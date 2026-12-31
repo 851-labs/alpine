@@ -215,3 +215,6 @@ From a valid pose, `try_height` keeps the feet fixed and checks the upper cap's 
 The [engine roadmap](docs/roadmap.md) tracks native games, local browser
 play and animated filmmaking in Blood. See what has run on each platform
 and how the two Seedlight examples share a character, prop and animation.
+
+[Play Seedlight offline](docs/seedlight.md) with keyboard controls, a 3D
+scene and contact sound. Run `make seedlight-wasm` for the local module.

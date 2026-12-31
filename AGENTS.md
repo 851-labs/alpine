@@ -45,6 +45,7 @@ for native dependencies. Pick the checks that cover your change.
 
 | Changed area | Check |
 | --- | --- |
+| [Seedlight in a browser](docs/seedlight.md) | `make seedlight-wasm` for the linked exports, then `node tests/seedlight-browser.cjs` with an existing Playwright Chromium for live input, drawing and sound |
 | [Playable buildings](docs/lantern.md) | `make lantern-test` for swept collision and glass, `make lantern-proof` for edits, `make lantern` for the replay and `make lantern-play` for controls |
 | [Prisms and sloping joints](docs/eaves.md) | `make eaves-test` for geometry and shading, `make eaves-proof` for local edits and fit, `make eaves-draft` for a preview, `make eaves-capture` for motion |
 | [Modular buildings](docs/workshop.md) | `make workshop-test` for geometry and ray queries, `make workshop-proof` for independent edits and failed joins, `make workshop-draft` to preview, `make workshop-capture` for motion |

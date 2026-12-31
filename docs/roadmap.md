@@ -41,7 +41,7 @@ build stopped because the manifest lacked the two exported symbol names.
 | Linux native | Existing x86-64 Blood and C++ [embedding](embedding.md), simulation replay and [terminal play](lantern.md) | Build a standalone binary. Play in a real window, check device audio, persist a save across process restart and record GPU work |
 | macOS native | Isolated arm64 [Runner](runner.md) Metal verification on M4 Max within tolerance at `35dd9e6`, including three allowed outline differences on tick 18 | Prove a native Blood build, then a signed app with window, Metal presentation, input, audio and replay on hardware |
 | Windows native | No native result. Blood 0.0.25's local FFI guide lists Linux and Apple static library targets | Establish compiler, object format, runtime and linker support before testing a native executable, graphics, saves and installer on Windows |
-| Browser local | Chromium ran Blood replay and reverse seeks offline with the two-symbol manifest fix | Check live controls, 3D drawing, device audio and local persistence separately |
+| Browser local | Offline Chromium passed the replay probe and [interactive WebGL 2 test](seedlight.md) with keyboard input, collision, animation and Web Audio | Check hardware graphics, audible output, persistent saves and a second browser engine |
 | Other targets | No support inferred | Record CPU, ABI, graphics and input capabilities per port. Run the same installed-game checks on each device |
 
 Record the source revision, host OS, browser or graphics driver, hardware,
@@ -56,7 +56,8 @@ wasm-ld and Node. Set `BLOOD_CC` and `BLOOD_WASM_LD` to the installed
 executables if needed. The [driver](../tools/blood.sh) targets
 `wasm32-unknown-unknown` with `--emit cdylib`. The
 [regression](../tests/seedlight-wasm.mjs) instantiates the result without
-imports and calls both exports. A source check alone missed this failure.
+imports and calls the linked gameplay and film exports. A source check
+alone missed the missing manifest declarations.
 
 Open [the local probe](../examples/seedlight/probe.html) in a browser
 and select your own `build/seedlight/seedlight.wasm`. In the original
@@ -67,10 +68,12 @@ cuts 96 and 108, plus invalid-frame and empty-shot checks. The probe
 checks the shot, cue, audio sample and contact. It draws no frames and
 plays no sound. A complete game and finished film remain open goals.
 
-The probe uses HTML and JavaScript. The planned browser host supplies event
-timestamps, a WebGPU canvas and WGSL, user-activated Web Audio, local saves
-and a frame scheduler. Test WebGL separately if needed. Refresh views after
-Wasm memory growth. Native bridges still include C++ hosts, Objective-C++
+The two-symbol fix at `61e9bdd` reproduced the original module byte for
+byte. The extended [local player](seedlight.md) adds a keyboard and a
+fixed-step scheduler in JavaScript, WebGL 2 with GLSL and user-activated
+Web Audio. The interactive check ran on SwiftShader with muted output.
+Hardware validation, WebGPU and persistent browser saves are open.
+Native bridges still include C++ hosts, Objective-C++
 and Metal shaders. Bash, Make, CMake, Python checks and external media
 encoders remain outside Blood. Inventory each new adapter and replace it
 when a Blood implementation passes the same inputs.
@@ -81,8 +84,8 @@ when a Blood implementation passes the same inputs.
    should stop at x = −44 cm, z = 0 before the reach. Restore at ticks 72
    and 96. Expect one contact at tick 85 and sample 68000. Reject corrupt
    saves. Compare each tick, event and pose against an uninterrupted run.
-2. Add a shared adapter contract for live input, save bytes, draw lists and
-   PCM. Drive free play at varying refresh rates. Verify perspective,
+2. Extend the browser adapter with save bytes and check the same inputs,
+   draw lists and PCM in a native host. Drive play at varying refresh rates. Verify perspective,
    animation, movement, collision from all sides and an audible reaction.
    Pause, lose focus, resize, save, quit and resume. Exercise high refresh
    without advancing the simulation from the render loop.

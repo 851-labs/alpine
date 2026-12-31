@@ -1,0 +1,102 @@
+namespace seedlight
+
+// Four signed words carry tick, X and Z in centimetres, and contact tick.
+pub fn live_state(state:[i32]) -> PlayState fails { atelier.Issue } {
+    atelier.need(state.len()==4,"expected four play words")?
+    atelier.need(state[0]>=0 && state[3]>=0,"negative play tick")?
+    let s=PlayState{tick:state[0].to_u64(),x:state[1].to_i64(),
+                    z:state[2].to_i64(),contact:state[3].to_u64()}
+    atelier.need(s.x>= -200 && s.x<=200 && s.z>= -150 && s.z<=150 &&
+                 s.x%2==0 && s.z%2==0,"invalid play grid")?
+    let r=s.x*s.x+s.z*s.z
+    atelier.need(r>=1936,"inside planter")?
+    if s.contact!=0 {
+        atelier.need(s.contact>=54 && s.contact<=s.tick+24,"invalid cue tick")?
+        atelier.need(s.tick>s.contact+60 || r<=3600,"outside reach")?
+    }
+    s
+}
+
+priv fn live_axis(bits:u32) -> i64 {
+    ((bits/2)%2).to_i64()-(bits%2).to_i64()
+}
+
+pub fn live_step(mut state:[i32],buttons:u32) -> i32 {
+    if state.len()!=4 || buttons>63 { return -1 }
+    // Reset takes priority and never reads the old words.
+    let next=PlayState{}
+    if buttons<32 {
+        let s=live_state(state) catch { _ => return -1 }
+        let key=PlayInput{x:live_axis(buttons),z:live_axis(buttons/4),reach:buttons>=16}
+        // Reserve space for both the next tick and a possible scheduled cue.
+        if s.tick>=2147483647 || (key.reach && s.contact==0 && s.tick>2147483622) {
+            return -1
+        }
+        next=play_step(s,key)
+    }
+    state[0]=next.tick.to_i32()
+    state[1]=next.x.to_i32()
+    state[2]=next.z.to_i32()
+    state[3]=next.contact.to_i32()
+    if play_cue(next) { return 1 }
+    0
+}
+
+// One mono pop at 48 kHz, starting at the cue.
+pub fn live_sound(mut samples:[f32]) -> i32 {
+    if samples.len()!=1920 { return -1 }
+    for i in 0..1920 {
+        samples[i]=pop_sample(i,0).to_f32()/32768.0f32
+    }
+    1920
+}
+
+test "reset ignores old words and opposing directions cancel" {
+    let s=Vec.filled<i32>(4,-9)
+    assert live_step(mut s,32)==0
+    assert s[0]==0 && s[1]== -120 && s[2]==24 && s[3]==0
+    assert live_step(mut s,5)==0
+    assert s[1]== -122 && s[2]==22
+    assert live_step(mut s,10)==0
+    assert live_step(mut s,15)==0
+    assert s[0]==3 && s[1]== -120 && s[2]==24
+}
+
+test "holding right and reach through contact emits one cue" {
+    let s=Vec.filled<i32>(4,0)
+    assert live_step(mut s,32)==0
+    for i in 0..130 {
+        let expected:i32=if i==56 { 1 } else { 0 }
+        assert live_step(mut s,18)==expected
+    }
+    assert s[3]==57
+}
+
+test "invalid controls leave the caller buffer unchanged" {
+    let short=Vec.filled<i32>(3,7)
+    assert live_step(mut short,32)== -1 && short[0]==7
+    let s=Vec.filled<i32>(4,0)
+    s[0]=60
+    s[1]= -46
+    assert live_step(mut s,96)== -1
+    assert s[0]==60 && s[1]== -46 && s[2]==0 && s[3]==0
+    s[2]=152
+    assert live_step(mut s,1)== -1 && s[2]==152
+    s[2]=0
+    s[3]=85
+    assert live_step(mut s,2)== -1 && s[3]==85
+    s[3]=0
+    s[0]=2147483640
+    assert live_step(mut s,16)== -1
+    assert s[0]==2147483640 && s[1]== -46 && s[2]==0 && s[3]==0
+}
+
+test "live pop preserves signed PCM scale and exact length" {
+    let short=Vec.filled<f32>(1919,2.0f32)
+    assert live_sound(mut short)== -1 && short[0]==2.0f32
+    let pcm=Vec.filled<f32>(1920,2.0f32)
+    assert live_sound(mut pcm)==1920 && pcm[0]>0.0f32
+    for i in 0..1920 {
+        assert pcm[i].abs()<=1.0f32 && pcm[i]*32768.0f32==pop_sample(i,0).to_f32()
+    }
+}

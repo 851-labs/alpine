@@ -1,0 +1,83 @@
+namespace seedlight
+
+// Fixed span layout for the local demo. The browser owns the four state
+// words. Tick, view and audio are separate so extra draws cannot fire cues.
+@export("seedlight_step")
+pub fn web_step(mut state:[i32],buttons:u32) -> i32 {
+    live_step(mut state,buttons)
+}
+
+@export("seedlight_pop")
+pub fn web_pop(mut samples:[f32]) -> i32 {
+    live_sound(mut samples)
+}
+
+priv fn triple(mut dst:[f32],at:u64,p:atelier.V) {
+    dst[at]=p.x.to_f32()
+    dst[at+1]=p.y.to_f32()
+    dst[at+2]=p.z.to_f32()
+}
+
+// Upload the same shell as the film once. Vertices are tightly packed XYZ.
+@export("seedlight_mesh")
+pub fn web_mesh(mut vertices:[f32],mut indices:[u16]) -> i32 {
+    let shell=atelier.uv_shell(12,6) catch { _ => return -1 }
+    if vertices.len()!=shell.points.len()*3 || indices.len()!=shell.indices.len() { return -1 }
+    for i in 0..shell.points.len() { triple(mut vertices,3*i,shell.points[i].p) }
+    for i in 0..shell.indices.len() { indices[i]=shell.indices[i].to_u16() }
+    indices.len().to_i32()
+}
+
+// Frame header, then one instance per named part. The header holds the
+// clip matrix, root XYZ and glow, lamp XYZ and reach availability.
+@export("seedlight_view")
+pub fn web_view(state:[i32],mut frame:[f32]) -> i32 {
+    let s=live_state(state) catch { _ => return -1 }
+    let scene=play_pose(s)
+    let parts=model(scene)
+    if frame.len()!=24+16*parts.len() { return -1 }
+    let lens=atelier.perspective(play_camera(s),640,400,52.0,0.05) catch { _ => return -1 }
+    let clip=Vec.filled<f32>(16,0.0)
+    if !lens.clip(24.0,mut clip) { return -1 }
+    for i in 0..16 { frame[i]=clip[i] }
+    triple(mut frame,16,scene.root)
+    frame[19]=scene.glow.to_f32()
+    triple(mut frame,20,scene.lamp)
+    frame[23]=if s.contact==0 && s.x*s.x+s.z*s.z<=3600 { 1.0f32 } else { 0.0f32 }
+
+    // Three scaled axes and a translation. Each spare lane carries one
+    // component of the paint, followed by emission on the final column.
+    for i in 0..parts.len() {
+        let part=parts[i]
+        let start=24+i*16
+        triple(mut frame,start,part.joint.x.scale(part.radius.x))
+        triple(mut frame,start+4,part.joint.y.scale(part.radius.y))
+        triple(mut frame,start+8,part.joint.z.scale(part.radius.z))
+        triple(mut frame,start+12,part.joint.p)
+        frame[start+3]=(part.paint.x/255.0).to_f32()
+        frame[start+7]=(part.paint.y/255.0).to_f32()
+        frame[start+11]=(part.paint.z/255.0).to_f32()
+        frame[start+15]=part.emission.to_f32()
+    }
+    parts.len().to_i32()
+}
+
+test "live view uses the shared camera and model without consuming contact" {
+    let state=Vec.filled<i32>(4,0)
+    assert live_step(mut state,32)==0
+    let frame=Vec.filled<f32>(312,0.0)
+    assert web_view(state,mut frame)==18
+    let initial=frame[12]
+    for i in 0..57 { assert live_step(mut state,18)==(if i==56 { 1 } else { 0 }) }
+    assert web_view(state,mut frame)==18 && frame[12]!=initial
+    assert frame[19]==0.0f32 && state[0]==57 && state[3]==57
+    let pose=play_pose(live_state(state)?)
+    let parts=model(pose)
+    for i in 0..parts.len() {
+        let expected=parts[i].joint.p
+        let start=24+i*16+12
+        let actual=atelier.v(frame[start].to_f64(),frame[start+1].to_f64(),frame[start+2].to_f64())
+        assert actual.sub(expected).length()<1e-6
+    }
+    assert live_step(mut state,18)==0
+}
