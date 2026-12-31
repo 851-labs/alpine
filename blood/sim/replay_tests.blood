@@ -1,0 +1,109 @@
+namespace sim
+
+@derive(Copy,std.Eq)
+priv struct Kart { height:u64, speed:u64=0, last_boost:u64=0 }
+@derive(Copy,std.Eq)
+priv struct Pedal { pressed:bool, grounded:bool }
+
+priv fn drive_kart(state:Kart,input:Pedal,tick:u64) -> Result<Kart,str> {
+    let next=state
+    if input.grounded && state.height>0 { return .Err("airborne contact") }
+    if input.grounded && input.pressed {
+        next.speed=next.speed+3
+        next.last_boost=tick
+    }
+    if state.height>0 { next.height=state.height-1 }
+    .Ok(next)
+}
+
+priv fn kart_replay(h:History<Kart,Pedal>,tick:u64,height:u64) -> Replay<Kart,Pedal> fails { Rejected } {
+    let pending=h.begin_rebase(tick,Kart{height})
+    match move pending {
+        .Some(r) => move r
+        .None => fail Rejected{tick,reason:"missing kart snapshot"}
+    }
+}
+
+test "earlier landing enables two boosts across a wrapped input suffix" {
+    let h=history<Kart,Pedal>(Kart{height:7},40,4)
+    for t in 40..47 {
+        h.step(Pedal{pressed:t==44 || t==46,grounded:false},drive_kart)?
+    }
+    assert h.oldest()==43 && h.current.speed==0
+    assert h.begin_rebase(42,Kart{height:1}) is .None
+    assert h.begin_rebase(48,Kart{height:1}) is .None
+    let r=kart_replay(h,43,1)?
+    for t in 43..47 {
+        assert r.tick()==t && r.next_input()==h.command(t)
+        if r.next_input() is .Some(saved) {
+            let revised=Pedal{pressed:saved.pressed,grounded:r.current().height==0}
+            r.step(revised,drive_kart)?
+        }
+    }
+    assert r.tick()==47 && r.next_input() is .None
+    let extra=try {
+        r.step(Pedal{pressed:true,grounded:true},drive_kart)?
+        false
+    } catch { Rejected {tick,..} => tick==47 }
+    assert extra && h.current.speed==0
+    let rebuilt=Replay.finish(move r)?
+    assert rebuilt.oldest()==43 && rebuilt.tick==47 && rebuilt.capacity==4
+    assert rebuilt.at(45)==Option.Some(Kart{height:0,speed:3,last_boost:44})
+    assert rebuilt.current==Kart{height:0,speed:6,last_boost:46}
+    assert rebuilt.command(44)==Option.Some(Pedal{pressed:true,grounded:true})
+    assert h.command(44)==Option.Some(Pedal{pressed:true,grounded:false})
+    h=move rebuilt
+    h.step(Pedal{pressed:false,grounded:true},drive_kart)?
+    assert h.oldest()==44 && h.tick==48
+}
+
+test "a rejected step keeps its input pending and incomplete finish leaves prediction intact" {
+    let h=history<Kart,Pedal>(Kart{height:5},8,3)
+    let coast=Pedal{pressed:false,grounded:false}
+    h.step(coast,drive_kart)?
+    h.step(coast,drive_kart)?
+    let r=kart_replay(h,8,2)?
+    r.step(coast,drive_kart)?
+    let rejected=try {
+        r.step(Pedal{pressed:true,grounded:true},drive_kart)?
+        false
+    } catch { Rejected {tick,reason} => tick==9 && reason=="airborne contact" }
+    assert rejected && r.tick()==9 && r.current().height==1
+    assert r.next_input()==Option.Some(coast)
+    let incomplete=try {
+        let result=Replay.finish(move r)?
+        false
+    } catch { Rejected {tick,..} => tick==9 }
+    assert incomplete && h.tick==10 && h.current.height==3
+    assert h.at(8)==Option.Some(Kart{height:5}) && h.command(9)==Option.Some(coast)
+}
+
+test "captured commands survive source eviction and unchanged replay agrees with rebase" {
+    let h=history<Kart,Pedal>(Kart{height:0},70,2)
+    let press=Pedal{pressed:true,grounded:true}
+    let coast=Pedal{pressed:false,grounded:true}
+    h.step(coast,drive_kart)?
+    h.step(press,drive_kart)?
+    let expected=h.clone()
+    assert expected.rebase(71,Kart{height:0},drive_kart)?
+    let r=kart_replay(h,71,0)?
+    h.step(coast,drive_kart)?
+    h.step(coast,drive_kart)?
+    assert h.command(71) is .None && r.next_input()==Option.Some(press)
+    r.step(press,drive_kart)?
+    let result=Replay.finish(move r)?
+    assert result.oldest()==71 && result.tick==72 && result.current==expected.current
+    assert result.command(70) is .None && result.command(71)==expected.command(71)
+}
+
+test "present authority completes immediately even without retention" {
+    for capacity in [0u64,3] {
+        let h=history<Kart,Pedal>(Kart{height:3},11,capacity)
+        h.step(Pedal{pressed:false,grounded:false},drive_kart)?
+        let r=kart_replay(h,12,0)?
+        assert r.next_input() is .None
+        let result=Replay.finish(move r)?
+        assert result.tick==12 && result.oldest()==12 && result.capacity==capacity
+        assert result.current.height==0 && result.command(11) is .None
+    }
+}

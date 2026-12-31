@@ -29,6 +29,12 @@ Call `client.poll()?` with a bounded budget each frame. It returns an optional r
 
 Stale snapshots are ignored. Inconsistent acknowledgements fail without changing prediction. When a still unconfirmed target has passed, replay starts at the next tick, at most one command per tick. A game can choose a fixed future wire tick or ask for the server's next tick with zero. The room protocol and [hosting commands](hosting.md) are unchanged.
 
+### Missing inputs on other transports
+
+On a transport that can lose packets, define `applied` as the end of a contiguous prefix the authority has resolved. A snapshot can advance by several pending sequences, at most one per elapsed tick. The [cumulative acknowledgement test](../blood/net/prediction_tests.blood) skips a move and replaces the predicted result with the server's state. If the server is still waiting for a missing command, leave the prefix before that gap. Retransmission, expiry and the meaning of missing actions belong to the game or transport.
+
+For games with an input per fixed simulation step and full state corrections by tick, use [History.rebase](simulation.md#correct-state-from-a-server). Reading the corrected present does no replay work.
+
 ## Display other players
 
 Push ordered snapshots into a bounded `net.Timeline<T>` with `push(tick,value,cut)`. Set `cut` at a teleport or change of occupant. For presentation only, sample behind the simulation clock.

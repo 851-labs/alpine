@@ -1,0 +1,43 @@
+namespace sim
+
+// Treat both fields as read-only. The suffix fits in the original capacity,
+// so the staged frame count is also the number of inputs consumed.
+pub struct Replay<S:Copy,I:Copy> {
+    staged:History<S,I>, inputs:Vec<I>
+}
+
+pub fn History.begin_rebase<S:Copy,I:Copy>(h:History<S,I>,tick:u64,state:S) -> Option<Replay<S,I>> {
+    if tick<h.oldest() || tick>h.tick { return .None }
+    let inputs=Vec.with_capacity<I>(h.tick-tick)
+    for t in tick..h.tick {
+        if h.command(t) is .Some(saved) { inputs.push(saved) }
+        else { return .None }
+    }
+    let staged=history<S,I>(state,tick,h.capacity)
+    staged.frames=Vec.with_capacity<Frame<S,I>>(inputs.len())
+    .Some(Replay<S,I>{staged:move staged,inputs:move inputs})
+}
+
+pub fn Replay.current<S:Copy,I:Copy>(r:Replay<S,I>) -> S { r.staged.current }
+pub fn Replay.tick<S:Copy,I:Copy>(r:Replay<S,I>) -> u64 { r.staged.tick }
+
+pub fn Replay.next_input<S:Copy,I:Copy>(r:Replay<S,I>) -> Option<I> {
+    let index=r.staged.frames.len()
+    if index>=r.inputs.len() { return .None }
+    .Some(r.inputs[index])
+}
+
+pub fn Replay.step<S:Copy,I:Copy>(mut r:Replay<S,I>,replacement:I,
+    rule:(S,I,u64) -> Result<S,str>) fails { Rejected } {
+    if r.next_input() is .None {
+        fail Rejected{tick:r.tick(),reason:"replay already complete"}
+    }
+    r.staged.step(replacement,rule)?
+}
+
+pub fn Replay.finish<S:Copy,I:Copy>(move r:Replay<S,I>) -> History<S,I> fails { Rejected } {
+    if r.staged.frames.len()!=r.inputs.len() {
+        fail Rejected{tick:r.tick(),reason:"incomplete replay"}
+    }
+    move r.staged
+}

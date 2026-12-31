@@ -45,7 +45,9 @@ if applied {
 
 - A successful rebase replaces the snapshot at 42, retires all earlier inputs and replays commands from 42 up to the previous present. The present tick and retention capacity stay unchanged. Read `current` repeatedly without running the simulation again.
 - The first retained tick and the present are both valid. A present-tick correction clears history and needs no replay, even with capacity zero. An expired or future tick returns false. A rejecting rule leaves every state and input intact and reports the first failing tick.
+- The history clock may count resolved commands independently of server frames. With one-based command IDs and an initial tick of zero, the state after command N belongs at N and input slot N holds command N+1. An authority may resolve several commands or none in a single server frame.
 - Track the last server tick and its revision in your game. Ignore duplicates and older snapshots. A second correction at the same retained tick is allowed. If a gap exceeds the retained history, request a fresh baseline and explicitly rebuild the prediction window.
+- If a correction changes a query such as ground contact, use [incremental replay](replay.md). Read the original command and the staged position, refresh the query and supply the revised input before advancing.
 - Store every simulation interval, including a neutral or held input on steps without new events. Keep presentation effects separate from simulation. The [emitter tests](../blood/sim/rebase_tests.blood) replay a charge and release after a bad forecast, compare each retained state to a clean run and exercise wraparound and rejected replay.
 - Use `correct` to replace one input. Use `rebase` for fixed-step state correction. Use [net.Prediction](prediction.md) for sparse commands with server scheduling and cumulative sequence numbers. These data structures have no transport dependency.
 
