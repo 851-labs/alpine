@@ -20,6 +20,8 @@ Use a separate `OUT` per job, for example `make OUT=build/race replication`.
 The executable at `build/race/replication/circuit` runs without a server,
 socket, editor or GPU. Repeated runs have identical inputs and output.
 
+For player input in the other direction, [recover commands across lost packets](commands.md) with a separate command sequence and acknowledgement.
+
 ## Connect a game
 
 Add [blood/replica](../blood/replica) to the Blood workspace and declare

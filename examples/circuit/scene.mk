@@ -20,3 +20,12 @@ replication-budget: $(circuit)
 	$(circuit) budget
 
 include examples/circuit/udp/udp.mk
+
+input_demo := $(circuit_dir)/inputs
+input_packages := examples/circuit/inputs blood/replica
+$(input_demo): $(foreach pkg,$(input_packages),$(wildcard $(pkg)/*.blood) $(pkg)) tools/blood.sh
+	bash tools/blood.sh examples/circuit/inputs $(circuit_dir) inputs exe blood/replica
+
+.PHONY: replication-inputs
+replication-inputs: $(input_demo)
+	$(input_demo)

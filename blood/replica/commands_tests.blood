@@ -1,0 +1,140 @@
+namespace replica
+
+priv fn bad_commands(mut inbox:CommandInbox,data:[u8]) -> bool {
+    try {
+        let added=inbox.receive(data)?
+        false
+    } catch { Fault.Invalid {..} => true }
+}
+
+priv fn bad_command(mut s:CommandSender,seq:u64,move bytes:Vec<u8>) -> bool {
+    try {
+        let packet=s.send(seq,move bytes)?
+        false
+    } catch { Fault.Invalid {..} => true }
+}
+
+priv fn bad_command_ack(mut s:CommandSender,data:[u8]) -> bool {
+    try {
+        let changed=s.feedback(data)?
+        false
+    } catch { Fault.Invalid {..} => true }
+}
+
+priv fn blocked(mut inbox:CommandInbox) -> bool {
+    if inbox.take() is .Some(item) { return false }
+    true
+}
+
+test "next packet recovers lost release and idle retry survives lost acknowledgement" {
+    let route=Route{viewer:1,session:2}
+    let s=route.command_sender()?
+    let c=route.command_inbox()?
+    assert c.receive(s.send(1,[1])?)?==1
+    assert c.take()==Option.Some(Command{seq:1,bytes:[1]})
+    let first=c.feedback()?
+    assert s.feedback(first)?
+    let lost=s.send(2,[0])?
+    let next=s.send(3,[255,0])?
+    let expected:Vec<u8> = [4,1,2,3,2,2,255,0,1,0]
+    assert next==expected && s.resend()?==expected
+    assert c.receive(next)?==2
+    assert c.receive(lost)?==0
+    assert c.take()==Option.Some(Command{seq:2,bytes:[0]})
+    assert c.take()==Option.Some(Command{seq:3,bytes:[255,0]})
+    assert c.receive(s.resend()?)?==0 && blocked(mut c)
+    assert s.feedback(c.feedback()?)?
+    assert !s.feedback(first)?
+    let single:Vec<u8> = [4,1,2,4,1,1,9]
+    assert s.send(4,[9])?==single
+}
+
+test "reorder, gap, explicit skip and late skipped input" {
+    let route=Route{viewer:1,session:2}
+    let c=route.command_inbox()?
+    assert c.receive([4,1,2,4,1,1,40])?==1
+    assert c.receive([4,1,2,2,1,1,20])?==1
+    assert blocked(mut c) && c.sequence()==0
+    let denied=try {
+        c.skip_through(2)?
+        false
+    } catch { Fault.Invalid {..} => true }
+    assert denied && c.sequence()==0
+    assert c.receive([4,1,2,1,1,1,10])?==1
+    assert c.take()==Option.Some(Command{seq:1,bytes:[10]})
+    assert c.take()==Option.Some(Command{seq:2,bytes:[20]})
+    assert blocked(mut c)
+    c.skip_through(3)?
+    assert c.receive([4,1,2,3,1,1,30])?==0
+    assert c.take()==Option.Some(Command{seq:4,bytes:[40]})
+}
+
+test "conflict in older record rejects entire datagram before and after take" {
+    let route=Route{viewer:1,session:2}
+    let c=route.command_inbox()?
+    assert c.receive([4,1,2,1,1,1,7])?==1
+    let conflict:Vec<u8> = [4,1,2,2,2,1,8,1,9]
+    assert bad_commands(mut c,conflict)
+    assert c.take()==Option.Some(Command{seq:1,bytes:[7]})
+    assert blocked(mut c)
+    assert bad_commands(mut c,conflict) && blocked(mut c)
+    assert c.receive([4,1,2,2,2,1,5,1,7])?==1
+    assert c.take()==Option.Some(Command{seq:2,bytes:[5]})
+}
+
+test "invalid lengths, counts, routes and sequences leave both windows intact" {
+    let route=Route{viewer:1,session:2,budget:16}
+    let c=route.command_inbox()?
+    let s=route.command_sender()?
+    assert bad_command(mut s,0,[1]) && bad_command(mut s,2,[1])
+    assert bad_command(mut s,1,[]) && bad_command(mut s,1,Vec.filled<u8>(65,0))
+    assert bad_command(mut s,1,Vec.filled<u8>(11,0))
+    let packet=s.send(1,Vec.filled<u8>(10,0))?
+    assert packet.len()==16
+    for i in 0..packet.len() { assert bad_commands(mut c,packet[0..i]) }
+    assert bad_commands(mut c,[1,1,2,1,1,1,7])
+    assert bad_commands(mut c,[4,2,2,1,1,1,7])
+    assert bad_commands(mut c,[4,1,2,0,1,1,7])
+    assert bad_commands(mut c,[4,1,2,33,1,1,7])
+    assert bad_commands(mut c,[4,1,2,1,0])
+    assert bad_commands(mut c,[4,1,2,1,2,1,8,1,7])
+    assert bad_commands(mut c,[4,1,2,1,1,0])
+    assert bad_commands(mut c,[4,1,2,1,1,129,0,7])
+    assert bad_commands(mut c,[4,1,2,1,1,1,7,8])
+    assert bad_commands(mut c,[4,1,2,1,1,11,0,0,0,0,0,0,0,0,0,0,0])
+    assert blocked(mut c) && c.receive(packet)?==1
+    assert bad_command_ack(mut s,[5,1,2,2])
+    assert bad_command_ack(mut s,[5,1,2,1,0])
+    assert s.resend()?==packet
+    assert s.send(2,Vec.filled<u8>(10,1))?.len()==16
+}
+
+test "fresh session rejects old commands and feedback and restarts at one" {
+    let old=Route{viewer:1,session:2}
+    let fresh=Route{viewer:1,session:3}
+    let prior=old.command_sender()?
+    let s=fresh.command_sender()?
+    let c=fresh.command_inbox()?
+    let packet=s.send(1,[3])?
+    assert s.resend()?==packet
+    assert bad_commands(mut c,prior.send(1,[2])?)
+    assert bad_command_ack(mut s,[5,1,2,1])
+    assert c.receive(s.resend()?)?==1
+    assert c.take()==Option.Some(Command{seq:1,bytes:[3]})
+}
+
+test "bounded history wraps and sequence never wraps to zero" {
+    let route=Route{viewer:1,session:2}
+    let s=route.command_sender()?
+    let c=route.command_inbox()?
+    for i in 1..100 {
+        let packet=s.send(i,[i.to_u8()])?
+        assert packet.len()<=21 && c.receive(packet)?==1
+        assert c.take()==Option.Some(Command{seq:i,bytes:[i.to_u8()]})
+    }
+    c.skip_through(4294967294)?
+    assert bad_commands(mut c,[4,1,2,128,128,128,128,16,1,1,8])
+    assert c.receive([4,1,2,255,255,255,255,15,1,1,8])?==1
+    assert c.take()==Option.Some(Command{seq:4294967295,bytes:[8]})
+    assert blocked(mut c)
+}

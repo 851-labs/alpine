@@ -16,6 +16,8 @@ Run `make replication-live` to [launch a UDP server and twelve separate clients]
 
 Run `make replication` to [measure 12-player snapshot traffic](docs/replication.md) on a simulated lossy link. The standalone Blood package accepts a separate visible state for each player and returns bytes for your game’s transport.
 
+Run `make replication-inputs` to [recover missed button releases](docs/commands.md) from later packets and check how the game handles longer gaps.
+
 For a native game with its own transport, run `make native-client` to [test persistent per-client prediction handles](docs/native-client.md). The Blood library retains commands and stages corrections while the host supplies the game rule.
 
 ## Check a skinned character in motion

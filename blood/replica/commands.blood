@@ -1,0 +1,119 @@
+namespace replica
+
+@derive(std.Eq)
+pub struct Command { seq:u64, bytes:Vec<u8> }
+pub struct CommandSender {
+    priv route:Route, priv last:u64=0, priv ack:u64=0, priv recent:Vec<Command> = []
+}
+pub struct CommandInbox {
+    priv route:Route, priv through:u64=0, priv slots:Vec<Command> = []
+}
+
+pub fn Route.command_sender(route:Route) -> CommandSender fails { Fault } {
+    check_route(route)?
+    CommandSender{route}
+}
+
+pub fn Route.command_inbox(route:Route) -> CommandInbox fails { Fault } {
+    check_route(route)?
+    let inbox=CommandInbox{route}
+    // The previous 32 and next 32 sequences never alias each other.
+    for i in 0..64 { inbox.slots.push(Command{seq:0,bytes:[]}) }
+    move inbox
+}
+
+priv fn check_command_size(n:u64) fails { Fault } {
+    require(n>0 && n<=64,"expected 1..64 command bytes")?
+}
+
+// Newest first. The count and each length fit in one byte.
+priv fn window(s:CommandSender,move data:Vec<u8>) -> Vec<u8> {
+    let count_at=data.len()
+    data.push(0)
+    for i in 0..s.recent.len() {
+        let item=s.recent[s.recent.len()-1-i]
+        if data.len()+1+item.bytes.len()>s.route.budget { break }
+        data.push(item.bytes.len().to_u8())
+        for b in item.bytes { data.push(b) }
+        data[count_at]=(i+1).to_u8()
+    }
+    move data
+}
+
+pub fn CommandSender.send(mut s:CommandSender,seq:u64,move bytes:Vec<u8>) -> Vec<u8> fails { Fault } {
+    require(seq==s.last+1 && seq<=4294967295,"expected next command sequence")?
+    check_command_size(bytes.len())?
+    let data=header(s.route,4,seq)
+    require(data.len()+2+bytes.len()<=s.route.budget,"command exceeds budget")?
+    if s.recent.len()==8 { s.recent.drop_front(1) }
+    s.recent.push(Command{seq,bytes:move bytes})
+    s.last=seq
+    window(s,move data)
+}
+
+pub fn CommandSender.resend(s:CommandSender) -> Vec<u8> fails { Fault } {
+    require(s.recent.len()>0,"no pending commands")?
+    window(s,header(s.route,4,s.last))
+}
+
+pub fn CommandSender.feedback(mut s:CommandSender,data:[u8]) -> bool fails { Fault } {
+    require(data.len()>0 && data[0]==5,"expected command acknowledgement")?
+    let r=Reader{index:1}
+    let seq=read_header(mut r,s.route,data)?
+    require(r.index==data.len() && seq<=s.last,"invalid command acknowledgement")?
+    if seq<=s.ack { return false }
+    s.ack=seq
+    let keep=std.num.min(s.last-seq,s.recent.len())
+    s.recent.drop_front(s.recent.len()-keep)
+    true
+}
+
+pub fn CommandInbox.receive(mut inbox:CommandInbox,data:[u8]) -> u64 fails { Fault } {
+    require(data.len()>0 && data[0]==4,"expected commands")?
+    let r=Reader{index:1}
+    let last=read_header(mut r,inbox.route,data)?
+    require(last<=inbox.through+32,"command too far ahead")?
+    let count=read_int(mut r,data)?
+    require(count>0 && count<=8 && count<=last,"invalid command count")?
+    let staged:Vec<Command> = []
+    for i in 0..count {
+        let seq=last-i
+        let n=read_int(mut r,data)?
+        check_command_size(n)?
+        require(r.index+n<=data.len(),"truncated command")?
+        let bytes:Vec<u8> = []
+        for j in 0..n { bytes.push(data[r.index+j]) }
+        r.index=r.index+n
+        let old=inbox.slots[seq%64]
+        if old.seq==seq && seq+32>inbox.through {
+            require(old.bytes==bytes,"conflicting command")?
+        } else if seq>inbox.through {
+            staged.push(Command{seq,bytes:move bytes})
+        }
+    }
+    require(r.index==data.len(),"trailing command bytes")?
+    for item in staged { inbox.slots[item.seq%64]=item.clone() }
+    staged.len()
+}
+
+pub fn CommandInbox.sequence(inbox:CommandInbox) -> u64 { inbox.through }
+
+pub fn CommandInbox.take(mut inbox:CommandInbox) -> Option<Command> {
+    let seq=inbox.through+1
+    if inbox.slots[seq%64].seq!=seq { return .None }
+    inbox.through=seq
+    .Some(inbox.slots[seq%64].clone())
+}
+
+pub fn CommandInbox.skip_through(mut inbox:CommandInbox,seq:u64) fails { Fault } {
+    require(seq>inbox.through && seq<=4294967295,"invalid command skip")?
+    for item in inbox.slots {
+        require(item.seq<=inbox.through || item.seq>seq,"cannot skip buffered command")?
+    }
+    inbox.through=seq
+}
+
+pub fn CommandInbox.feedback(inbox:CommandInbox) -> Vec<u8> fails { Fault } {
+    require(inbox.through>0,"no settled commands")?
+    header(inbox.route,5,inbox.through)
+}

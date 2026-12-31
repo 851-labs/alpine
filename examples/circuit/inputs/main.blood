@@ -1,0 +1,93 @@
+namespace inputs
+
+@derive(std.Json)
+pub struct Report {
+    simulation:bool=true, tracks:u64=12, hz:u64=60, ticks_per_track:u64=180
+    command_bytes:u64=0, feedback_bytes:u64=0, packets_lost:u64=0
+    releases_lost:u64=0, releases_recovered:u64=0, feedback_lost:u64=0
+    duplicates:u64=0, reordered:u64=0, applied:u64=0, fallback_ticks:u64=0
+}
+
+// Signed steering biased by 128, then a boost button. Each pilot lets
+// go once per second, at a different point in the turn.
+priv fn pilot(id:u64,tick:u64) -> Vec<u8> {
+    let steering=(tick*7+id*19)%255
+    let boost:u8=if tick%60<20+id { 1 } else { 0 }
+    [steering.to_u8(),boost]
+}
+
+priv fn track(id:u64,mut stats:Report) fails { replica.Fault } {
+    let route=replica.Route{viewer:id.to_u32(),session:1}
+    let client=route.command_sender()?
+    let server=route.command_inbox()?
+    let delayed:Vec<u8> = []
+    let played:Vec<replica.Command> = []
+    for tick in 1..(stats.ticks_per_track+1) {
+        let phase=tick%60
+        let packet=client.send(tick,pilot(id,tick))?
+        // Count emitted datagram payloads before simulated loss or copying.
+        stats.command_bytes=stats.command_bytes+packet.len()
+        if phase==20+id || (id==1 && tick>=100 && tick<110) {
+            stats.packets_lost=stats.packets_lost+1
+            if phase==20+id { stats.releases_lost=stats.releases_lost+1 }
+            continue
+        }
+        if phase==36 {
+            delayed=move packet
+            continue
+        }
+        let added=server.receive(packet)?
+        if phase==37 {
+            replica.require(server.receive(delayed)?==0,"pilot $id tick $tick late packet")?
+            stats.reordered=stats.reordered+1
+        }
+        if phase==12 {
+            replica.require(server.receive(packet)?==0,"pilot $id tick $tick duplicate")?
+            stats.duplicates=stats.duplicates+1
+        }
+        // The ten lost packets leave 100..102 outside the eight-command
+        // window. Only this demo chooses neutral steering and boost off.
+        if id==1 && tick==110 {
+            replica.require(added==8 && server.sequence()==99,"unexpected outage window")?
+            if server.take() is .Some(item) { fail replica.Fault.Invalid("crossed input gap") }
+            server.skip_through(102)?
+            for seq in 100..103 {
+                played.push(replica.Command{seq,bytes:[128,0]})
+                stats.fallback_ticks=stats.fallback_ticks+1
+            }
+        }
+        loop {
+            if server.take() is .Some(command) {
+                played.push(command.clone())
+                stats.applied=stats.applied+1
+            } else { break }
+        }
+        replica.require(played.len()==tick,"pilot $id tick $tick missing or repeated input")?
+        let ack=server.feedback()?
+        stats.feedback_bytes=stats.feedback_bytes+ack.len()
+        if phase==15 { stats.feedback_lost=stats.feedback_lost+1 }
+        else { replica.require(client.feedback(ack)?,"pilot $id tick $tick stale feedback")? }
+    }
+
+    replica.require(played.len()==stats.ticks_per_track,"pilot $id incomplete")?
+    for i in 0..played.len() {
+        let seq=i+1
+        let expected=pilot(id,seq)
+        if id==1 && seq>=100 && seq<=102 { expected=[128,0] }
+        replica.require(played[i].seq==seq && played[i].bytes==expected,"pilot $id seq $seq diverged")?
+        if i>0 && played[i-1].bytes[1]==1 && played[i].bytes[1]==0 {
+            stats.releases_recovered=stats.releases_recovered+1
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, replica.Fault } {
+    let stats=Report{}
+    for id in 1..(stats.tracks+1) { track(id,mut stats)? }
+    replica.require(stats.releases_lost==36 && stats.releases_recovered==stats.releases_lost,"lost release")?
+    replica.require(stats.fallback_ticks==3 && stats.applied+3==stats.tracks*stats.ticks_per_track,"input count")?
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out(std.json.encode(stats))?
+        std.sys.Stdio.write_out("\n")?
+    }
+}

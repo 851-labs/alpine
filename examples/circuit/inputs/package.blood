@@ -1,0 +1,5 @@
+Package {
+    name: "inputs"
+    entry: "inputs.main"
+    deps: [Dep { name: "replica" }]
+}
