@@ -1,0 +1,23 @@
+namespace circuit
+
+// Prove omission all the way to packet bytes, including after an ACK.
+// Pilot 1 stays visible to other pilots during this delivery.
+test "changing owner energy is invisible on every other connection" {
+    for seat in 1..13 {
+        let viewer=seat.to_u32()
+        let route=replica.Route{viewer,session:6}
+        let a=route.sender()?
+        let b=route.sender()?
+        let client=route.receiver()?
+        let ordinary=a.send(60,project(60,viewer,0))?
+        let boosted=b.send(60,project(60,viewer,127))?
+        assert (ordinary.bytes==boosted.bytes)==(viewer!=1)
+        let reply=client.receive(ordinary.bytes)?
+        assert a.feedback(reply.feedback)?
+        assert b.feedback(reply.feedback)?
+        let next=a.send(61,project(61,viewer,0))?
+        let changed=b.send(61,project(61,viewer,7))?
+        assert next.base==60 && changed.base==60
+        assert (next.bytes==changed.bytes)==(viewer!=1)
+    }
+}

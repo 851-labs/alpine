@@ -1,0 +1,5 @@
+Package {
+    name: "circuit"
+    entry: "circuit.main"
+    deps: [Dep { name: "replica" }]
+}

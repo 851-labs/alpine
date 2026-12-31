@@ -1,0 +1,137 @@
+namespace replica
+
+@derive(std.Eq)
+pub struct Row { id:u32, fields:Vec<i32> }
+pub struct Frame { seq:u64=0, rows:Vec<Row> = [] }
+
+@derive(Copy)
+pub struct Route { viewer:u32, session:u32, budget:u64=1200 }
+pub struct Sender {
+    priv route:Route, priv history:Vec<Frame> = [], priv acknowledged:u64=0, priv feedback_seq:u64=0
+}
+pub struct Receiver { priv route:Route, priv history:Vec<Frame> = [] }
+
+pub struct Packet { bytes:Vec<u8>, base:u64, full_bytes:u64 }
+pub struct Receipt { feedback:Vec<u8>, applied:bool=false, need_full:bool=false }
+
+priv fn header(route:Route,kind:u8,seq:u64) -> Vec<u8> {
+    let bytes:Vec<u8> = [kind]
+    put(mut bytes,route.viewer.to_u64())
+    put(mut bytes,route.session.to_u64())
+    put(mut bytes,seq)
+    move bytes
+}
+
+priv fn Route.check(route:Route) fails { Fault } {
+    require(route.viewer!=0 && route.session!=0,"expected positive viewer and session")?
+    require(route.budget>=16 && route.budget<=1200,"expected budget of 16..1200 bytes")?
+}
+
+pub fn Route.sender(route:Route) -> Sender fails { Fault } {
+    route.check()?
+    Sender{route}
+}
+
+pub fn Route.receiver(route:Route) -> Receiver fails { Fault } {
+    route.check()?
+    Receiver{route}
+}
+
+// Release cached bases under memory pressure without losing the visible
+// frame or the watermark that protects it from late packets.
+pub fn Receiver.trim(mut c:Receiver) {
+    if c.history.len()>1 { c.history.drop_front(c.history.len()-1) }
+}
+
+priv fn read_header(mut r:Reader,route:Route,data:[u8]) -> u64 fails { Fault } {
+    route.check()?
+    require(data.len()<=route.budget,"packet exceeds budget")?
+    require(read_int(mut r,data)?==route.viewer.to_u64(),"wrong viewer")?
+    require(read_int(mut r,data)?==route.session.to_u64(),"wrong session")?
+    let seq=read_int(mut r,data)?
+    require(seq>0 && seq<=4294967295,"sequence outside range")?
+    seq
+}
+
+priv fn latest(history:[Frame]) -> u64 {
+    if history.len()==0 { 0 } else { history[history.len()-1].seq }
+}
+
+priv fn index_of(history:[Frame],seq:u64) -> u64 {
+    for i in 0..history.len() {
+        if history[i].seq==seq { return i }
+    }
+    history.len()
+}
+
+priv fn remember(mut history:Vec<Frame>,seq:u64,move rows:Vec<Row>) {
+    if history.len()==32 { history.drop_front(1) }
+    history.push(Frame{seq,rows:move rows})
+}
+
+// Serialize a single recipient's view. Every accepted view must also
+// fit on its own so a receiver can always recover in one packet.
+pub fn Sender.send(mut s:Sender,seq:u64,move rows:Vec<Row>) -> Packet fails { Fault } {
+    s.route.check()?
+    require(seq>latest(s.history) && seq<=4294967295,"expected increasing sequence")?
+    validate(rows)?
+    let bytes=encode(s.route,seq,Frame{},rows)
+    let full_bytes=bytes.len()
+    require(full_bytes<=s.route.budget,"full snapshot exceeds budget")?
+    let base=0u64
+    let i=index_of(s.history,s.acknowledged)
+    if i<s.history.len() {
+        let delta=encode(s.route,seq,s.history[i],rows)
+        if delta.len()<full_bytes {
+            bytes=move delta
+            base=s.acknowledged
+        }
+    }
+    remember(mut s.history,seq,move rows)
+    Packet{bytes:move bytes,base,full_bytes}
+}
+
+// Acknowledgements and requests for a fresh baseline share one watermark.
+// A late ACK cannot cancel a newer request or rewind the selected base.
+pub fn Sender.feedback(mut s:Sender,data:[u8]) -> bool fails { Fault } {
+    require(data.len()>0 && (data[0]==2 || data[0]==3),"expected feedback")?
+    let r=Reader{index:1}
+    let seq=read_header(mut r,s.route,data)?
+    require(r.index==data.len() && seq<=latest(s.history),"invalid feedback")?
+    if seq<=s.feedback_seq { return false }
+    if index_of(s.history,seq)==s.history.len() { return false }
+    s.feedback_seq=seq
+    s.acknowledged=if data[0]==2 { seq } else { 0u64 }
+    true
+}
+
+pub fn Receiver.sequence(c:Receiver) -> u64 { latest(c.history) }
+
+pub fn Receiver.receive(mut c:Receiver,data:[u8]) -> Receipt fails { Fault } {
+    require(data.len()>0 && data[0]==1,"expected snapshot")?
+    let r=Reader{index:1}
+    let seq=read_header(mut r,c.route,data)?
+    let base=read_int(mut r,data)?
+    require(base<seq && r.index<data.len() && data[data.len()-1]==0,"invalid snapshot")?
+    let current=c.sequence()
+    if seq<=current {
+        return Receipt{feedback:header(c.route,2,current)}
+    }
+    let rows:Vec<Row> = []
+    if base==0 {
+        rows=decode(mut r,data,Frame{})?
+    } else {
+        let i=index_of(c.history,base)
+        if i==c.history.len() {
+            return Receipt{feedback:header(c.route,3,seq),need_full:true}
+        }
+        rows=decode(mut r,data,c.history[i])?
+    }
+    remember(mut c.history,seq,move rows)
+    Receipt{feedback:header(c.route,2,seq),applied:true}
+}
+
+pub fn Receiver.view(c:Receiver) -> Frame fails { Fault } {
+    require(c.history.len()>0,"no snapshot yet")?
+    c.history[c.history.len()-1].clone()
+}

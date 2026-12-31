@@ -1,0 +1,162 @@
+namespace circuit
+
+// Datagrams are immutable once queued. Neither endpoint can consult the
+// other endpoint's state, including its sequence or acknowledgement.
+priv struct Flight { due:u64, sent:u64, bytes:Vec<u8> }
+priv struct Link {
+    queue:Vec<Flight> = [], count:u64=0, highest:u64=0
+    lost:u64=0, reordered:u64=0, copies:u64=0
+}
+priv struct Peer {
+    viewer:u32, server:replica.Sender, client:replica.Receiver
+    down:Link=Link{}, up:Link=Link{}
+    recovered:u64=0, reacquired:u64=0, converged:u64=0
+}
+
+@derive(std.Json)
+pub struct Report {
+    players:u64=12, hz:u64=20, moving_ticks:u64=400, sends_per_player:u64=420
+    snapshot_bytes:u64=0, full_snapshot_bytes:u64=0, feedback_bytes:u64=0
+    max_snapshot_bytes:u64=0, down_bytes_per_second_per_player:u64=0
+    up_bytes_per_second_per_player:u64=0, full_down_bytes_per_second_per_player:u64=0
+    deltas:u64=0, applied:u64=0, feedback_sent:u64=0, feedback_used:u64=0, requests:u64=0
+    snapshots_lost:u64=0, feedback_lost:u64=0, duplicates:u64=0
+    snapshots_reordered:u64=0, feedback_reordered:u64=0
+    outage_ticks:u64=40, max_outage_recovery_ticks:u64=0
+    max_cache_recovery_ticks:u64=0, max_convergence_ticks:u64=0, converged:u64=0
+}
+
+priv fn Link.queue_packet(mut link:Link,tick:u64,salt:u64,move bytes:Vec<u8>) {
+    link.count=link.count+1
+    let n=link.count+salt
+    if (tick>=121 && tick<=160) || n%7==0 {
+        link.lost=link.lost+1
+        return
+    }
+    let due=tick+1+(n*3)%5
+    if n%19==0 {
+        link.copies=link.copies+1
+        link.queue.push(Flight{due:due+2,sent:link.count,bytes:bytes.clone()})
+    }
+    link.queue.push(Flight{due,sent:link.count,bytes:move bytes})
+}
+
+priv fn Link.arrivals(mut link:Link,tick:u64) -> Vec<Flight> {
+    let queued=move link.queue
+    link.queue=[]
+    let due:Vec<Flight> = []
+    for packet in move queued {
+        if packet.due>tick { link.queue.push(move packet) }
+        else {
+            if packet.sent<link.highest { link.reordered=link.reordered+1 }
+            link.highest=std.num.max(link.highest,packet.sent)
+            due.push(move packet)
+        }
+    }
+    move due
+}
+
+priv fn verify(frame:replica.Frame,viewer:u32) fails { replica.Fault } {
+    let seq=frame.seq
+    let expected=project(std.num.min(seq,400u64),viewer,0)
+    replica.require(frame.rows.len()==expected.len(),"viewer $viewer seq $seq visibility")?
+    for i in 0..expected.len() {
+        replica.require(frame.rows[i]==expected[i],"viewer $viewer seq $seq row $i diverged")?
+    }
+}
+
+priv fn Peer.step(mut p:Peer,tick:u64,mut stats:Report) fails { replica.Fault } {
+    let viewer=p.viewer
+    let salt=viewer.to_u64()
+    // Simulate a local loss of cached bases. Keep the displayed frame
+    // and its sequence so a late packet still cannot rewind the view.
+    if tick==280 {
+        p.client.trim()
+    }
+    for msg in p.up.arrivals(tick) {
+        if p.server.feedback(msg.bytes)? { stats.feedback_used=stats.feedback_used+1 }
+    }
+    if tick<=stats.sends_per_player {
+        let state_tick=std.num.min(tick,stats.moving_ticks)
+        let packet=p.server.send(tick,project(state_tick,viewer,0))?
+        if packet.base!=0 { stats.deltas=stats.deltas+1 }
+        stats.full_snapshot_bytes=stats.full_snapshot_bytes+packet.full_bytes
+        stats.snapshot_bytes=stats.snapshot_bytes+packet.bytes.len()
+        stats.max_snapshot_bytes=std.num.max(stats.max_snapshot_bytes,packet.bytes.len())
+        p.down.queue_packet(tick,salt,move packet.bytes)
+    }
+    for msg in p.down.arrivals(tick) {
+        let previous=p.client.sequence()
+        let receipt=p.client.receive(msg.bytes)?
+        if receipt.applied {
+            stats.applied=stats.applied+1
+            let frame=p.client.view()?
+            let seq=frame.seq
+            replica.require(seq>previous,"viewer $viewer tick $tick sequence rewind")?
+            verify(frame,viewer)?
+            if seq>160 && p.recovered==0 { p.recovered=tick-160 }
+            if seq>=280 && p.reacquired==0 { p.reacquired=tick-280 }
+            if seq>=stats.moving_ticks && p.converged==0 { p.converged=tick-stats.moving_ticks }
+        } else {
+            replica.require(previous==p.client.sequence(),"viewer $viewer tick $tick partial update")?
+            if receipt.need_full { stats.requests=stats.requests+1 }
+        }
+        stats.feedback_sent=stats.feedback_sent+1
+        stats.feedback_bytes=stats.feedback_bytes+receipt.feedback.len()
+        p.up.queue_packet(tick,salt+17,move receipt.feedback)
+    }
+}
+
+pub fn trial() -> Report fails { replica.Fault } {
+    let stats=Report{}
+    let peers:Vec<Peer> = []
+    for seat in 1..(stats.players+1) {
+        let route=replica.Route{viewer:seat.to_u32(),session:1}
+        peers.push(Peer{viewer:route.viewer,server:route.sender()?,client:route.receiver()?})
+    }
+    // Hold the finish state while still sending through the same lossy
+    // links, then drain all in-flight datagrams in both directions.
+    for tick in 1..(stats.sends_per_player+15) {
+        for i in 0..peers.len() { peers[i].step(tick,mut stats)? }
+    }
+    for p in peers {
+        let seat=p.viewer
+        replica.require(p.recovered>0 && p.recovered<=10,"viewer $seat missed outage recovery")?
+        replica.require(p.reacquired>0 && p.reacquired<=24,"viewer $seat missed cache recovery")?
+        replica.require(p.converged>0 && p.converged<=10,"viewer $seat missed finish")?
+        replica.require(p.up.queue.is_empty() && p.down.queue.is_empty(),"undrained link")?
+        verify(p.client.view()?,seat)?
+        stats.converged=stats.converged+1
+        stats.max_outage_recovery_ticks=std.num.max(stats.max_outage_recovery_ticks,p.recovered)
+        stats.max_cache_recovery_ticks=std.num.max(stats.max_cache_recovery_ticks,p.reacquired)
+        stats.max_convergence_ticks=std.num.max(stats.max_convergence_ticks,p.converged)
+        stats.snapshots_lost=stats.snapshots_lost+p.down.lost
+        stats.feedback_lost=stats.feedback_lost+p.up.lost
+        stats.duplicates=stats.duplicates+p.down.copies+p.up.copies
+        stats.snapshots_reordered=stats.snapshots_reordered+p.down.reordered
+        stats.feedback_reordered=stats.feedback_reordered+p.up.reordered
+    }
+    let player_ticks=stats.players*stats.sends_per_player
+    stats.down_bytes_per_second_per_player=stats.snapshot_bytes*stats.hz/player_ticks
+    stats.up_bytes_per_second_per_player=stats.feedback_bytes*stats.hz/player_ticks
+    stats.full_down_bytes_per_second_per_player=stats.full_snapshot_bytes*stats.hz/player_ticks
+    // Include reverse traffic in the saving and hold the fixture to 15%.
+    replica.require((stats.snapshot_bytes+stats.feedback_bytes)*100<=stats.full_snapshot_bytes*85,"bandwidth regression")?
+    replica.require(stats.snapshots_lost>0 && stats.feedback_lost>0 && stats.requests>0,"missing loss case")?
+    replica.require(stats.snapshots_reordered>0 && stats.feedback_reordered>0,"missing reordering")?
+    stats
+}
+
+pub fn main() fails { std.sys.IoError, replica.Fault } {
+    provide { std.sys.Host } {
+        let report=trial() catch {
+            replica.Fault.Invalid {reason} => {
+                std.sys.Stdio.eprintln(reason)
+                std.sys.Process.exit(1)
+                return
+            }
+        }
+        std.sys.Stdio.write_out(std.json.encode(report))?
+        std.sys.Stdio.write_out("\n")?
+    }
+}

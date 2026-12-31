@@ -1,0 +1,162 @@
+namespace replica
+
+pub enum Fault { Invalid { reason:str } }
+
+pub fn require(ok:bool,reason:str) fails { Fault } {
+    if !ok { fail .Invalid(reason.clone()) }
+}
+
+// Unsigned base-128 integers. A record token needs at most 38 bits.
+// The seventh byte, redundant encodings and truncated values are errors.
+priv fn put(mut data:Vec<u8>,value:u64) {
+    let v=value
+    while v>=128 {
+        data.push((128+v%128).to_u8())
+        v=v/128
+    }
+    data.push(v.to_u8())
+}
+
+priv struct Reader { index:u64=0 }
+
+priv fn read_int(mut r:Reader,data:[u8]) -> u64 fails { Fault } {
+    let n=0u64
+    let scale=1u64
+    for i in 0..6 {
+        require(r.index<data.len(),"truncated integer")?
+        let b=data[r.index].to_u64()
+        r.index=r.index+1
+        n=n+(b%128)*scale
+        if b<128 {
+            require(i==0 || b!=0,"redundant integer")?
+            return n
+        }
+        scale=scale*128
+    }
+    fail .Invalid("oversized integer")
+}
+
+priv fn signed_value(mut data:Vec<u8>,v:i64) {
+    if v<0 { put(mut data,(-v*2-1).to_u64()) }
+    else { put(mut data,(v*2).to_u64()) }
+}
+
+priv fn field(mut r:Reader,data:[u8],start:i64) -> i32 fails { Fault } {
+    let z=read_int(mut r,data)?
+    let half=(z/2).to_i64()
+    let value=if z%2==0 { start+half } else { start-half-1 }
+    require(value>= -2147483648 && value<=2147483647,"field outside i32")?
+    value.to_i32()
+}
+
+priv fn validate(rows:[Row]) fails { Fault } {
+    require(rows.len()<=128,"too many visible rows")?
+    let last=0u32
+    for row in rows {
+        require(row.id>last,"expected increasing positive row IDs")?
+        require(row.fields.len()>0 && row.fields.len()<=32,"expected 1..32 fields")?
+        last=row.id
+    }
+}
+
+// The low six bits select removal (0), whole row (width 1..32) or
+// field differences (33..62 inline mask, 63 followed by a larger mask).
+// Bias by one to leave a zero terminator even for an adjacent removal.
+priv fn encode(route:Route,seq:u64,base:Frame,rows:[Row]) -> Vec<u8> {
+    let data=header(route,1,seq)
+    put(mut data,base.seq)
+    let i=0u64
+    let j=0u64
+    let last=0u64
+    while i<base.rows.len() || j<rows.len() {
+        if j==rows.len() || (i<base.rows.len() && base.rows[i].id<rows[j].id) {
+            let id=base.rows[i].id.to_u64()
+            put(mut data,1+(id-last-1)*64)
+            last=id
+            i=i+1
+            continue
+        }
+        let row=rows[j]
+        j=j+1
+        let id=row.id.to_u64()
+        let token=1+(id-last-1)*64
+        if i<base.rows.len() && base.rows[i].id==row.id {
+            let before=base.rows[i]
+            i=i+1
+            if before.fields.len()==row.fields.len() {
+                let mask=0u64
+                let bit=1u64
+                for k in 0..row.fields.len() {
+                    if row.fields[k]!=before.fields[k] { mask=mask+bit }
+                    bit=bit*2
+                }
+                if mask==0 { continue }
+                last=id
+                put(mut data,token+32+std.num.min(mask,31u64))
+                if mask>=31 { put(mut data,mask) }
+                for k in 0..row.fields.len() {
+                    let diff=row.fields[k].to_i64()-before.fields[k].to_i64()
+                    if diff!=0 { signed_value(mut data,diff) }
+                }
+                continue
+            }
+        }
+        last=id
+        put(mut data,token+row.fields.len())
+        for value in row.fields { signed_value(mut data,value.to_i64()) }
+    }
+    data.push(0)
+    move data
+}
+
+priv fn decode(mut r:Reader,data:[u8],base:Frame) -> Vec<Row> fails { Fault } {
+    let rows:Vec<Row> = []
+    let last=0u64
+    let i=0u64
+    loop {
+        let token=read_int(mut r,data)?
+        if token==0 { break }
+        let id=last+1+(token-1)/64
+        require(id<=4294967295,"row ID overflow")?
+        last=id
+        while i<base.rows.len() && base.rows[i].id.to_u64()<id {
+            rows.push(base.rows[i].clone())
+            i=i+1
+        }
+        let known=i<base.rows.len() && base.rows[i].id.to_u64()==id
+        let op=(token-1)%64
+        if op==0 {
+            require(known,"removing absent row")?
+        } else if op<=32 {
+            let fields:Vec<i32> = []
+            for k in 0..op { fields.push(field(mut r,data,0)?) }
+            rows.push(Row{id:id.to_u32(),fields:move fields})
+        } else {
+            require(known,"patching absent row")?
+            let mask=op-32
+            if op==63 {
+                mask=read_int(mut r,data)?
+                require(mask>=31,"redundant mask")?
+            }
+            let row=base.rows[i].clone()
+            for k in 0..row.fields.len() {
+                if mask%2==1 {
+                    let start=row.fields[k].to_i64()
+                    row.fields[k]=field(mut r,data,start)?
+                }
+                mask=mask/2
+            }
+            require(mask==0,"mask exceeds row width")?
+            rows.push(move row)
+        }
+        if known { i=i+1 }
+        require(rows.len()<=128,"too many visible rows")?
+    }
+    require(r.index==data.len(),"trailing bytes")?
+    require(rows.len()+base.rows.len()-i<=128,"too many visible rows")?
+    while i<base.rows.len() {
+        rows.push(base.rows[i].clone())
+        i=i+1
+    }
+    move rows
+}

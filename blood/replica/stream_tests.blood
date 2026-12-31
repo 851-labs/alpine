@@ -1,0 +1,179 @@
+namespace replica
+
+priv fn sample(n:i32) -> Vec<Row> {
+    [Row{id:1,fields:[n,-2,30]},Row{id:5,fields:[400,-600,9]}]
+}
+
+priv fn matches(c:Receiver,seq:u64,rows:[Row]) fails { Fault } {
+    let frame=c.view()?
+    assert frame.seq==seq && frame.rows.len()==rows.len()
+    for i in 0..rows.len() { assert frame.rows[i]==rows[i] }
+}
+
+test "golden full, patch, acknowledgement and empty delta" {
+    let route=Route{viewer:4,session:8}
+    let s=Sender{route}
+    let c=Receiver{route}
+    let a=s.send(1,[Row{id:1,fields:[1,-2,3]}])?
+    let expected:Vec<u8> = [1,4,8,1,0,4,2,3,6,0]
+    assert a.bytes==expected
+    let ack=c.receive(a.bytes)?
+    let reply:Vec<u8> = [2,4,8,1]
+    assert ack.feedback==reply
+    assert s.feedback(ack.feedback)?
+    let b=s.send(2,[Row{id:1,fields:[1,-2,4]}])?
+    let delta:Vec<u8> = [1,4,8,2,1,37,2,0]
+    assert b.bytes==delta && b.base==1
+    assert c.receive(b.bytes)?.applied
+    assert c.view()?.rows[0].fields[2]==4
+    let d=s.send(3,[Row{id:1,fields:[1,-2,3]}])?
+    assert d.bytes.len()==6 && d.base==1
+    assert c.receive(d.bytes)?.applied
+    assert c.view()?.rows[0].fields[2]==3
+}
+
+test "drop and reorder snapshots and feedback without rewinding" {
+    let route=Route{viewer:1,session:9}
+    let s=Sender{route}
+    let c=Receiver{route}
+    let a=s.send(1,sample(1))?
+    let first=c.receive(a.bytes)?
+    assert s.feedback(first.feedback)?
+    let lost=s.send(2,sample(2))?
+    let late=s.send(3,sample(3))?
+    let current=s.send(4,sample(4))?
+    assert lost.base==1 && late.base==1 && current.base==1
+    let receipt=c.receive(current.bytes)?
+    assert receipt.applied
+    let duplicate=c.receive(current.bytes)?
+    let stale=c.receive(late.bytes)?
+    assert !duplicate.applied && !stale.applied
+    assert receipt.feedback==duplicate.feedback && receipt.feedback==stale.feedback
+    assert s.feedback(stale.feedback)?
+    assert !s.feedback(first.feedback)?
+    assert !s.feedback(receipt.feedback)?
+    assert s.acknowledged==4
+    matches(c,4,sample(4))?
+}
+
+test "eviction forces full refresh even during a reverse channel outage" {
+    let route=Route{viewer:5,session:3}
+    let s=Sender{route}
+    let c=Receiver{route}
+    let first=s.send(1,sample(1))?
+    assert s.feedback(c.receive(first.bytes)?.feedback)?
+    for seq in 2..34 {
+        let dropped=s.send(seq,sample(seq.to_i32()))?
+        assert dropped.base==1
+    }
+    let reset=s.send(34,sample(34))?
+    assert reset.base==0 && s.history.len()==32
+    assert c.receive(reset.bytes)?.applied
+    matches(c,34,sample(34))?
+}
+
+test "missing base requests full, ignores earlier ACK and repairs on next send" {
+    let route=Route{viewer:7,session:4}
+    let s=Sender{route}
+    let c=Receiver{route}
+    let a=s.send(1,sample(10))?
+    assert s.feedback(c.receive(a.bytes)?.feedback)?
+    let b=s.send(2,sample(20))?
+    let delayed=c.receive(b.bytes)?
+    c.trim()
+    let d=s.send(3,sample(30))?
+    let repair=c.receive(d.bytes)?
+    assert repair.need_full && !repair.applied
+    matches(c,2,sample(20))?
+    assert s.feedback(repair.feedback)?
+    assert !s.feedback(delayed.feedback)?
+    let full=s.send(4,sample(40))?
+    assert full.base==0 && c.receive(full.bytes)?.applied
+    matches(c,4,sample(40))?
+}
+
+test "field 32, extreme signed differences and row lifetime changes" {
+    let route=Route{viewer:4294967295,session:4294967295}
+    let s=Sender{route}
+    let c=Receiver{route}
+    let fields=Vec.filled<i32>(32,1)
+    fields[0]= -2147483647-1
+    fields[31]=2147483647
+    let before:Vec<Row> = [Row{id:1,fields:[3]},Row{id:40,fields:[0,5]},Row{id:4294967295,fields:fields.clone()}]
+    let a=s.send(15,move before)?
+    assert s.feedback(c.receive(a.bytes)?.feedback)?
+    fields[0]=2147483647
+    fields[31]= -2147483647-1
+    let after:Vec<Row> = [Row{id:40,fields:[5]},Row{id:90,fields:[-65]},Row{id:4294967295,fields:move fields}]
+    let b=s.send(4294967294,after.clone())?
+    assert b.base==15 && c.receive(b.bytes)?.applied
+    matches(c,4294967294,after)?
+    let empty=s.send(4294967295,[])?
+    assert c.receive(empty.bytes)?.applied
+    matches(c,4294967295,[])?
+}
+
+priv fn rejected(mut c:Receiver,data:[u8]) -> bool {
+    try {
+        let bad=c.receive(data)?
+        false
+    } catch { Fault.Invalid {..} => true }
+}
+
+priv fn bad_feedback(mut s:Sender,data:[u8]) -> bool {
+    try {
+        let bad=s.feedback(data)?
+        false
+    } catch { Fault.Invalid {..} => true }
+}
+
+test "wrong streams, truncated records, bad masks, overflows and extra bytes are atomic" {
+    let route=Route{viewer:1,session:2}
+    let s=Sender{route}
+    let c=Receiver{route}
+    let a=s.send(1,sample(4))?
+    assert s.feedback(c.receive(a.bytes)?.feedback)?
+    let b=s.send(2,sample(77))?
+    for i in 0..b.bytes.len() { assert rejected(mut c,b.bytes[0..i]) }
+    assert rejected(mut c,[1,2,2,2,0,0])
+    assert rejected(mut c,[1,1,3,2,0,0])
+    assert rejected(mut c,[1,1,2,2,2,0])
+    assert rejected(mut c,[1,1,2,2,0,1,0])
+    assert rejected(mut c,[1,1,2,2,1,41,2,0])
+    assert rejected(mut c,[1,1,2,2,1,64,1,0])
+    assert rejected(mut c,[1,1,2,2,0,2,128,128,128,128,16,0])
+    assert rejected(mut c,[1,1,2,2,0,128,128,128,128,128,128,0])
+    assert rejected(mut c,[1,1,2,2,0,128,0])
+    assert rejected(mut c,[1,1,2,2,0,0,0])
+    assert rejected(mut c,[1,1,2,2,1,34,2,1,0])
+    assert bad_feedback(mut s,[2,1,2,3])
+    assert bad_feedback(mut s,[2,1,3,2])
+    assert bad_feedback(mut s,[3,2,2,2])
+    assert bad_feedback(mut s,[2,1,2,2,0])
+    assert s.acknowledged==1
+    matches(c,1,sample(4))?
+    assert c.receive(b.bytes)?.applied
+    matches(c,2,sample(77))?
+}
+
+priv fn bad_send(mut s:Sender,seq:u64,move rows:Vec<Row>) -> bool {
+    try {
+        let bad=s.send(seq,move rows)?
+        false
+    } catch { Fault.Invalid {..} => true }
+}
+
+test "budget, order, widths and sequence rejection do not consume a send" {
+    let s=Sender{route:Route{viewer:1,session:1,budget:16}}
+    assert bad_send(mut s,1,[Row{id:0,fields:[2]}])
+    assert bad_send(mut s,1,[Row{id:2,fields:[2]},Row{id:2,fields:[3]}])
+    assert bad_send(mut s,1,[Row{id:1,fields:[]}])
+    assert bad_send(mut s,1,[Row{id:1,fields:Vec.filled<i32>(33,2)}])
+    assert bad_send(mut s,1,[Row{id:1,fields:Vec.filled<i32>(10,2)}])
+    assert bad_send(mut s,4294967296,[])
+    assert bad_send(mut s,0,[])
+    let accepted=s.send(1,[Row{id:1,fields:Vec.filled<i32>(9,2)}])?
+    assert accepted.bytes.len()==16
+    assert bad_send(mut s,1,[])
+    assert s.history.len()==1
+}

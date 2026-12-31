@@ -18,6 +18,10 @@ Use `make multiplayer-test` for focused tests and `make multiplayer-build` for j
 
 Run `make multiplayer-latency` for a second three-process scenario with real time spent in both delivery queues. [Predict local movement and interpolate remote snapshots](prediction.md) with the same room, protocol and movement rules.
 
+## Use an existing transport
+
+[Replicate a filtered view per player](replication.md) with the independent Blood `replica` package. Run `make replication` for a deterministic 12-player trial with dropped, duplicated and reordered datagrams. Keep Arena’s `net.serve` for the built-in TCP path.
+
 ## Integrate your game
 
 See the [hosting guide](hosting.md) for a private remote playtest or a persistent Linux service. For a second rule set, compare Arena with [Auction](../examples/auction/README.md). Both use `net.serve`. Auction keeps a bid private until the other player commits.

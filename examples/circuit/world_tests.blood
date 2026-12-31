@@ -1,0 +1,112 @@
+namespace circuit
+
+priv fn row_index(rows:[replica.Row], id:u32) -> u64 {
+    for i in 0..rows.len() {
+        if rows[i].id==id { return i }
+    }
+    rows.len()
+}
+
+test "radar and field bounds hold for every seat throughout the race" {
+    for tick in 0..2001 {
+        for seat in 1..13 {
+            let viewer=seat.to_u32()
+            let rows=project(tick,viewer,0)
+            let own=row_index(rows,viewer)
+            assert own<rows.len()
+            let center=rows[own].fields[0]
+            let previous=0u32
+            let pilots=0u64
+            for row in rows {
+                assert row.id>previous && row.id<2404
+                previous=row.id
+                let x=row.fields[0]
+                let y=row.fields[1]
+                assert x>=0 && x<1200
+                let gap=x-center
+                assert (gap>= -250 && gap<=250) || gap<= -950 || gap>=950
+                if row.id<=12 {
+                    pilots=pilots+1
+                    assert y>= -20 && y<=20
+                    assert row.fields[2]==5 || row.fields[2]==7
+                    assert row.fields[3]>=0 && row.fields[3]<=47
+                    if row.id==viewer {
+                        assert row.fields.len()==5
+                        assert row.fields[4]>=1 && row.fields[4]<=100
+                    } else { assert row.fields.len()==4 }
+                } else {
+                    assert row.id>=100 && row.fields.len()==4
+                    assert y>= -42 && y<=42
+                    assert row.fields[2]==((row.id-100)/192).to_i32()+1
+                    assert row.fields[3]>= -2 && row.fields[3]<=2
+                }
+            }
+            assert pilots>=5 && pilots<=6
+        }
+    }
+}
+
+test "pilots move across the seam and overtake through both radar edges" {
+    let before=project(239,1,0)
+    let after=project(240,1,0)
+    assert before[0].fields[0]==1195 && after[0].fields[0]==0
+    let distant=project(24,1,0)
+    let entering=project(25,1,0)
+    let leaving=project(75,1,0)
+    let gone=project(76,1,0)
+    assert row_index(distant,11)==distant.len()
+    assert row_index(entering,11)<entering.len()
+    assert row_index(leaving,7)<leaving.len()
+    assert row_index(gone,7)==gone.len()
+}
+
+test "first delivery recharges and launches a moving fan with stable identities" {
+    let before=project(59,1,0)
+    let launch=project(60,1,0)
+    let flight=project(61,1,0)
+    let last=project(71,1,0)
+    let expired=project(72,1,0)
+    assert before[0].fields[3]==0 && launch[0].fields[3]==1
+    assert before[0].fields[4]==2 && launch[0].fields[4]==100
+    for ray in 0..3 {
+        let id=100u32+ray.to_u32()
+        assert row_index(before,id)==before.len()
+        let first=row_index(launch,id)
+        let next=row_index(flight,id)
+        assert launch[first].fields[0]==300 && flight[next].fields[0]==325
+        assert flight[next].fields[1]==launch[first].fields[1]+flight[next].fields[3]
+        assert row_index(last,id)<last.len()
+        assert row_index(expired,id)==expired.len()
+    }
+}
+
+test "boost changes only pilot one's own energy even during a volley" {
+    for tick in [0u64,60u64,71u64,2000u64] {
+        for seat in 1..13 {
+            let viewer=seat.to_u32()
+            let plain=project(tick,viewer,0)
+            let boosted=project(tick,viewer,17)
+            assert plain.len()==boosted.len()
+            for i in 0..plain.len() {
+                if viewer==1 && plain[i].id==1 {
+                    assert boosted[i].id==1 && boosted[i].fields.len()==5
+                    for j in 0..4 { assert plain[i].fields[j]==boosted[i].fields[j] }
+                    assert boosted[i].fields[4]==plain[i].fields[4]+17
+                } else { assert plain[i]==boosted[i] }
+            }
+        }
+    }
+    let limit=project(60,1,4294967295u32)
+    assert limit[0].fields[4]==2147483647
+}
+
+test "a volley can reach radar while its shooter is still out of range" {
+    let far=project(67,3,0)
+    let near=project(68,3,0)
+    assert row_index(far,100)==far.len()
+    assert row_index(near,1)==near.len()
+    assert row_index(near,100)<near.len()
+    let replay=project(67,3,0)
+    assert replay.len()==far.len()
+    for i in 0..far.len() { assert replay[i]==far[i] }
+}

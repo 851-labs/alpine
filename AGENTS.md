@@ -24,8 +24,9 @@ work on the same scene.
 - Use a distinct `OUT` per concurrent job, such as `make OUT=build/rig atelier`,
   or a separate CMake `-B` directory. Reuse it between edits. Write previews and
   generated assets outside source directories.
-- Keep transport, seats and acknowledgements in [net](blood/net), fixed steps
-  and replay in [sim](blood/sim), and game-specific state, validation and
+- Keep TCP transport, seats and command acknowledgements in [net](blood/net), fixed steps
+  and replay in [sim](blood/sim), transport-independent snapshot compression
+  and recovery in [replica](blood/replica), and game-specific state, validation and
   visibility in the example. Use loopback port zero for concurrent tests.
 - Reusable modeling, rigging, animation and rendering belong in
   [Atelier](blood/atelier). Keep game rules, art and tuning in `examples/<game>/`.
@@ -53,6 +54,7 @@ for native dependencies. Pick the checks that cover your change.
 | [Fixed steps, history or input correction](docs/simulation.md) | `make sim-test` during edits, then `make parity` against native Orbit |
 | [Multiplayer](docs/multiplayer.md), transport or game views | `make multiplayer-test` for room and wire tests, `make multiplayer` for the separate-process demo |
 | [Prediction and interpolation](docs/prediction.md) | `make multiplayer-test` for deterministic replay, `make multiplayer-latency` for timed clients, `make multiplayer-capture` for a replay and `make auction` for a second game |
+| [Snapshot replication](docs/replication.md) | `make replica-test` for packet checks, `make replication-test` for game views, `make replication` for the 12-player traffic and recovery trial |
 | [Native client handles](docs/native-client.md) | `make native-client` links the generated C ABI and exercises simultaneous clients, correction, reset and rejoin |
 | Crosswind game, replay or bundle | `make crosswind` for every single-input delay, `make crosswind-recovery` for the comparison clip |
 | Native simulation, collision or rasterizer | `make core` |
