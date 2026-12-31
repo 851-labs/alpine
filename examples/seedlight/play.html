@@ -28,6 +28,15 @@ footer,details{font-size:14px;color:#adccc3}
 footer{margin:1em 0}
 kbd{display:inline-block;color:#e5eedc;border:1px solid #446365;padding:0 .42em;border-radius:4px}
 summary{cursor:pointer}
+#timeline{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1rem;margin:.75rem 0;font-size:14px}
+#timeline label{display:flex;align-items:center;gap:.5rem}
+#timeline input{accent-color:#f9c573}
+#timeline input:focus-visible{outline-offset:3px;outline-width:2px}
+#film{width:1.15rem;height:1.15rem}
+#timeline .scrub{flex:1 1 14rem}
+#frame{flex:1;min-width:5rem}
+#cut{width:5em;background:#12333d;color:inherit;border:1px solid #8ec9bb;border-radius:5px;padding:.25em}
+#shot{color:#fed692;font-variant-numeric:tabular-nums}
 output{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 @media(max-width:560px){#load strong{font-size:22px}#load p{font-size:13px}footer{gap:5px}}
 </style>
@@ -43,6 +52,12 @@ output{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 </section>
 <nav><p role="status" id="status">Load a trusted module to begin.</p>
 <button disabled id="start">Start with sound</button></nav>
+<div id="timeline" role="group" aria-label="Film preview" hidden>
+<label><input id="film" type="checkbox" autocomplete="off">Film preview</label>
+<label class="scrub">Frame <input id="frame" type="range" min="0" max="239" step="1" value="0" disabled></label>
+<label>Cut <input id="cut" type="number" min="1" max="239" step="1" value="96" required disabled></label>
+<span id="shot" role="status"></span>
+</div>
 <footer id="controls"><span><kbd>WASD</kbd> or <kbd>Arrows</kbd> Move</span>
 <span><kbd>Space</kbd> Reach</span><span><kbd>R</kbd> Reset</span></footer>
 <details><summary>Live readout</summary><output></output></details>
@@ -59,6 +74,7 @@ function require(ok, reason) {
 function fail(error) {
     status.textContent = error.message
     button.disabled = true
+    document.querySelector('#film').disabled = true
 }
 
 // Blood owns the indexed hull, transforms, lens, shades and sample data.
@@ -92,8 +108,11 @@ async function load(file) {
             require(event === 0 || event === 1, 'Invalid step')
             return event
         },
-        show() {
-            const count = api.seedlight_view(...words.args, ...frame.args)
+        filmAvailable: typeof api.seedlight_shot === 'function',
+        show(index, cut) {
+            const count = index === undefined
+                ? api.seedlight_view(...words.args, ...frame.args)
+                : api.seedlight_shot(index, cut, ...frame.args)
             require(count === 18, 'Invalid view')
             const data = frame.data()
             draw(data, count)
@@ -205,6 +224,10 @@ function renderer(vertices, indices) {
 
 function play(game) {
     let audio, pop, active, request, elapsed = 0, last = 0, pending = 0, cues = 0
+    const film = document.querySelector('#film')
+    const frame = document.querySelector('#frame')
+    const cut = document.querySelector('#cut')
+    const shot = document.querySelector('#shot')
     const held = new Set()
     const keys = new Map([
         ['ArrowLeft',1],['KeyA',1],['ArrowRight',2],['KeyD',2],
@@ -219,7 +242,7 @@ function play(game) {
     document.addEventListener('visibilitychange',release)
     canvas.addEventListener('blur',release)
     canvas.addEventListener('keydown',e => {
-        if (!active || !keys.has(e.code) || e.altKey || e.metaKey || e.ctrlKey) return
+        if (!active || film.checked || !keys.has(e.code) || e.altKey || e.metaKey || e.ctrlKey) return
         e.preventDefault()
         if (!e.repeat) {
             held.add(e.code)
@@ -238,7 +261,7 @@ function play(game) {
             (contact || '—') + ' · Pops ' + cues + ' · Light ' + Math.round(data[19]*100) + '%'
     }
     function loop(now) {
-        if (!active) return
+        if (!active || film.checked) return
         try {
             if (last) elapsed += Math.min(100,now-last)
             last = now
@@ -268,9 +291,56 @@ function play(game) {
     document.querySelector('#load').hidden = true
     status.textContent = 'Start to enable the controls and sound.'
     button.disabled = false
+    function clearShot() {
+        shot.textContent = ''
+        delete shot.dataset.frame
+        delete shot.dataset.cut
+    }
+    function scrub() {
+        if (!film.checked) return
+        clearShot()
+        if (!cut.validity.valid) {
+            status.textContent = 'Enter a whole cut frame from 1 to 239.'
+            return
+        }
+        const index = frame.valueAsNumber
+        const boundary = cut.valueAsNumber
+        try {
+            game.show(index, boundary)
+            Object.assign(shot.dataset, {frame:index, cut:boundary})
+            shot.textContent = 'Frame ' + index + ' · Cut ' + boundary
+            status.textContent = 'Film preview · 24 fps · Uncheck to return to play.'
+        } catch (e) { status.textContent = e.message }
+    }
+    film.checked = false
+    if (game.filmAvailable) {
+        document.querySelector('#timeline').hidden = false
+        frame.oninput = cut.oninput = scrub
+        film.oninput = () => {
+            release()
+            button.disabled = film.checked
+            frame.disabled = cut.disabled = !film.checked
+            document.querySelector('#controls').hidden = film.checked
+            if (film.checked) {
+                cancelAnimationFrame(request)
+                scrub()
+                return
+            }
+            clearShot()
+            try {
+                show()
+                if (active) {
+                    canvas.focus()
+                    request = requestAnimationFrame(loop)
+                } else {
+                    status.textContent = audio ? 'Paused' : 'Start to enable the controls and sound.'
+                }
+            } catch (e) { active = false; fail(e) }
+        }
+    }
     button.onclick = async () => {
         try {
-            button.disabled = true
+            film.disabled = button.disabled = true
             if (!audio) {
                 audio = new AudioContext()
                 pop = audio.createBuffer(1,game.pcm.length,48000)
@@ -292,6 +362,7 @@ function play(game) {
             }
             button.disabled = false
         } catch (e) { active = false; fail(e) }
+        finally { film.disabled = button.disabled }
     }
 }
 picker.onchange = async () => {

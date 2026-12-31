@@ -33,17 +33,28 @@ pub fn web_mesh(mut vertices:[f32],mut indices:[u16]) -> i32 {
 @export("seedlight_view")
 pub fn web_view(state:[i32],mut frame:[f32]) -> i32 {
     let s=live_state(state) catch { _ => return -1 }
-    let scene=play_pose(s)
+    let ready=s.contact==0 && s.x*s.x+s.z*s.z<=3600
+    web_pack(play_pose(s),play_camera(s),ready,mut frame)
+}
+
+// The film has no interactive reach prompt. Keep its own world-space lamp.
+@export("seedlight_shot")
+pub fn web_shot(frame:u32,cut:u32,mut out:[f32]) -> i32 {
+    let shot=film(frame.to_u64(),cut.to_u64()) catch { _ => return -1 }
+    web_pack(shot.scene,film_camera(shot),false,mut out)
+}
+
+priv fn web_pack(scene:Tableau,camera:atelier.Pose,ready:bool,mut frame:[f32]) -> i32 {
     let parts=model(scene)
     if frame.len()!=24+16*parts.len() { return -1 }
-    let lens=atelier.perspective(play_camera(s),640,400,52.0,0.05) catch { _ => return -1 }
+    let lens=atelier.perspective(camera,640,400,52.0,0.05) catch { _ => return -1 }
     let clip=Vec.filled<f32>(16,0.0)
     if !lens.clip(24.0,mut clip) { return -1 }
     for i in 0..16 { frame[i]=clip[i] }
     triple(mut frame,16,scene.root)
     frame[19]=scene.glow.to_f32()
     triple(mut frame,20,scene.lamp)
-    frame[23]=if s.contact==0 && s.x*s.x+s.z*s.z<=3600 { 1.0f32 } else { 0.0f32 }
+    frame[23]=if ready { 1.0f32 } else { 0.0f32 }
 
     // Three scaled axes and a translation. Each spare lane carries one
     // component of the paint, followed by emission on the final column.

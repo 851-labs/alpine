@@ -27,6 +27,16 @@ the leaves unfold. **R** resets the scene. Pause and resume with the
 button. Click the scene to return keyboard focus to it. Expand **Live
 readout** for tick, position in centimetres, contact tick, pops and glow.
 
+## Scrub the same scene
+
+Once the local module loads, check **Film preview**. Try frame 72 for
+hand contact, then frame 100. Change **Cut** from 96 to 108 to see the
+other camera at the same instant. Scrub anywhere from 0 to 239. The two
+shots use the same mesh and instance buffer as the game. The preview is
+silent. Returning to play restores the frozen state without replaying
+keyboard input or accumulating the elapsed preview time. Modules predating
+the shot export keep the game controls and hide the film controls.
+
 ## Test the result
 
 The Make target builds a development module and runs
@@ -52,6 +62,27 @@ stayed at (−38, 24) cm against the planter. The page requested no network
 resources. These checks leave hardware GPU performance, speaker playback
 and the visual quality of the animation unverified.
 
+### Check the actual rendered edit
+
+On a Linux Vulkan host with a hardware GPU and an existing Playwright
+installation, set `CHROMIUM` to the Chromium executable and `TMPDIR` to
+a private disposable directory. The hardware check creates an isolated
+profile there. It blocks network requests, rejects software renderers
+and compares in-memory RGB from WebGL 2. No frame files are required.
+
+```sh
+node tests/seedlight-hardware.cjs build/seedlight/seedlight.wasm --all-frames
+```
+
+Omit `--all-frames` for frames 72, 96 and 108 alone. The full check seeks
+backward through 240 frames with cuts at 96 and 108. In one headless Linux
+Chromium 161 run using ANGLE Vulkan on a GeForce RTX 5090, all 228 pairs
+outside the changed interval matched in RGB. Each frame from 96 through
+107 differed by at least eight levels in one or more RGB channels at
+163747 or more pixels. The restored view matched its starting RGB, then
+keyboard movement and one contact lit the lantern. These comparisons do
+not measure presentation, frame rate, speaker output or cross-device parity.
+
 ## Host contract
 
 The browser maps events, schedules 60 Hz steps and submits WebGL and Web
@@ -74,4 +105,5 @@ set of buffers for the lifetime of one module.
 | `seedlight_pop` | Fill 1920 mono float samples at 48 kHz once and play them on the contact event. |
 | `seedlight_mesh` | Fill 267 XYZ floats and 360 unsigned 16-bit indices for the shared hull. |
 | `seedlight_view` | Read state and write 312 floats. The 24-float header contains the clip matrix, root and glow, lamp and availability. Each of 18 instances has three scaled axes and a centre with paint and emission in the spare lanes. Depth maps from [0,1] to WebGL's [−1,1]. Drawing never advances the simulation. |
+| `seedlight_shot` | Frame and cut as unsigned 32-bit integers followed by the same 312-float destination slice as `seedlight_view`. Returns 18 or −1. Uses the film camera and lamp with no reach prompt. |
 | `seedlight_replay`, `seedlight_frame` | The original replay and film probes remain callable from the same module. |

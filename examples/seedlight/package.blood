@@ -4,6 +4,6 @@ Package {
     deps: [Dep { name: "atelier" }]
     ffi: Ffi { symbols: [
         "seedlight_replay", "seedlight_frame", "seedlight_step",
-        "seedlight_pop", "seedlight_mesh", "seedlight_view"
+        "seedlight_pop", "seedlight_mesh", "seedlight_view", "seedlight_shot"
     ] }
 }

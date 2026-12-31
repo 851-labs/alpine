@@ -66,9 +66,9 @@ async function exercise(page) {
     await page.addInitScript(observe)
     await page.goto(pathToFileURL(html).href)
     assert.equal(await page.evaluate(() => navigator.onLine), false)
-    await page.locator('input').setInputFiles(file)
+    await page.locator('input[type=file]').setInputFiles(file)
     await page.waitForFunction(() => !document.querySelector('button').disabled ||
-        !document.querySelector('input').value)
+        !document.querySelector('input[type=file]').value)
     assert.ok(await start.isEnabled(), await page.locator('#status').innerText())
     await start.click()
     await page.waitForFunction(() => document.querySelector('button').textContent === 'Pause')
@@ -86,6 +86,33 @@ async function exercise(page) {
     await page.keyboard.up('Space')
     assert.equal((await read()).cues, '1')
     await page.waitForFunction(() => window.metrics.peak > 0 && window.metrics.visible > 0)
+    // Editing a cut must freeze the running simulation and clear stale
+    // metadata when the requested edit is invalid.
+    if (await page.locator('#film').isVisible()) {
+        const film = page.locator('#film')
+        const shot = page.locator('#shot')
+        const cut = page.locator('#cut')
+        await film.check()
+        const frozen = await read()
+        await page.locator('#frame').evaluate(el => {
+            el.value = '100'
+            el.dispatchEvent(new Event('input'))
+        })
+        const displayed = () => shot.evaluate(el => ({...el.dataset}))
+        assert.deepEqual(await displayed(), {frame:'100', cut:'96'})
+        await cut.fill('0')
+        assert.deepEqual(await displayed(), {})
+        assert.equal(await shot.textContent(), '')
+        assert.match(await page.locator('#status').textContent(), /1 to 239/)
+        await cut.fill('108')
+        assert.deepEqual(await displayed(), {frame:'100', cut:'108'})
+        assert.deepEqual(await read(), frozen)
+        await film.uncheck()
+        assert.deepEqual(await displayed(), {})
+        assert.ok(await page.evaluate(() => document.activeElement === document.querySelector('canvas')))
+        await page.waitForFunction(t => +document.querySelector('output').dataset.tick > t, +frozen.tick)
+        assert.equal((await read()).cues, '1')
+    }
     await page.keyboard.down('ArrowDown')
     await page.waitForFunction(() => Number(document.querySelector('output').dataset.z) > 28)
     await page.keyboard.up('ArrowDown')
