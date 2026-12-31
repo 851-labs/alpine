@@ -1,0 +1,156 @@
+namespace client
+
+pub fn main() {}
+
+// ABI v1. A caller supplies one aligned, exclusive word buffer per client.
+// No address is retained. Header offsets are private to this implementation.
+// [tag, session, capacity, state width, input width, live bank,
+//  oldest, present, staging flag, staging origin, staging cursor]
+// Each bank contains current state followed by a ring of commands.
+@export("alpine_client_words")
+pub fn words(capacity:u64,states:u64,inputs:u64) -> u64 {
+    storage_size(capacity,states,inputs)
+}
+
+priv fn storage_size(capacity:u64,states:u64,inputs:u64) -> u64 {
+    if capacity==0 || capacity>65536 || states==0 || states>4096 || inputs==0 || inputs>4096 {
+        return 0
+    }
+    let n=11+2*(states+capacity*inputs)
+    if n>4194304 { return 0 }
+    n
+}
+
+priv fn valid(h:[u64],session:u64) -> bool {
+    if h.len()<11 || h[0]!=1095520257 || session==0 || h[1]!=session { return false }
+    if h.len()!=storage_size(h[2],h[3],h[4]) || h[5]>1 || h[6]>h[7] || h[7]-h[6]>h[2] { return false }
+    h[8]==0 || (h[8]==1 && h[6]<=h[9] && h[9]<=h[10] && h[10]<=h[7])
+}
+
+priv fn bank(h:[u64],staged:u64) -> u64 {
+    let which=if staged==0 { h[5] } else { 1-h[5] }
+    11+which*(h[3]+h[2]*h[4])
+}
+
+priv fn slot(h:[u64],staged:u64,before:u64) -> u64 {
+    bank(h,staged)+h[3]+(before%h[2])*h[4]
+}
+
+priv fn write(mut h:[u64],offset:u64,data:[u64]) {
+    for i in 0..data.len() { h[offset+i]=data[i] }
+}
+
+priv fn copy_out(h:[u64],offset:u64,mut data:[u64]) {
+    for i in 0..data.len() { data[i]=h[offset+i] }
+}
+
+priv fn init(mut h:[u64],session:u64,capacity:u64,inputs:u64,tick:u64,state:[u64]) -> i32 {
+    let n=storage_size(capacity,state.len(),inputs)
+    if n==0 || h.len()!=n || session==0 { return 0 }
+    for i in 0..n { h[i]=0 }
+    h[0]=1095520257
+    h[1]=session
+    h[2]=capacity
+    h[3]=state.len()
+    h[4]=inputs
+    h[6]=tick
+    h[7]=tick
+    write(mut h,11,state)
+    1
+}
+
+// Creation accepts only a zero-initialized buffer. Use reset to change rounds.
+@export("alpine_client_create")
+pub fn create(mut h:[u64],session:u64,capacity:u64,inputs:u64,tick:u64,state:[u64]) -> i32 {
+    if h.len()==0 || h[0]!=0 { return 0 }
+    init(mut h,session,capacity,inputs,tick,state)
+}
+
+@export("alpine_client_reset")
+pub fn reset(mut h:[u64],session:u64,fresh:u64,tick:u64,state:[u64]) -> i32 {
+    if !valid(h,session) || fresh==session || state.len()!=h[3] { return 0 }
+    let capacity=h[2]
+    let inputs=h[4]
+    init(mut h,fresh,capacity,inputs,tick,state)
+}
+
+@export("alpine_client_destroy")
+pub fn destroy(mut h:[u64],session:u64) -> i32 {
+    if !valid(h,session) { return 0 }
+    for i in 0..h.len() { h[i]=0 }
+    1
+}
+
+// Read either the committed present or the private correction in progress.
+@export("alpine_client_read")
+pub fn read_state(h:[u64],session:u64,staged:u64,mut state:[u64]) -> i32 {
+    if !valid(h,session) || staged>h[8] || state.len()!=h[3] { return 0 }
+    copy_out(h,bank(h,staged),mut state)
+    1
+}
+
+@export("alpine_client_info")
+pub fn info(h:[u64],session:u64,mut fields:[u64]) -> i32 {
+    if !valid(h,session) || fields.len()!=4 { return 0 }
+    fields[0]=h[6]
+    fields[1]=h[7]
+    fields[2]=h[8]
+    fields[3]=if h[8]==1 { h[10] } else { h[7] }
+    1
+}
+
+// The game computes the next state from its own rule and current queries.
+// Record that result alongside the input only after the game accepts it.
+@export("alpine_client_step")
+pub fn step(mut h:[u64],session:u64,staged:u64,command:u64,input:[u64],after:[u64]) -> i32 {
+    if !valid(h,session) || staged!=h[8] || input.len()!=h[4] || after.len()!=h[3] { return 0 }
+    let before=if staged==0 { h[7] } else { h[10] }
+    if command==0 || command-1!=before || (staged==1 && before==h[7]) { return 0 }
+    let state_index=bank(h,staged)
+    let input_index=slot(h,staged,before)
+    write(mut h,state_index,after)
+    write(mut h,input_index,input)
+    if staged==0 {
+        h[7]=command
+        if command-h[6]>h[2] { h[6]=command-h[2] }
+    } else { h[10]=command }
+    1
+}
+
+@export("alpine_client_rebase")
+pub fn rebase(mut h:[u64],session:u64,completed:u64,state:[u64]) -> i32 {
+    if !valid(h,session) || h[8]!=0 || completed<h[6] || completed>h[7] || state.len()!=h[3] {
+        return 0
+    }
+    let start=bank(h,1)
+    write(mut h,start,state)
+    h[8]=1
+    h[9]=completed
+    h[10]=completed
+    1
+}
+
+// 1 = command available, 2 = ready to commit, 0 = invalid call.
+@export("alpine_client_next")
+pub fn next_input(h:[u64],session:u64,mut input:[u64]) -> i32 {
+    if !valid(h,session) || h[8]!=1 || input.len()!=h[4] { return 0 }
+    if h[10]==h[7] { return 2 }
+    copy_out(h,slot(h,0,h[10]),mut input)
+    1
+}
+
+@export("alpine_client_commit")
+pub fn commit(mut h:[u64],session:u64) -> i32 {
+    if !valid(h,session) || h[8]!=1 || h[10]!=h[7] { return 0 }
+    h[5]=1-h[5]
+    h[6]=h[9]
+    h[8]=0
+    1
+}
+
+@export("alpine_client_cancel")
+pub fn cancel(mut h:[u64],session:u64) -> i32 {
+    if !valid(h,session) || h[8]!=1 { return 0 }
+    h[8]=0
+    1
+}

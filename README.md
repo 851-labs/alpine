@@ -12,6 +12,8 @@ With GNU Make 4.3+, Bash and Blood 0.0.25, this starts a headless authoritative 
 
 [Host a private playtest](docs/hosting.md) locally or on a Linux server. To try turn-based rules on the same server library, [play a sealed-bid auction](examples/auction/README.md).
 
+For a native game with its own transport, run `make native-client` to [test persistent per-client prediction handles](docs/native-client.md). The Blood library retains commands and stages corrections while the host supplies the game rule.
+
 ## Check a skinned character in motion
 
 Run `make -j2 piper` to build a fox scout, reproduce two real intersections in an earlier rig, and test the revised model across 97 poses. The [deformation contract](docs/piper.md) covers four weights per vertex, rotated bind frames, triangle separation, seam continuity, stretch and motion. `make piper-capture` renders the clip. `make piper-section` shows the closest approach inside the band.

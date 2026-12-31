@@ -77,3 +77,16 @@ demo:
 # Scene targets are owned by their example directories.
 include tools/scene.mk
 include $(wildcard examples/*/scene.mk)
+
+# Native host contract. The portable Blood archive has no game dependencies.
+client_dir := $(OUT)/client
+client_lib := $(client_dir)/alpine_client
+$(client_lib).a $(client_lib).h &: blood/client $(wildcard blood/client/*.blood) tools/blood.sh
+	bash tools/blood.sh blood/client $(client_dir) alpine_client
+$(client_dir)/client-test: tests/client.cpp $(client_lib).a $(client_lib).h
+	$(compile) -pthread -I$(client_dir) $< $(client_lib).a -o $@
+
+.PHONY: native-client native-client-build
+native-client-build: $(client_lib).a $(client_lib).h
+native-client: $(client_dir)/client-test
+	$(client_dir)/client-test

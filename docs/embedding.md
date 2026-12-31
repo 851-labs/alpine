@@ -39,6 +39,8 @@ Set the host's `CMAKE_PREFIX_PATH` to the installed prefix, then use `find_packa
 
 ## Add a Blood package
 
+For per-client prediction and staged command replay, use the [native client library](native-client.md). Its generated C header takes opaque caller-owned storage and plain data.
+
 ```cmake
 alpine_add_blood(motion_rt rules/motion)
 target_link_libraries(host PRIVATE motion_rt)
