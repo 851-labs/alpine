@@ -38,3 +38,5 @@ $(playout_demo): $(foreach pkg,$(playout_packages),$(wildcard $(pkg)/*.blood) $(
 .PHONY: replication-playout
 replication-playout: $(playout_demo)
 	$(playout_demo)
+
+include examples/circuit/radio/radio.mk

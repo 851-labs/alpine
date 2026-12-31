@@ -1,0 +1,103 @@
+namespace radio
+
+priv fn local(port:u16) -> std.sys.SocketAddr fails { replica.Fault } {
+    std.sys.SocketAddr.parse("127.0.0.1:$port") catch { _ => fail .Invalid("bad loopback address") }
+}
+
+priv fn socket() -> std.os.Fd needs { std.sys.Net } fails { replica.Fault,std.sys.IoError } {
+    let fd=std.sys.Net.socket(.V4,.Datagram)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.bind(fd,local(0)?)?
+    std.sys.Net.set_nonblocking(fd,true)?
+    move fd
+}
+
+// One outstanding datagram. Only bytes read from the peer enter the decoder.
+priv fn transfer(src:std.os.Fd,dst:std.os.Fd,data:Vec<u8>,label:str) -> Vec<u8>
+    needs { std.sys.Net,std.sys.Clock } fails { replica.Fault,std.sys.IoError } {
+    let peer=local(std.sys.Net.local_port(src)?)?
+    let target=local(std.sys.Net.local_port(dst)?)?
+    replica.require(std.sys.Net.send_to(src,target,data)?==data.len(),"short send $label")?
+    let start=std.perf.now_ns()
+    while std.perf.now_ns()-start<500000000 {
+        let bytes=std.bytes.Bytes.new()
+        let packet=std.sys.Net.recv_from(dst,mut bytes,1201) catch {
+            std.sys.IoError {kind,path} => {
+                if kind==std.sys.IoKind.WouldBlock {
+                    std.sys.Clock.sleep(std.time.millis(1))
+                    continue
+                }
+                fail std.sys.IoError{kind,path:path.clone()}
+            }
+        }
+        if packet.addr!=peer { continue }
+        let received=bytes.into_vec()
+        replica.require(received==data,"changed datagram $label")?
+        return move received
+    }
+    fail .Invalid("UDP timeout $label")
+}
+
+@derive(std.Json)
+pub struct Report {
+    transport:str="udp-loopback", dropped_before_send:u64=0, reordered_before_send:u64=0
+    command_bytes:u64=0, feedback_bytes:u64=0, applied:u64=0, releases_recovered:u64=0
+}
+
+priv fn trial() -> Report needs { std.sys.Net,std.sys.Clock } fails { replica.Fault,std.sys.IoError } {
+    let client=socket()?
+    defer std.sys.Net.close_quiet(move client)
+    let server=socket()?
+    defer std.sys.Net.close_quiet(move server)
+    let route=replica.Route{viewer:1,session:1}
+    let sender=route.command_sender()?
+    let inbox=route.command_inbox()?
+    let stats=Report{}
+    let boost:Vec<u8> = [1,0,1,1]
+    let held:Vec<u8> = []
+
+    // Script before UDP. Generate 1..4, discard 2 and deliver 1,4,3.
+    for tick in 1..6 {
+        let packet:Vec<u8> = []
+        if tick==5 {
+            packet=held.clone()
+            stats.reordered_before_send=stats.reordered_before_send+1
+        } else {
+            packet=sender.send(tick,[boost[tick-1]])?
+            if tick==2 {
+                stats.dropped_before_send=stats.dropped_before_send+1
+                continue
+            }
+            if tick==3 {
+                held=move packet
+                continue
+            }
+        }
+
+        let received=transfer(client,server,packet,"command tick $tick")?
+        stats.command_bytes=stats.command_bytes+received.len()
+        let added=inbox.receive(received)?
+        let through=if tick==1 { 1u64 } else { 4u64 }
+        replica.require(added==through-stats.applied,"unexpected command count at tick $tick")?
+        while stats.applied<through {
+            let seq=stats.applied+1
+            let expected=Option.Some(replica.Command{seq,bytes:[boost[seq-1]]})
+            replica.require(inbox.take()==expected,"wrong command $seq at tick $tick")?
+            if seq==2 { stats.releases_recovered=stats.releases_recovered+1 }
+            stats.applied=seq
+        }
+        replica.require(inbox.take() is .None && inbox.sequence()==through,"extra input at tick $tick")?
+        let ack=transfer(server,client,inbox.feedback()?,"feedback tick $tick")?
+        stats.feedback_bytes=stats.feedback_bytes+ack.len()
+        replica.require(sender.feedback(ack)?==(tick!=5),"wrong feedback progress at tick $tick")?
+    }
+    replica.require(stats.applied==4 && stats.releases_recovered==1,"missing release")?
+    stats
+}
+
+pub fn main() fails { std.sys.IoError,replica.Fault } {
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out(std.json.encode(trial()?))?
+        std.sys.Stdio.write_out("\n")?
+    }
+}

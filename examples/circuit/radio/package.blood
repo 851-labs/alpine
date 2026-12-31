@@ -1,0 +1,5 @@
+Package {
+    name: "radio"
+    entry: "radio.main"
+    deps: [Dep { name: "replica" }]
+}
