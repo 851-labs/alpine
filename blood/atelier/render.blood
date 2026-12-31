@@ -3,7 +3,7 @@ namespace atelier
 @derive(Copy)
 pub struct Lens {
     width:u64, height:u64, sine:f64, cosine:f64, yaw:f64, distance:f64=8.0
-    center:V=V{x:0.17,y:1.16}, focal:f64=1510.0
+    center:V=V{x:0.17,y:1.16}, focal:f64=1510.0, near_plane:f64=0.001
     sky:V=V{x:12.0,y:21.0,z:43.0}, ground:V=V{x:51.0,y:86.0,z:104.0}
 }
 
@@ -21,16 +21,26 @@ pub fn Lens.orbit(cam:Lens,arc:f64) -> Lens {
     result
 }
 
-pub fn Lens.project(cam:Lens,p:V) -> V {
+// Signed forward distance is linear along an edge. Divide only after clipping.
+priv fn Lens.view(cam:Lens,p:V) -> V {
     let local=p.sub(cam.center)
     let x=local.x
     let y=local.y
     let z=x*cam.sine+local.z*cam.cosine
     let depth=z*0.988686+y*0.15
-    if depth>=cam.distance-0.001 { return V{} }
-    let k=1.0/(cam.distance-depth)
-    v(cam.width.to_f64()*0.5+(x*cam.cosine-local.z*cam.sine)*k*cam.focal,
-      cam.height.to_f64()*0.5-(y*0.988686-z*0.15)*k*cam.focal,k)
+    v(x*cam.cosine-local.z*cam.sine,y*0.988686-z*0.15,cam.distance-depth)
+}
+
+priv fn Lens.screen(cam:Lens,p:V) -> V {
+    let k=1.0/p.z
+    v(cam.width.to_f64()*0.5+p.x*k*cam.focal,
+      cam.height.to_f64()*0.5-p.y*k*cam.focal,k)
+}
+
+pub fn Lens.project(cam:Lens,p:V) -> V {
+    let view=cam.view(p)
+    if !(cam.near_plane>0.0 && view.z>=cam.near_plane) { return V{} }
+    cam.screen(view)
 }
 
 priv fn channel(x:f64) -> u8 { std.num.clamp(x,0.0,255.0).to_u8() }
@@ -58,11 +68,45 @@ priv fn hi(a:f64,b:f64,c:f64,limit:u64) -> u64 {
     std.num.clamp(std.num.max(a,std.num.max(b,c))+1.0,0.0,limit.to_f64()).to_u64()
 }
 
+// Always approach the cut from the visible endpoint so adjacent faces agree.
+priv fn cut(inside:V,outside:V,near:f64) -> V {
+    let p=inside.mix(outside,(inside.z-near)/(inside.z-outside.z))
+    v(p.x,p.y,near)
+}
+
 pub fn Buffer.draw(mut buf:Buffer,cam:Lens,tri:Triangle) {
-    let a=cam.project(tri.a)
-    let b=cam.project(tri.b)
-    let c=cam.project(tri.c)
-    if a.z<=0.0 || b.z<=0.0 || c.z<=0.0 { return }
+    let a=cam.view(tri.a)
+    let b=cam.view(tri.b)
+    let c=cam.view(tri.c)
+    let near=cam.near_plane
+    if !(near>0.0) { return }
+    let ia=a.z>=near
+    let ib=b.z>=near
+    let ic=c.z>=near
+    if ia && ib && ic {
+        buf.fill(cam,cam.screen(a),cam.screen(b),cam.screen(c),tri.color)
+    } else if ia || ib || ic {
+        // Rotate the lone vertex on one side of the plane to the first slot.
+        if ib==ic { buf.crossing(cam,a,b,c,tri.color) }
+        else if ic==ia { buf.crossing(cam,b,c,a,tri.color) }
+        else { buf.crossing(cam,c,a,b,tri.color) }
+    }
+}
+
+priv fn Buffer.crossing(mut buf:Buffer,cam:Lens,a:V,b:V,c:V,color:V) {
+    let near=cam.near_plane
+    if a.z>=near {
+        buf.fill(cam,cam.screen(a),cam.screen(cut(a,b,near)),cam.screen(cut(a,c,near)),color)
+    } else {
+        let left=cam.screen(cut(b,a,near))
+        let right=cam.screen(cut(c,a,near))
+        let tail=cam.screen(c)
+        buf.fill(cam,left,cam.screen(b),tail,color)
+        buf.fill(cam,left,tail,right,color)
+    }
+}
+
+priv fn Buffer.fill(mut buf:Buffer,cam:Lens,a:V,b:V,c:V,color:V) {
     let det=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)
     if det.abs()<0.0000001 { return }
     let ux=(c.y-a.y)/det
@@ -73,9 +117,9 @@ pub fn Buffer.draw(mut buf:Buffer,cam:Lens,tri:Triangle) {
     let x1=hi(a.x,b.x,c.x,cam.width)
     let y0=lo(a.y,b.y,c.y,cam.height)
     let y1=hi(a.y,b.y,c.y,cam.height)
-    let red=channel(tri.color.x)
-    let green=channel(tri.color.y)
-    let blue=channel(tri.color.z)
+    let red=channel(color.x)
+    let green=channel(color.y)
+    let blue=channel(color.z)
     for y in y0..y1 {
         for x in x0..x1 {
             let dx=x.to_f64()+0.5-a.x

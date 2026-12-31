@@ -1,0 +1,64 @@
+namespace atelier
+
+priv fn raster_camera() -> Lens {
+    let c=lens(0.0)
+    c.width=128
+    c.height=72
+    c.focal=100.0
+    c.center=V{}
+    c.distance=2.0
+    c
+}
+
+test "a deck crossing the eye keeps its visible floor" {
+    let cam=raster_camera()
+    let a=v(-2.0,-1.0,3.0)
+    let b=v(2.0,-1.0,3.0)
+    let c=v(2.0,-1.0,-3.0)
+    let d=v(-2.0,-1.0,-3.0)
+    let color=v(250.0,110.0,60.0)
+    let frame=render(cam,[Triangle{a,b,c,color},Triangle{a,b:c,c:d,color}])
+    // Independent ray intersection with the plane y = -1.
+    let expected=0u64
+    let actual=0u64
+    let errors=0u64
+    for y in 0..cam.height {
+        let q=(y.to_f64()+0.5-36.0)/cam.focal
+        let z=(2.15*q-0.988686)/(0.15+0.988686*q)
+        let depth=2.15-z*0.988686
+        for x in 0..cam.width {
+            let lateral=(x.to_f64()+0.5-64.0)*depth/cam.focal
+            let covered=depth>0.0 && z.abs()<=3.0 && lateral.abs()<=2.0
+            let drawn=frame.depth[y*cam.width+x]>0.0
+            if covered { expected=expected+1 }
+            if drawn { actual=actual+1 }
+            if drawn!=covered { errors=errors+1 }
+        }
+    }
+    assert expected==2816
+    assert actual==expected
+    assert errors==0
+}
+
+test "a near-plane cut preserves occlusion and rejects a hidden face" {
+    let cam=raster_camera()
+    cam.width=17
+    cam.height=17
+    cam.focal=12.0
+    cam.near_plane=1.0
+    let white=v(255.0,255.0,255.0)
+    let close=Triangle{a:v(-1.0,-1.0,0.0),b:v(1.0,-1.0,0.0),c:v(0.0,1.0,1.25),color:white}
+    let frame=canvas(cam)
+    let middle=8*17+8
+    let hidden=Triangle{a:v(-1.0,-1.0,1.5),b:v(1.0,-1.0,1.5),c:v(0.0,1.0,1.5),color:white}
+    frame.draw(cam,hidden)
+    assert frame.depth[middle]==0.0
+    frame.draw(cam,close)
+    let depth=frame.depth[middle]
+    assert depth>0.0 && depth<=1.0
+    let back=Triangle{a:v(-2.0,-2.0,-1.0),b:v(2.0,-2.0,-1.0),c:v(0.0,2.0,-1.0),color:V{}}
+    frame.draw(cam,back)
+    assert frame.depth[middle]==depth && frame.rgb[middle*3]==255
+    let reverse=render(cam,[Triangle{a:close.c,b:close.b,c:close.a,color:white}])
+    assert (reverse.depth[middle]-depth).abs()<0.000001
+}
