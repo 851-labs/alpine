@@ -73,3 +73,36 @@ pub fn FaceTake.check(take:FaceTake) -> FaceReport fails { Issue } {
     }
     report
 }
+
+// Compare one pair at shared ticks, in the caller's scalar units.
+@derive(Copy)
+pub struct FaceControlPair { tick:u64, left:f64, right:f64 }
+
+pub struct FaceSyncReport {
+    pass:bool=true, checked:u64=0, failed:u64=0, first_tick:u64=0
+    worst_gap:f64=0.0, tick:u64=0
+}
+
+pub fn face_sync(samples:[FaceControlPair],limit:f64) -> FaceSyncReport fails { Issue } {
+    need(samples.len()>0,"face sync needs paired samples")?
+    need(face_magnitude(limit),"invalid face sync limit")?
+    let report=FaceSyncReport{}
+    for i in 0..samples.len() {
+        let pair=samples[i]
+        let tick=pair.tick
+        need(i==0 || tick>samples[i-1].tick,"unordered face control tick $tick")?
+        let gap=(pair.left-pair.right).abs()
+        need(face_magnitude(gap),"invalid face control gap at tick $tick")?
+        if i==0 || gap>report.worst_gap {
+            report.worst_gap=gap
+            report.tick=tick
+        }
+        if gap>limit {
+            if report.pass { report.first_tick=tick }
+            report.pass=false
+            report.failed=report.failed+1
+        }
+        report.checked=report.checked+1
+    }
+    report
+}

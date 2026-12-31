@@ -1,11 +1,11 @@
 namespace atelier
 
 // Original three-point mask, in metres. The trim joint should never pull the lip.
-priv fn face_fixture() -> FaceTake fails { Issue } {
+priv fn face_mask() -> Asset {
     let left=v(-0.03,0.02,0.08)
     let right=v(0.03,0.02,0.08)
     let lip=v(0.0,-0.03,0.09)
-    let rig=Asset{version:2,paints:[Paint{name:"clay",rgb:v(120.0,90.0,70.0)}],
+    Asset{version:2,paints:[Paint{name:"clay",rgb:v(120.0,90.0,70.0)}],
         joints:[Joint{name:"head",at:V{y:1.4},rest:V{z:18.0}},
             Joint{name:"jaw",parent:"head",at:V{y:-0.02}},
             Joint{name:"cheek",parent:"head"},Joint{name:"trim",parent:"head"}],
@@ -19,6 +19,13 @@ priv fn face_fixture() -> FaceTake fails { Issue } {
                 Vertex{p:right,weights:[Weight{bone:"head",amount:1.0}]},
                 Vertex{p:lip,weights:[Weight{bone:"head",amount:0.2},Weight{bone:"jaw",amount:0.5},
                     Weight{bone:"cheek",amount:0.2},Weight{bone:"trim",amount:0.1}]}]}]}
+}
+
+priv fn face_fixture() -> FaceTake fails { Issue } {
+    let rig=face_mask()
+    let left=rig.meshes[0].vertices[0].p
+    let right=rig.meshes[0].vertices[1].p
+    let lip=rig.meshes[0].vertices[2].p
     rig.validate()?
     let rest=rig.pose(0,true)?
     let skin=rig.bind_mesh(rig.meshes[0],rest)?
@@ -98,4 +105,75 @@ test "reject malformed face samples before reporting a fit" {
     t=face_fixture()?
     t.samples=[]
     assert face_invalid(t)
+}
+
+test "paired controls distinguish a shared blink from a delayed side" {
+    let pairs=[FaceControlPair{tick:8,left:0.0,right:0.0},
+        FaceControlPair{tick:9,left:0.25,right:0.25},
+        FaceControlPair{tick:10,left:1.0,right:1.0},
+        FaceControlPair{tick:11,left:0.25,right:0.25},
+        FaceControlPair{tick:12,left:0.0,right:0.0}]
+    let synced=face_sync(pairs,0.0)?
+    assert synced.pass && synced.checked==5 && synced.worst_gap==0.0
+    pairs[1].right=0.0
+    pairs[2].right=0.25
+    pairs[3].right=1.0
+    pairs[4].right=0.25
+    let delayed=face_sync(pairs,0.125)?
+    assert !delayed.pass && delayed.first_tick==9 && delayed.failed==4
+    assert delayed.worst_gap==0.75 && delayed.tick==10
+    let boundary=face_sync(pairs,0.75)?
+    assert boundary.pass && boundary.failed==0
+}
+
+priv fn face_sync_invalid(pairs:[FaceControlPair],limit:f64) -> bool {
+    try {
+        let unexpected=face_sync(pairs,limit)?
+        false
+    } catch { Issue.Invalid {..} => true }
+}
+
+test "paired controls reject empty, unordered and overflowing samples" {
+    let a=FaceControlPair{tick:3,left:0.1,right:0.2}
+    assert face_sync_invalid([],0.1)
+    assert face_sync_invalid([a],-0.1)
+    assert face_sync_invalid([a,a],0.1)
+    assert face_sync_invalid([a,FaceControlPair{tick:2,left:0.0,right:0.0}],0.1)
+    assert face_sync_invalid([FaceControlPair{tick:0,left:1e308,right:-1e308}],0.1)
+}
+
+// Keep the same mask and turn only the head relative to its stationary parent.
+priv fn face_parent_turn(leak:bool) -> FaceReport fails { Issue } {
+    let rig=face_mask()
+    rig.joints[0].parent="neck"
+    rig.joints.push(Joint{name:"neck"})
+    rig.tracks=[Track{joint:"head",keys:[Key{tick:0},Key{tick:20,turn:V{y:20.0}}]}]
+    rig.meshes[0].vertices[2].weights=[Weight{bone:"head",amount:1.0}]
+    if leak {
+        rig.meshes[0].vertices[2].weights=[Weight{bone:"head",amount:0.5},Weight{bone:"neck",amount:0.5}]
+    }
+    rig.validate()?
+    let rest=rig.pose(0,true)?
+    let mesh=rig.meshes[0]
+    let skin=rig.bind_mesh(mesh,rest)?
+    let take=FaceTake{limit:0.001,landmarks:[
+        FaceLandmark{name:"left",neutral:mesh.vertices[0].p},
+        FaceLandmark{name:"right",neutral:mesh.vertices[1].p},
+        FaceLandmark{name:"lip",neutral:mesh.vertices[2].p}],samples:[]}
+    for i in 0..3 {
+        let tick=i*10
+        let frame=rig.pose(tick,false)?
+        take.samples.push(FaceSample{tick,head:frame[0],points:skin.points(frame)})
+    }
+    take.check()?
+}
+
+test "a 20 degree head turn exposes a 50 percent parent leak on the idle mask" {
+    let clean=face_parent_turn(false)?
+    assert clean.pass && clean.checked==9 && clean.worst<1e-10
+    let leak=face_parent_turn(true)?
+    assert !leak.pass && leak.failed==2 && leak.first_tick==10
+    assert leak.point=="lip" && leak.tick==20
+    // Half the chord at a 90 mm radius is 90 mm times sin(10 degrees).
+    assert (leak.worst-0.01562833599002373).abs()<1e-10
 }

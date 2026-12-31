@@ -46,3 +46,31 @@ With the target restored, an unwanted 10% influence from the trim pulls the
 idle lip by 2 mm at tick 15 and 4 mm at tick 20. Expect 2 failures in 15
 point samples, first at 15, worst at `lip` on tick 20. The corrected points
 pass. Separate assertions cover expression errors, ties and malformed input.
+
+## Isolate parent influence
+
+The same mask also turns 0°, 10° and 20° about the head’s local Y axis at
+ticks 0, 10 and 20. The neck stays still and the face stays neutral. With
+all three points bound to the head, all nine samples should pass. Change
+only the lip to 50% head and 50% neck. Both bindings coincide at rest.
+The 1 mm limit is first exceeded at tick 10. At tick 20 the lip misses by
+half the chord of its 90 mm turning radius, or 90 × sin(10°) ≈ 15.628 mm.
+
+## Check paired controls
+
+Call `face_sync(samples, limit)?` independently for each pair expected to
+move together. Each `FaceControlPair` holds a shared `tick` and two finite
+scalar values, `left` and `right`, in matching units. Sample both sides at
+the same instant. The check compares their absolute difference directly.
+Use only intervals where symmetry is intended.
+
+`FaceSyncReport` counts `checked` and `failed` pairs. If `pass` is false,
+`first_tick` marks the first gap strictly above the limit. `worst_gap` and
+`tick` give the maximum gap and its earliest occurrence. Empty input,
+repeated or decreasing ticks, negative or nonfinite limits and nonfinite
+gaps raise `Issue.Invalid`.
+
+The blink test uses 0, 0.25, 1, 0.25, 0 on ticks 8–12. Matching sides pass
+at zero tolerance. Delaying the right side one tick gives four failures
+at a limit of 0.125, first at tick 9. The worst gap of 0.75 occurs at
+ticks 10 and 11, so the report keeps tick 10.
