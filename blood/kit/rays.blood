@@ -5,10 +5,12 @@ namespace kit
 @derive(Copy)
 pub struct Box { lo:atelier.V,hi:atelier.V }
 @derive(Copy)
-pub struct Solid { bounds:Box,tile:finish.Tile,grain:atelier.V,tint:f64,emission:f64 }
+pub struct Solid { bounds:Box,tile:finish.Tile,grain:atelier.V,tint:f64,emission:f64,first:u64=0,end:u64=0 }
+@derive(Copy)
+priv struct Plane { n:atelier.V, offset:f64 }
 @derive(Copy)
 priv struct Node { box:Box,skip:u64,index:u64 }
-pub struct Scene { solids:Vec<Solid> = [], priv nodes:Vec<Node> = [] }
+pub struct Scene { solids:Vec<Solid> = [], priv nodes:Vec<Node> = [], priv planes:Vec<Plane> = [] }
 
 priv fn metres(p:Point) -> atelier.V { atelier.v(p.x.to_f64(),p.y.to_f64(),p.z.to_f64()).scale(0.001) }
 priv fn lower(a:atelier.V,b:atelier.V) -> atelier.V {
@@ -60,10 +62,22 @@ pub fn scene(assembly:Part) -> Scene fails { atelier.Issue } {
     for b in assembly.blocks {
         let grain=if b.grain=="x" { atelier.V{x:1.0} }
             else if b.grain=="y" { atelier.V{y:1.0} } else { atelier.V{z:1.0} }
+        let first=out.planes.len()
+        if !b.along.is_empty() {
+            validate_profile(b,assembly.owner)?
+            let shape=hull(b)
+            if b.grain=="slope" { grain=surface.unit(metres(shape.edges[1])) }
+            for normal in shape.faces {
+                let v=atelier.v(normal.x.to_f64(),normal.y.to_f64(),normal.z.to_f64())
+                let offset=support(shape,normal).to_f64()*0.001/v.length()
+                out.planes.push(Plane{n:surface.unit(v),offset})
+            }
+        }
         for d in assembly.finishes {
             if d.name==b.material {
                 order.push(order.len())
-                out.solids.push(Solid{bounds:Box{lo:metres(b.lo),hi:metres(b.hi)},tile:d.tile()?,grain,tint:b.tint,emission:b.emission})
+                out.solids.push(Solid{bounds:Box{lo:metres(b.lo),hi:metres(b.hi)},tile:d.tile()?,grain,tint:b.tint,emission:b.emission,
+                    first,end:out.planes.len()})
             }
         }
     }
@@ -81,6 +95,30 @@ priv fn inverse(x:f64) -> f64 {
     1.0/x
 }
 
+// Intersect all outward half-spaces, including end caps. A ray can
+// start inside the bounding box while still outside the actual prism.
+priv fn clipped(s:Scene,id:u64,p:atelier.V,d:atelier.V,limit:f64) -> Hit {
+    let near=0.0
+    let far=limit
+    let normal=atelier.V{}
+    for i in s.solids[id].first..s.solids[id].end {
+        let plane=s.planes[i]
+        let distance=plane.offset-plane.n.dot(p)
+        let slope=plane.n.dot(d)
+        if slope.abs()<1e-12 {
+            if distance<0.0 { return Hit{} }
+            continue
+        }
+        let t=distance/slope
+        if slope<0.0 {
+            if t>near { near=t; normal=plane.n }
+        } else { far=std.num.min(t,far) }
+        if near>far { return Hit{} }
+    }
+    if near<=0.0 || near>=limit { return Hit{} }
+    Hit{index:id,distance:near,normal}
+}
+
 // Outside-in rays. Shadow queries stop at the first opaque blocker.
 pub fn Scene.trace(s:Scene,p:atelier.V,d:atelier.V,shadow:bool) -> Hit {
     let inv=atelier.v(inverse(d.x),inverse(d.y),inverse(d.z))
@@ -96,8 +134,17 @@ pub fn Scene.trace(s:Scene,p:atelier.V,d:atelier.V,shadow:bool) -> Hit {
         let leave=std.num.min(far.x,std.num.min(far.y,far.z))
         if leave<std.num.max(0.0,enter) || enter>=result.distance { i=node.skip; continue }
         i=i+1
-        if node.skip!=i || enter<=0.0 { continue }
+        if node.skip!=i { continue }
         if shadow && s.solids[node.index].tile.material.transmission>0.0 { continue }
+        if s.solids[node.index].end>s.solids[node.index].first {
+            let cut=clipped(s,node.index,p,d,result.distance)
+            if cut.distance<result.distance {
+                if shadow { return cut }
+                result=cut
+            }
+            continue
+        }
+        if enter<=0.0 { continue }
         let n=atelier.V{}
         if enter==near.x { n.x=if d.x>0.0 { -1.0 } else { 1.0 } }
         else if enter==near.y { n.y=if d.y>0.0 { -1.0 } else { 1.0 } }
@@ -120,9 +167,27 @@ pub fn Scene.contact(s:Scene,p:atelier.V,n:atelier.V,radius:f64) -> f64 {
         let b=node.box.hi.sub(p)
         let v=upper(a,atelier.V{}).add(lower(b,atelier.V{}))
         let dist=v.dot(v)
-        if dist>=closest || std.num.max(a.dot(n),b.dot(n))<=0.00001 { i=node.skip; continue }
+        let high=upper(surface.product(a,n),surface.product(b,n))
+        if dist>=closest || high.x+high.y+high.z<=0.00001 { i=node.skip; continue }
         i=i+1
-        if node.skip==i && s.solids[node.index].tile.material.transmission==0.0 { closest=dist }
+        if node.skip!=i || s.solids[node.index].tile.material.transmission>0.0 { continue }
+        // A nearby sloping bounding box may contain metres of empty air.
+        // Use the furthest violated plane as a lower bound on distance.
+        let adjusted=dist
+        for j in s.solids[node.index].first..s.solids[node.index].end {
+            let plane=s.planes[j]
+            let gap=plane.n.dot(p)-plane.offset
+            if gap>0.0 { adjusted=std.num.max(adjusted,gap*gap) }
+            // Nearly flush patches contribute very little occlusion.
+            // Fade their influence instead of drawing each subdivision.
+            let facing=plane.n.dot(n)
+            if facing>0.5 {
+                let coverage=surface.sat(2.0*(1.0-facing)-gap/radius)
+                let clear=radius*(1.0-coverage)
+                adjusted=std.num.max(adjusted,clear*clear)
+            }
+        }
+        closest=std.num.min(closest,adjusted)
     }
     let t=closest.sqrt()/radius
     0.36+0.64*t*(2.0-t)

@@ -1,0 +1,22 @@
+namespace kit
+
+// Cut a knee brace between a vertical post and the underside of a beam.
+// The signed run selects left or right. Both cuts end on the bearing planes.
+pub fn brace(id:str,material:str,along:str,start:i64,end:i64,corner:UV,run:i64,drop:i64,seat:i64)
+    -> Block fails { atelier.Issue } {
+    atelier.need(corner.u>= -10000000 && corner.u<=10000000 && corner.v>= -10000000 && corner.v<=10000000,
+        "$id brace corner outside world")?
+    atelier.need(run>= -200000 && run<=200000 && drop>0 && drop<=200000,"$id invalid run or drop")?
+    let width=if run<0 { -run } else { run }
+    atelier.need(seat>0 && seat<width,"$id beam seat must be shorter than run")?
+    let heel=(seat*drop+width/2)/width
+    atelier.need(heel>0 && heel<drop,"$id post seat vanishes at millimetre resolution")?
+    let low=uv(corner.u,corner.v-drop)
+    let high=uv(corner.u+run,corner.v)
+    let back=uv(low.u,low.v+heel)
+    let inner=uv(high.u+(if run>0 { -seat } else { seat }),high.v)
+    let b=if run>0 { prism(id,material,along,start,end,[low,high,inner,back]) }
+        else { prism(id,material,along,start,end,[high,low,back,inner]) }
+    b.grain="slope"
+    b
+}

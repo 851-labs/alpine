@@ -1,0 +1,70 @@
+namespace eaves
+
+@derive(std.Json)
+priv struct ShellDesign { offset_mm:i64,brace_drop_mm:i64 }
+
+priv fn timber(mut part:kit.Part,id:str,material:str,grain:str,tint:f64,
+               x0:i64,y0:i64,z0:i64,x1:i64,y1:i64,z1:i64) {
+    let b=kit.block(id,material,x0,y0,z0,x1,y1,z1)
+    b.grain=grain.clone()
+    b.tint=tint
+    part.blocks.push(move b)
+}
+
+// Carry the same cedar courses around the corner, splitting only at the opening.
+priv fn course(mut part:kit.Part,id:str,y0:i64,y1:i64,tone:f64) {
+    timber(mut part,"side.$id","wood","z",tone,1840,y0,-3300,2000,y1,-160)
+    if y0>=800 && y1<=2030 {
+        let left=if id=="middle" { "wall.left" } else { "wall.left.$id" }
+        let right=if id=="middle" { "wall.right" } else { "wall.right.$id" }
+        timber(mut part,left,"wood","x",tone,-2000,y0,-160,-900,y1,0)
+        timber(mut part,right,"wood","x",tone,900,y0,-160,2000,y1,0)
+        part.contacts.push(kit.touch("side.$id",right,"z"))
+    } else {
+        timber(mut part,"wall.$id","wood","x",tone,-2000,y0,-160,2000,y1,0)
+        part.contacts.push(kit.touch("side.$id","wall.$id","z"))
+    }
+}
+
+priv fn frame(mut part:kit.Part,dx:i64,drop:i64) fails { atelier.Issue } {
+    timber(mut part,"post.left","post","y",0.92,-1840,150,0,-1670,2460,170)
+    timber(mut part,"post.right","post","y",0.92,1670,150,0,1840,2460,170)
+    timber(mut part,"beam","post","x",0.86,-2000,2460,0,2000,2700,200)
+    timber(mut part,"side.post","post","y",0.89,2000,150,-3290,2120,2420,-3130)
+    timber(mut part,"side.plinth","post","z",1.02,2000,150,-3130,2100,310,-160)
+    timber(mut part,"sill.board","post","x",0.86,-1670,150,0,1670,310,90)
+    part.contacts.push(kit.touch("post.left","sill.board","x"))
+    part.contacts.push(kit.touch("sill.board","post.right","x"))
+    part.contacts.push(kit.touch("side.post","side.plinth","z"))
+    part.contacts.push(kit.touch("post.left","beam","y"))
+    part.contacts.push(kit.touch("post.right","beam","y"))
+    part.contacts.push(kit.touch("wall.top","beam","z"))
+
+    // Both beam seats stay 170 mm wide as the inclination changes.
+    part.blocks.push(kit.brace("brace.left","post","z",0,140,kit.uv(-1670+dx,2460),510,drop,170)?)
+    part.blocks.push(kit.brace("brace.right","post","z",0,140,kit.uv(1670,2460),-510,drop,170)?)
+    part.contacts.push(kit.mate("post.left","brace.left"))
+    part.contacts.push(kit.mate("brace.left","beam"))
+    part.contacts.push(kit.mate("brace.right","post.right"))
+    part.contacts.push(kit.mate("brace.right","beam"))
+}
+
+pub fn shell(path:str) -> kit.Part needs { std.sys.Fs }
+    fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    let text=std.sys.Fs.read_text(path)?
+    let d=std.json.decode<ShellDesign>(text) catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+    }
+    atelier.need(d.offset_mm>= -20 && d.offset_mm<=20,"$path offset_mm outside -20..20")?
+    let part=kit.Part{owner:path.clone()}
+    course(mut part,"base",150,475,0.84)
+    course(mut part,"below",475,800,0.98)
+    course(mut part,"lower",800,1210,0.91)
+    course(mut part,"middle",1210,1620,1.04)
+    course(mut part,"upper",1620,2030,0.95)
+    course(mut part,"above",2030,2365,1.02)
+    course(mut part,"top",2365,2700,0.89)
+    atelier.need(d.brace_drop_mm>=300 && d.brace_drop_mm<=960,"$path brace_drop_mm outside 300..960")?
+    frame(mut part,d.offset_mm,d.brace_drop_mm)?
+    part
+}

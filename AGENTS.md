@@ -45,6 +45,7 @@ for native dependencies. Pick the checks that cover your change.
 
 | Changed area | Check |
 | --- | --- |
+| [Prisms and sloping joints](docs/eaves.md) | `make eaves-test` for geometry and shading, `make eaves-proof` for local edits and fit, `make eaves-draft` for a preview, `make eaves-capture` for motion |
 | [Modular buildings](docs/workshop.md) | `make workshop-test` for geometry and ray queries, `make workshop-proof` for independent edits and failed joins, `make workshop-draft` to preview, `make workshop-capture` for motion |
 | [Thin windows](docs/pane.md) | `make pane-test` for shading, `make pane` for light and visibility controls, `make pane-capture` for the moving comparison |
 | [Material transfer](docs/nook.md#check-the-files-going-into-a-renderer) | `make transfer-test` for byte checks and color decoding, `make nook-transfer` for the actual wood maps |

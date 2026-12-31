@@ -64,7 +64,8 @@ Run `make workshop` for the corner and sill at 1152 × 648, or
 The [preview](../examples/workshop/preview.blood) traces the validated boxes
 in metres via `kit.scene`. Moving the sill moves its cast shadow. Ambient
 contact shading estimates proximity to protruding geometry. Rounded edge
-normals only affect shading. These tools currently cover axis-aligned boxes.
+normals only affect shading. Workshop uses axis-aligned boxes. For pitched or shaped surfaces see
+[the prism and strip examples](eaves.md).
 The room behind the panes reuses [Nook](nook.md)'s layered interior. The
 glass, sky reflections and lamp spill are approximations.
 

@@ -1,0 +1,6 @@
+Package {
+    name: "eaves"
+    entry: "eaves.main"
+    deps: [Dep { name: "kit" }, Dep { name: "atelier" }, Dep { name: "surface" },
+           Dep { name: "finish" }, Dep { name: "nook" }, Dep { name: "workshop" }]
+}

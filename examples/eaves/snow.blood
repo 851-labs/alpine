@@ -1,0 +1,41 @@
+namespace eaves
+
+@derive(std.Json)
+priv struct Drift { depth_mm:i64, lift_mm:i64, edge_mm:Vec<i64> }
+
+pub fn snow(path:str,p:Pitch) -> kit.Part needs { std.sys.Fs }
+    fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    let text=std.sys.Fs.read_text(path)?
+    let d=std.json.decode<Drift>(text) catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+    }
+    atelier.need(d.depth_mm>=140 && d.depth_mm<=420 && d.lift_mm>= -25 && d.lift_mm<=25,
+        "$path expected depth_mm 140..420 and lift_mm -25..25")?
+    atelier.need(d.edge_mm.len()==27,"$path needs 27 edge_mm samples at 200 mm intervals")?
+    let part=kit.Part{owner:path.clone()}
+    let cover:Vec<kit.Station> = []
+    let lip:Vec<kit.Station> = []
+    for i in 0..29 {
+        let end=i==0 || i==28
+        let x=if i==0 { -2700i64 } else if i==28 { 2700i64 } else { (i.to_i64()-14)*200 }
+        let drop=if end { 24i64 } else { d.edge_mm[i-1] }
+        atelier.need(drop>=0 && drop<=130,"$path edge drop at x $x outside 0..130 mm")?
+        let base=height(p,x)+240+d.lift_mm
+        let roll=if end { d.depth_mm*2/3 } else if i==1 || i==27 { 54i64 }
+            else if i==14 { 38i64 } else { drop/3 }
+        let top=base+d.depth_mm-roll
+        let bottom=if end { base-24 } else { base }
+        cover.push(kit.Station{u:x,bottom,top})
+        lip.push(kit.Station{u:x,bottom:base-drop,top})
+    }
+    kit.strip(mut part,"cover","snow","z",-3810,620,cover)?
+    kit.strip(mut part,"lip","snow","z",620,690,lip)?
+    for i in 0..28 {
+        part.contacts.push(kit.mate("cover.$i","lip.$i"))
+        if i>0 && i<27 {
+            let below=if i<14 { "cap.0" } else { "cap.1" }
+            part.contacts.push(kit.mate(below,"cover.$i"))
+        }
+    }
+    part
+}

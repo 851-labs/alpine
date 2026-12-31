@@ -1,0 +1,86 @@
+namespace eaves
+
+priv fn fixed() -> kit.Part {
+    let p=kit.Part{owner:"site"}
+    p.blocks.push(kit.block("bank","snow",-30000,0,-30000,30000,150,30000))
+    let w=kit.WindowStyle{prefix:"pane",frame:"trim",pane:"glass",support:"post",accent:"metal"}
+    kit.deep_window(mut p,w,-900,800,900,2030,310)
+    p.contacts.push(kit.touch("wall.below","pane.base","y"))
+    p.contacts.push(kit.touch("pane.head","wall.above","y"))
+    p.contacts.push(kit.touch("wall.left","pane.left","x"))
+    p.contacts.push(kit.touch("pane.right","wall.right","x"))
+    p.contacts.push(kit.touch("bank","post.left","y"))
+    p.contacts.push(kit.touch("bank","post.right","y"))
+    p
+}
+
+priv fn view(scene:kit.Scene,tick:u64,w:u64) -> Vec<u8> {
+    let phase=(tick%72).to_f64()*6.283185307179586/72.0
+    let t=0.5-0.5*phase.cos()
+    let yaw=0.42+0.35*phase.sin()
+    let forward=surface.unit(atelier.v(-yaw.sin(),-0.087-0.24*t,-yaw.cos()))
+    let right=atelier.v(yaw.cos(),0.0,-yaw.sin())
+    let target=atelier.v(0.0,2.12,-1.05).mix(atelier.v(0.38,3.09,-0.17),t)
+    let eye=target.sub(forward.scale(10.1-3.52*t))
+    let key=surface.unit(atelier.v(-0.65+1.43*t,0.81,0.92))
+    let c=workshop.Shot{eye,forward,right,up:right.cross(forward),key,focal:w.to_f64()*0.95,lamps:false}
+    workshop.render_shot(scene,c,w)
+}
+
+priv fn part(name:str,path:str,roof_path:str) -> kit.Part needs { std.sys.Fs }
+    fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    if name=="shell" { return shell(path)? }
+    if name=="roof" { return roof(path,pitch(path)?)? }
+    if name=="snow" { return snow(path,pitch(roof_path)?)? }
+    if name=="finishes" { return workshop.finishes(path)? }
+    fail .Invalid("unknown part $name")
+}
+
+@derive(std.Json)
+priv struct Report { solids:u64,prisms:u64,contacts:u64 }
+
+priv fn run(args:[str]) needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    atelier.need(args.len()>=2,"eaves part|check|preview|film")?
+    let op=args[0]
+    if op=="part" && args.len()==5 {
+        let p=part(args[1],args[2],args[3])?
+        p.owner="${args[1]}.part.json"
+        std.sys.write_text(args[4],std.json.encode(p))?
+        return
+    }
+    let first=if op=="preview" { 4u64 } else { 1u64 }
+    atelier.need(args.len()>first,"expected kit files")?
+    let a=workshop.load(args[first..],fixed())?
+    if op=="check" {
+        let r=Report{solids:a.blocks.len(),prisms:0,contacts:a.contacts.len()}
+        for b in a.blocks { if !b.along.is_empty() { r.prisms=r.prisms+1 } }
+        std.sys.Stdio.write_out(std.json.encode(r))?
+        std.sys.Stdio.write_out("\n")?
+        return
+    }
+    let scene=kit.scene(a)?
+    if op=="film" {
+        for i in 0..72 { std.sys.Stdio.write_out(view(scene,i,832))? }
+        return
+    }
+    atelier.need(op=="preview" && args[1].ends_with(".ppm"),"preview OUT.ppm TICK WIDTH PARTS...")?
+    let tick=std.num.parse_u64(args[2]) catch { _ => fail .Invalid("expected tick") }
+    let w=std.num.parse_u64(args[3]) catch { _ => fail .Invalid("expected width") }
+    atelier.need(w>=160 && w<=2560 && w%16==0,"expected multiple of 16 in 160..2560")?
+    let data=std.bytes.Bytes.new()
+    data.push_str("P6\n$w ${w*9/16}\n255\n")
+    data.push_bytes(view(scene,tick,w))
+    std.sys.Fs.write(args[1],data.into_vec())?
+}
+
+pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    provide { std.sys.Host } {
+        run(std.os.args()) catch {
+            atelier.Issue.Invalid {reason} => {
+                std.sys.Stdio.eprintln(std.json.encode(atelier.Error{error:reason.clone()}))
+                std.sys.Process.exit(2)
+            }
+            _ => ?
+        }
+    }
+}

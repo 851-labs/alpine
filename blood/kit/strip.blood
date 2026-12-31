@@ -1,0 +1,26 @@
+namespace kit
+
+// Vertical cuts along a continuous pair of piecewise-linear profiles.
+// Each span is convex even if the complete silhouette isn't.
+@derive(Copy,std.Json)
+pub struct Station { u:i64, bottom:i64, top:i64 }
+
+pub fn strip(mut part:Part,prefix:str,material:str,along:str,start:i64,end:i64,stations:[Station])
+    fails { atelier.Issue } {
+    atelier.need(stations.len()>=2 && axis(along) && end>start,"$prefix needs a depth and two stations")?
+    for i in 0..stations.len() {
+        let a=stations[i]
+        atelier.need(a.top>a.bottom,"$prefix station $i needs positive thickness")?
+        if i>0 { atelier.need(a.u>stations[i-1].u,"$prefix station $i must advance")? }
+    }
+    for i in 1..stations.len() {
+        let a=stations[i-1]
+        let b=stations[i]
+        let id="$prefix.${i-1}"
+        let span=prism(id,material,along,start,end,[
+            uv(a.u,a.bottom),uv(b.u,b.bottom),uv(b.u,b.top),uv(a.u,a.top)])
+        span.grain="slope"
+        part.blocks.push(move span)
+        if i>1 { part.contacts.push(mate("$prefix.${i-2}",id)) }
+    }
+}

@@ -1,0 +1,94 @@
+namespace kit
+
+priv fn wedge() -> Block {
+    prism("roof","oak","z",0,600,[uv(0,0),uv(1000,0),uv(1000,500)])
+}
+
+priv fn pitched(dy:i64) -> Part {
+    Part{owner:"sheet",blocks:[prism("sheet","oak","z",0,600,
+        [uv(0,dy),uv(1000,dy+500),uv(1000,dy+520),uv(0,dy+20)])],
+        contacts:[mate("sheet","roof")]}
+}
+
+test "a cut face can bear under a sheet with overlapping bounds" {
+    let roof=Part{owner:"deck",blocks:[wedge()],finishes:[wood()]}
+    let a=assemble([roof.clone(),pitched(0)])?
+    assert std.json.encode(a)==std.json.encode(assemble([pitched(0),roof.clone()])?)
+    assert problem([pitched(1),roof.clone()]).contains("projected gap")
+    assert problem([pitched(-1),roof.clone()]).contains("roof intersects sheet sheet")
+    let p=pitched(1)
+    p.contacts=[]
+    assert problem([roof.clone(),p])==""
+    let tip=Part{owner:"post",blocks:[block("stud","oak",0,500,0,1100,1000,600)],contacts:[mate("stud","roof")]}
+    assert problem([roof,tip]).contains("no shared face")
+}
+
+test "skew edges require an axis beyond either prism's face normals" {
+    let a=prism("a","oak","z",500,1000,[uv(0,0),uv(1000,1000),uv(0,1000)])
+    for i in 0..3 {
+        let height=999+i.to_i64()
+        let b=prism("b","oak","x",500,1000,[uv(0,0),uv(height,0),uv(0,height)])
+        let f=relation(hull(a),hull(b))
+        if i==0 { assert f.gap_mm>0.0 && !f.intersects }
+        if i==1 { assert f.edge && f.gap_mm==0.0 && !f.intersects }
+        if i==2 { assert f.intersects }
+    }
+}
+
+test "profile caps, empty corners and exact sloping shadow rays" {
+    let a=Part{owner:"deck",blocks:[wedge()],finishes:[wood()]}
+    let s=scene(assemble([a])?)?
+    let down=atelier.V{y:-1.0}
+    let hit=s.trace(atelier.v(0.4,0.45,0.2),down,false)
+    assert (hit.distance-0.25).abs()<1e-9
+    assert (hit.normal.x+0.4472135955).abs()<1e-9
+    assert s.trace(atelier.v(0.4,0.45,0.2),down,true).distance<0.26
+    let back=atelier.V{z:-1.0}
+    assert s.trace(atelier.v(0.4,0.3,1.0),back,false).distance>100.0
+    assert s.trace(atelier.v(0.4,0.1,1.0),back,false).normal.z==1.0
+}
+
+test "concave profiles and a stale cache box are refused" {
+    let a=Part{owner:"profile",blocks:[prism("piece","oak","y",0,30,
+        [uv(0,0),uv(100,0),uv(50,25),uv(100,100),uv(0,100)])],finishes:[wood()]}
+    assert problem([a.clone()]).contains("strictly convex")
+    a.blocks[0]=wedge()
+    a.blocks[0].hi.x=999
+    assert problem([a]).contains("disagrees with bounds")
+}
+test "folded bands keep every seam and refuse a backwards cut before writing" {
+    let p=Part{owner:"band",finishes:[wood()]}
+    let a=Station{u:-100,bottom:0,top:30}
+    let b=Station{u:0,bottom:40,top:55}
+    let c=Station{u:100,bottom:0,top:16}
+    let bad=try {
+        strip(mut p,"cap","oak","x",-100,100,[a,c,b])?
+        false
+    } catch { atelier.Issue.Invalid {reason} => reason.contains("station 2") }
+    assert bad && p.blocks.is_empty()
+    strip(mut p,"cap","oak","x",-100,100,[a,b,c])?
+    let result=assemble([p])?
+    assert result.contacts.len()==1 && result.blocks.len()==2
+}
+
+test "neighboring pitches do not draw a dark stripe on a continuous surface" {
+    let p=Part{owner:"snow",finishes:[wood()]}
+    strip(mut p,"band","oak","z",0,200,[
+        Station{u:0,bottom:0,top:300},Station{u:200,bottom:0,top:200},
+        Station{u:400,bottom:0,top:110}])?
+    let s=scene(assemble([p])?)?
+    let point=atelier.v(0.199,0.2005,0.1)
+    let n=surface.unit(atelier.v(0.5,1.0,0.0))
+    assert s.contact(point,n,0.133)>0.99
+}
+
+test "mirrored knee braces keep their beam seats as drop changes" {
+    for run in [600i64,-600] {
+        let b=brace("brace","oak","z",0,140,uv(0,900),run,750,120)?
+        validate_profile(b,"bracket")?
+        let beam=block("beam","oak",-800,900,0,800,1000,150)
+        let fit=relation(hull(beam),hull(b))
+        assert fit.face!=0 && !fit.edge && !fit.intersects
+        assert b.lo.y==150 && b.hi.y==900
+    }
+}

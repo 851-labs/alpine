@@ -1,0 +1,56 @@
+namespace eaves
+
+@derive(std.Json)
+pub struct Pitch { rise_mm:i64 }
+
+pub fn pitch(path:str) -> Pitch needs { std.sys.Fs } fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    let text=std.sys.Fs.read_text(path)?
+    let p=std.json.decode<Pitch>(text) catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+    }
+    atelier.need(p.rise_mm>=80 && p.rise_mm<=320 && p.rise_mm%4==0,
+        "$path rise_mm must be a multiple of four in 80..320 per 400 mm run")?
+    p
+}
+
+pub fn height(p:Pitch,x:i64) -> i64 {
+    let distance=if x<0 { -x } else { x }
+    2700+(2000-distance)*p.rise_mm/400
+}
+
+priv fn layer(mut part:kit.Part,p:Pitch,id:str,material:str,low:i64,high:i64)
+    fails { atelier.Issue } {
+    let stations:Vec<kit.Station> = []
+    for x in [-2600i64,0,2600] {
+        let y=height(p,x)
+        stations.push(kit.Station{u:x,bottom:y+low,top:y+high})
+    }
+    kit.strip(mut part,id,material,"z",-3750,620,stations)?
+}
+
+pub fn roof(path:str,p:Pitch) -> kit.Part fails { atelier.Issue } {
+    let r=kit.Part{owner:path.clone()}
+    r.blocks.push(kit.prism("gable","wood","z",-3300,200,
+        [kit.uv(-2000,2700),kit.uv(2000,2700),kit.uv(0,height(p,0))]))
+    // A single diamond-shaped fitting follows the changing ridge.
+    let center=2700+p.rise_mm*2
+    let span=p.rise_mm
+    r.blocks.push(kit.prism("boss","post","z",200,255,[kit.uv(-span,center),
+        kit.uv(0,center-span),kit.uv(span,center),kit.uv(0,center+span)]))
+    let inset=span*2/3
+    r.blocks.push(kit.prism("inset","metal","z",255,276,[kit.uv(-inset,center),
+        kit.uv(0,center-inset),kit.uv(inset,center),kit.uv(0,center+inset)]))
+    r.contacts.push(kit.mate("gable","boss"))
+    r.contacts.push(kit.mate("boss","inset"))
+    layer(mut r,p,"deck","post",0,100)?
+    layer(mut r,p,"line","metal",100,123)?
+    layer(mut r,p,"cap","trim",123,240)?
+    for i in 0..2 {
+        r.contacts.push(kit.mate("gable","deck.$i"))
+        r.contacts.push(kit.mate("deck.$i","line.$i"))
+        r.contacts.push(kit.mate("line.$i","cap.$i"))
+    }
+    r.contacts.push(kit.mate("wall.top","gable"))
+    r.contacts.push(kit.mate("beam","gable"))
+    r
+}

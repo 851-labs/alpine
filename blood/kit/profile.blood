@@ -1,0 +1,156 @@
+namespace kit
+
+// Profiles are strictly convex, counterclockwise in their own UV plane.
+// Depth along Z uses XY, depth along X uses ZY, depth along Y uses XZ.
+@derive(Copy,std.Json)
+pub struct UV { u:i64,v:i64 }
+pub fn uv(u:i64,v:i64) -> UV { UV{u,v} }
+
+priv fn xyz(axis:str,q:UV,d:i64) -> Point {
+    if axis=="x" { return Point{x:d,y:q.v,z:q.u} }
+    if axis=="y" { return Point{x:q.u,y:d,z:q.v} }
+    Point{x:q.u,y:q.v,z:d}
+}
+priv fn depth(axis:str,p:Point) -> i64 {
+    if axis=="x" { return p.x }
+    if axis=="y" { return p.y }
+    p.z
+}
+
+pub fn prism(id:str,material:str,along:str,start:i64,end:i64,outline:[UV]) -> Block {
+    let lo=uv(10000000,10000000)
+    let hi=uv(-10000000,-10000000)
+    let profile:Vec<UV> = []
+    for p in outline {
+        lo=uv(std.num.min(lo.u,p.u),std.num.min(lo.v,p.v))
+        hi=uv(std.num.max(hi.u,p.u),std.num.max(hi.v,p.v))
+        profile.push(p)
+    }
+    Block{id:id.clone(),material:material.clone(),along:along.clone(),profile:move profile,
+        lo:xyz(along,lo,start),hi:xyz(along,hi,end)}
+}
+
+// A joint can use any pair of opposing faces, including the side of a cut.
+pub fn mate(a:str,b:str) -> Contact { touch(a,b,"face") }
+
+priv fn validate_profile(b:Block,source:str) fails { atelier.Issue } {
+    if b.along.is_empty() {
+        atelier.need(b.profile.is_empty() && b.grain!="slope","$source ${b.id} missing extrusion axis")?
+        return
+    }
+    let n=b.profile.len()
+    let label="$source ${b.id}"
+    atelier.need(axis(b.along) && n>=3 && n<=64,"$label expected x/y/z and 3..64 profile vertices")?
+    let expected=prism(b.id,b.material,b.along,depth(b.along,b.lo),depth(b.along,b.hi),b.profile)
+    let a=expected.lo
+    let h=expected.hi
+    atelier.need(a.x==b.lo.x && a.y==b.lo.y && a.z==b.lo.z && h.x==b.hi.x &&
+        h.y==b.hi.y && h.z==b.hi.z,"$label profile disagrees with bounds")?
+    // Bounds have already been range checked. Keep edge cross products and
+    // projection of every world-space vertex within the signed 64-bit range.
+    for i in 0..n {
+        let p=b.profile[i]
+        let q=b.profile[(i+1)%n]
+        let du=q.u-p.u
+        let dv=q.v-p.v
+        atelier.need(du>= -200000 && du<=200000 && dv>= -200000 && dv<=200000,
+            "$label edge $i exceeds 200000 mm per component")?
+        for j in 0..n {
+            if i==j || (i+1)%n==j { continue }
+            let r=b.profile[j]
+            if du*(r.v-p.v)<=dv*(r.u-p.u) {
+                fail .Invalid("$label expected strictly convex CCW profile at edge $i vertex $j")
+            }
+        }
+    }
+}
+
+priv fn Point.dot(a:Point,b:Point) -> i64 { a.x*b.x+a.y*b.y+a.z*b.z }
+priv fn Point.cross(a:Point,b:Point) -> Point {
+    Point{x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x}
+}
+priv fn Point.zero(a:Point) -> bool { a.x==0 && a.y==0 && a.z==0 }
+priv fn Point.neg(a:Point) -> Point { Point{x:-a.x,y:-a.y,z:-a.z} }
+
+priv struct Hull {
+    vertices:Vec<Point> = [], faces:Vec<Point> = [], edges:Vec<Point> = []
+}
+
+priv fn hull(b:Block) -> Hull {
+    let h=Hull{}
+    if b.along.is_empty() {
+        for x in [b.lo.x,b.hi.x] {
+            for y in [b.lo.y,b.hi.y] {
+                for z in [b.lo.z,b.hi.z] { h.vertices.push(Point{x,y,z}) }
+            }
+        }
+        for d in [Point{x:1,y:0,z:0},Point{x:0,y:1,z:0},Point{x:0,y:0,z:1}] {
+            h.edges.push(d)
+            h.faces.push(d)
+            h.faces.push(d.neg())
+        }
+        return h
+    }
+    let axis=xyz(b.along,uv(0,0),1)
+    h.edges.push(axis)
+    h.faces.push(axis)
+    h.faces.push(axis.neg())
+    for i in 0..b.profile.len() {
+        let a=b.profile[i]
+        let c=b.profile[(i+1)%b.profile.len()]
+        h.vertices.push(xyz(b.along,a,depth(b.along,b.lo)))
+        h.vertices.push(xyz(b.along,a,depth(b.along,b.hi)))
+        h.faces.push(xyz(b.along,uv(c.v-a.v,a.u-c.u),0))
+        h.edges.push(xyz(b.along,uv(c.u-a.u,c.v-a.v),0))
+    }
+    h
+}
+
+priv fn support(h:Hull,d:Point) -> i64 {
+    let high=h.vertices[0].dot(d)
+    for i in 1..h.vertices.len() { high=std.num.max(high,h.vertices[i].dot(d)) }
+    high
+}
+priv fn face_id(h:Hull,d:Point) -> u64 {
+    for i in 0..h.faces.len() {
+        if h.faces[i].cross(d).zero() && h.faces[i].dot(d)>0 { return i+1 }
+    }
+    0
+}
+
+// A separating axis is a face normal or a cross product of two edge
+// directions. Zero width must describe one pair of supporting faces.
+// A vertex, shared edge or a second independent zero axis has no area.
+priv struct Fit { intersects:bool=true,face:u64=0,edge:bool=false,gap_mm:f64=0.0 }
+
+priv fn test_axis(mut fit:Fit,a:Hull,b:Hull,d:Point) -> bool {
+    if d.zero() { return true }
+    let dir=d
+    let gap= -support(a,d)-support(b,d.neg())
+    if gap<0 {
+        dir=d.neg()
+        gap= -support(a,dir)-support(b,d)
+    }
+    if gap<0 { return true }
+    fit.intersects=false
+    if gap>0 {
+        fit.gap_mm=gap.to_f64()/atelier.v(d.x.to_f64(),d.y.to_f64(),d.z.to_f64()).length()
+        return false
+    }
+    let id=face_id(a,dir)
+    if id==0 || face_id(b,dir.neg())==0 || (fit.face!=0 && fit.face!=id) { fit.edge=true }
+    fit.face=id
+    true
+}
+
+priv fn relation(a:Hull,b:Hull) -> Fit {
+    let f=Fit{}
+    for d in a.faces { if !test_axis(mut f,a,b,d) { return f } }
+    for d in b.faces { if !test_axis(mut f,a,b,d) { return f } }
+    for u in a.edges {
+        for v in b.edges {
+            if !test_axis(mut f,a,b,u.cross(v)) { return f }
+        }
+    }
+    f
+}
