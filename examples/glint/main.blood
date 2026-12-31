@@ -1,0 +1,79 @@
+namespace glint
+
+priv fn integer(text:str) -> u64 fails { atelier.Issue } {
+    std.num.parse_u64(text) catch { _ => fail .Invalid("expected nonnegative integer $text") }
+}
+
+priv fn number(text:str) -> f64 fails { atelier.Issue } {
+    std.num.parse_f64(text) catch { _ => fail .Invalid("expected a number $text") }
+}
+
+priv fn save(path:str,width:u64,height:u64,pixels:[u8]) needs { std.sys.Fs }
+    fails { std.sys.IoError,atelier.Issue } {
+    atelier.need(path.ends_with(".ppm") && pixels.len()==width*height*3,"expected PPM image output")?
+    let file=std.bytes.Bytes.new()
+    file.push_str("P6\n$width $height\n255\n")
+    file.push_bytes(pixels)
+    std.sys.Fs.write(path,file.into_vec())?
+}
+
+priv fn gallery(dir:str) -> Vec<surface.Material> needs { std.sys.Fs }
+    fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    let result:Vec<surface.Material> = []
+    for name in ["wood","metal","glass","snow"] {
+        let path=std.path.join(dir,"$name.part.json")
+        let part=surface.read(path)?
+        atelier.need(part.name==name,"$path should own $name")?
+        result.push(part.material()?)
+    }
+    result
+}
+
+priv fn run(args:[str]) needs { std.sys.Stdio,std.sys.Fs,std.sys.Process }
+    fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    if args.len()==5 && args[0]=="check" {
+        let part=surface.read(args[1])?
+        let result=part.inspect(number(args[2])?,number(args[3])?,number(args[4])?)?
+        std.sys.Stdio.write_out(std.json.encode(result))?
+        std.sys.Stdio.write_out("\n")?
+        if !result.pass { std.sys.Process.exit(1) }
+        return
+    }
+    if args.len()==3 && args[0]=="strip" {
+        save(args[2],960,356,strip(surface.read(args[1])?.material()?))?
+        return
+    }
+    if args.len()==5 && args[0]=="bake" {
+        let size=integer(args[3])?
+        let m=surface.read(args[1])?.material()?
+        save(args[4],size,size,surface.bake(m,args[2],size)?)?
+        return
+    }
+    if args.len()==4 && args[0]=="preview" {
+        let m=surface.read(args[1])?.material()?
+        save(args[2],768,640,render([m],integer(args[3])?))?
+        return
+    }
+    if args.len()==2 && args[0]=="film" {
+        let materials=gallery(args[1])?
+        for tick in 0..120 {
+            std.sys.Stdio.write_out(render(materials,tick))?
+        }
+        return
+    }
+    atelier.need(args.len()==4 && args[0]=="render",
+        "glint render PARTS OUT.ppm TICK | strip PART OUT.ppm | preview PART OUT.ppm TICK | bake PART CHANNEL SIZE OUT.ppm | film PARTS | check PART MIN_MM MAX_MM MAX_RMS")?
+    save(args[2],1280,720,render(gallery(args[1])?,integer(args[3])?))?
+}
+
+pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    provide { std.sys.Host } {
+        run(std.os.args()) catch {
+            atelier.Issue.Invalid {reason} => {
+                std.sys.Stdio.eprintln(reason)
+                std.sys.Process.exit(2)
+            }
+            _ => ?
+        }
+    }
+}

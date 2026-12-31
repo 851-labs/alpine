@@ -1,0 +1,39 @@
+namespace surface
+
+priv fn bake_byte(x:f64) -> u8 {
+    std.num.clamp(x*255.0+0.5,0.0,255.0).to_u8()
+}
+
+pub fn bake(m:Material,channel:str,size:u64) -> Vec<u8> fails { atelier.Issue } {
+    let albedo=channel=="base"
+    let normal=channel=="normal"
+    atelier.need(albedo || normal || channel=="orm","bake channel '$channel' must be base, normal or orm")?
+    atelier.need(size>0 && size<=8192,"bake size $size must be in 1..8192")?
+
+    let pixels=Vec.filled<u8>(size*size*3,0)
+    let footprint=1.0/size.to_f64()
+    let facing=atelier.v(0.0,0.0,1.0)
+    for row in 0..size {
+        let y=0.5-(row.to_f64()+0.5)*footprint
+        for col in 0..size {
+            let x=(col.to_f64()+0.5)*footprint-0.5
+            let s=sample(m,atelier.v(x,y,0.0),facing,footprint)
+            let i=3*(row*size+col)
+            if albedo {
+                pixels[i]=bake_byte(srgb(s.base.x))
+                pixels[i+1]=bake_byte(srgb(s.base.y))
+                pixels[i+2]=bake_byte(srgb(s.base.z))
+            } else if normal {
+                // Tangent axes match world XYZ even though rows run downwards.
+                pixels[i]=bake_byte(0.5+0.5*s.normal.x)
+                pixels[i+1]=bake_byte(0.5+0.5*s.normal.y)
+                pixels[i+2]=bake_byte(0.5+0.5*s.normal.z)
+            } else {
+                pixels[i]=255
+                pixels[i+1]=bake_byte(s.roughness)
+                pixels[i+2]=bake_byte(s.metallic)
+            }
+        }
+    }
+    pixels
+}

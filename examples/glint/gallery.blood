@@ -1,0 +1,270 @@
+namespace glint
+
+@derive(Copy)
+priv struct Studio {
+    eye:atelier.V, forward:atelier.V, right:atelier.V, up:atelier.V, sun:atelier.V
+    scale:f64, width:u64, height:u64, count:u64
+}
+
+priv fn rgb(r:f64,g:f64,b:f64) -> atelier.V { atelier.v(r,g,b) }
+priv fn sq(t:f64) -> f64 { t*t }
+priv fn smooth(t:f64) -> f64 {
+    let a=surface.sat(t)
+    a*a*(3.0-2.0*a)
+}
+
+priv fn camera(tick:u64,count:u64) -> Studio {
+    let t=tick.to_f64()*6.283185307179586/120.0
+    let yaw=0.36*t.sin()
+    let rise=0.12+0.047*(t-0.8).cos()
+    let forward=surface.unit(rgb(-yaw.sin(),-rise,-yaw.cos()))
+    let right=rgb(yaw.cos(),0.0,-yaw.sin())
+    let up=right.cross(forward)
+    let distance=9.8+0.45*t.cos()
+    let eye=atelier.V{y:0.93}.sub(forward.scale(distance))
+    let sun=surface.unit(rgb(0.96*(t-1.3).sin(),0.69+0.22*t.sin(),0.61))
+    let solo=count==1
+    let width=if solo { 768u64 } else { 1280u64 }
+    let height=if solo { 640u64 } else { 720u64 }
+    let span=if solo { 2.24 } else { 5.78 }
+    Studio{eye,forward,right,up,sun,scale:span/(9.8*width.to_f64()),width,height,count}
+}
+
+priv fn center(i:u64,count:u64) -> atelier.V {
+    rgb((i.to_f64()-0.5*(count.to_f64()-1.0))*1.32,0.846,0.0)
+}
+
+// Painted horizon at the far edge of the terrace. Shared by the camera,
+// reflections and refracted rays, so the peaks turn upside down in glass.
+priv fn sky(p:atelier.V,d:atelier.V) -> atelier.V {
+    let a=p.add(d.scale(16.0))
+    let x=a.x
+    let y=a.y+0.29
+    let glow=1.0/(1.0+0.054*sq(x+4.0)+0.6*sq(y-2.3))
+    let color=rgb(0.82,0.41,0.27).mix(rgb(0.027,0.082,0.205),smooth((y-0.9)*0.285))
+    color=color.add(rgb(1.04,0.35,0.094).scale(glow))
+    let sun=sq(x+3.5)+sq(y-2.29)
+    color=color.mix(rgb(5.0,3.2,1.8),smooth((0.205-sun)*34.0))
+    let ridge=1.22+0.38*(x*1.2).sin()+0.26*(x*2.7+2.5).cos()+0.15*(x*5.2).sin()+0.04*(x*12.0).cos()
+    let stone=rgb(0.063,0.132,0.247).add(rgb(0.38,0.158,0.099).scale(glow))
+    let edge=0.76+0.18*(x*3.0+0.4).cos()+0.104*(x*10.0).sin()
+    let haze=stone.mix(rgb(0.49,0.45,0.53),0.62*smooth((y-edge-0.72)*17.0))
+    color=color.mix(haze,smooth((ridge-y)*27.0))
+    let hill=0.4+0.28*(x+0.4).cos()+0.12*(x*4.8).sin()+0.04*(x*8.0).sin()
+    color=color.mix(rgb(0.037,0.09,0.165),smooth((hill-y)*23.0))
+    color.mix(rgb(0.012,0.032,0.057),smooth((-0.19-y)*0.64))
+}
+
+priv fn environment(r:atelier.V,rough:f64,key:atelier.V) -> atelier.V {
+    let blur=rough*rough
+    let t=smooth((r.y+0.23+blur)/(0.25+blur*2.0))
+    let result=rgb(0.026,0.037,0.073).mix(rgb(0.45,0.77,1.18),t)
+    let horizon=1.0/(1.0+sq((r.y+0.025)/(0.055+blur*0.7)))
+    result=result.add(rgb(1.64,0.68,0.26).scale(horizon/(1.0+5.0*blur)))
+    // Two softbox reflections and a warm moving strip.
+    let sweep=r.x-0.64*key.x
+    let slot=smooth((0.095-(sweep+0.58).abs())/(0.012+blur*0.5))
+    let vertical=smooth((0.58-(r.y-0.4).abs())/(0.028+blur))
+    let stripe=smooth((0.045-(sweep-0.63).abs())/(0.01+blur*0.22))
+    let strip=smooth((0.08-(r.y-0.75).abs())/(0.012+blur*0.38))
+    let lights=(slot*vertical+0.58*stripe*vertical+0.75*strip)/(1.0+blur*7.0)
+    result.add(rgb(4.2,4.6,5.0).scale(lights))
+}
+
+priv fn floor_color(cam:Studio,p:atelier.V) -> atelier.V {
+    let gloss=0.26/(1.0+sq(0.6*p.x+cam.sun.x*2.0)+sq(0.26*p.z))
+    let value=rgb(0.033,0.066,0.103).add(rgb(0.32,0.38,0.45).scale(gloss))
+    let seam=std.num.min((p.x*2.38).cos().abs(),(p.z*2.38).cos().abs())
+    value=value.scale(1.0-0.22*(1.0-smooth(seam*18.0))*smooth(p.z+1.7))
+    for i in 0..cam.count {
+        let c=center(i,cam.count)
+        let d=p.sub(c)
+        let contact=sq(d.x)+sq(d.z)
+        let shadow=sq(d.x+0.46*cam.sun.x)+sq(d.z+0.46*cam.sun.z)
+        value=value.scale(1.0-0.78*smooth((0.79-contact)*1.7))
+        value=value.scale(1.0-0.73*smooth((0.93-shadow)*1.32))
+    }
+    value
+}
+
+priv fn world(cam:Studio,o:atelier.V,d:atelier.V) -> atelier.V {
+    if d.y< -0.001 && o.y>0.0 {
+        let t= -o.y/d.y
+        let p=o.add(d.scale(t))
+        if p.z> -3.0 { return floor_color(cam,p) }
+        if p.z> -7.0 {
+            return floor_color(cam,p).mix(sky(o,d),smooth((-3.0-p.z)*0.25))
+        }
+    }
+    sky(o,d)
+}
+
+priv fn window(cam:Studio,d:atelier.V,n:atelier.V,p:atelier.V,c:atelier.V,ior:f64) -> atelier.V {
+    if surface.refract(d,n,1.0/ior) is .Some(inner) {
+        let exit=p.add(inner.scale(-2.0*inner.dot(p.sub(c))))
+        let back=surface.unit(c.sub(exit))
+        if surface.refract(inner,back,ior) is .Some(ray) {
+            return world(cam,exit,ray).add(rgb(0.022,0.061,0.088))
+        }
+    }
+    atelier.V{}
+}
+
+priv fn orb(cam:Studio,m:surface.Material,d:atelier.V,c:atelier.V,t:f64) -> atelier.V {
+    let p=cam.eye.add(d.scale(t))
+    let local=p.sub(c)
+    let n=surface.unit(local)
+    let eye=d.scale(-1.0)
+    let width=cam.scale*t/std.num.max(0.18,n.dot(eye))
+    let s=surface.sample(m,local,n,width)
+    let r=surface.reflection(eye,s.normal)
+    let refl=environment(r,s.roughness,cam.sun)
+    let through=atelier.V{}
+    if m.transmission>0.0 { through=window(cam,d,n,p,c,m.ior) }
+    let bounce=rgb(0.072,0.093,0.15).mix(rgb(0.43,0.64,1.08),surface.sat(n.y*0.6+0.48))
+    let fill=bounce.scale(0.28+0.72*smooth((p.y-0.26)*3.6))
+    let l=surface.Lighting{eye,key:cam.sun,radiance:rgb(4.4,3.54,2.75),
+        fill,reflected:refl,through}
+    surface.shade(m,s,l)
+}
+
+priv fn stand(cam:Studio,c:atelier.V,p:atelier.V,top:bool) -> atelier.V {
+    let v=p.sub(c)
+    let r=(v.x*v.x+v.z*v.z).sqrt()
+    let bronze=rgb(0.91,0.42,0.105)
+    let dark=rgb(0.026,0.074,0.091)
+    if top {
+        let edge=smooth((r-0.519)*300.0)
+        let inlay=smooth((0.008-(r-0.475).abs())*200.0)
+        let shadow=0.04+0.9*smooth(r*1.7)
+        return dark.scale(1.9).mix(bronze,edge+inlay).scale(shadow)
+    }
+    let n=surface.unit(rgb(v.x,0.0,v.z))
+    let k=surface.sat(n.dot(cam.sun))
+    let rib=0.78+0.22*(v.x*156.0).cos()
+    let edge=p.y>0.252 || (p.y>0.039 && p.y<0.069)
+    if edge {
+        let r=surface.reflection(surface.unit(cam.eye.sub(p)),n)
+        return surface.product(bronze,environment(r,0.24,cam.sun)).add(bronze.scale(0.4*k))
+    }
+    dark.scale((0.34+1.9*k)*rib*(0.35+2.1*p.y))
+}
+
+priv fn ray(cam:Studio,materials:[surface.Material],d:atelier.V) -> atelier.V {
+    let hit=0u64
+    let index=0u64
+    let nearest:f64=1000.0
+    let a=1.0-d.y*d.y
+    for i in 0..cam.count {
+        let c=center(i,cam.count)
+        let delta=c.sub(cam.eye)
+        let b=delta.dot(d)
+        let disc=sq(0.56)-delta.sub(d.scale(b)).dot(delta.sub(d.scale(b)))
+        if disc>0.0 {
+            let t=b-disc.sqrt()
+            if t<nearest { hit=1; nearest=t; index=i }
+            continue
+        }
+        if d.y>= -0.001 { continue }
+        let plane=(0.286-cam.eye.y)/d.y
+        let side=cam.eye.add(d.scale(plane)).sub(c)
+        if sq(side.x)+sq(side.z)<=sq(0.54) {
+            if plane<nearest { hit=2; nearest=plane; index=i }
+            continue
+        }
+        let h=delta.x*d.x+delta.z*d.z
+        let inside=h*h-a*(delta.x*delta.x+delta.z*delta.z-sq(0.54))
+        if inside>0.0 {
+            let t=(h-inside.sqrt())/a
+            let y=cam.eye.y+t*d.y
+            if t<nearest && y>=0.0 && y<=0.286 { hit=3; nearest=t; index=i }
+        }
+    }
+    if hit==0 { return world(cam,cam.eye,d) }
+    let c=center(index,cam.count)
+    if hit==1 { return orb(cam,materials[index],d,c,nearest) }
+    stand(cam,c,cam.eye.add(d.scale(nearest)),hit==2)
+}
+
+// A soft shoulder preserves bright window and metal reflections.
+priv fn display(v:f64) -> u8 {
+    let x=std.num.max(0.0,v)
+    let y=(x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14)
+    (surface.srgb(y)*255.0+0.5).to_u8()
+}
+
+pub fn render(materials:[surface.Material],tick:u64) -> Vec<u8> {
+    let cam=camera(tick,materials.len())
+    let size=cam.width*cam.height
+    let frame=atelier.Buffer{rgb:Vec.filled<u8>(size*3,0),depth:[]}
+    let screen=atelier.Viewport{stride:cam.width,x:0,y:0,width:cam.width,height:cam.height}
+    for y in 0..cam.height {
+        let py=0.5*cam.height.to_f64()-y.to_f64()-0.5
+        let row=cam.forward.add(cam.up.scale(py*cam.scale))
+        for x in 0..cam.width {
+            let px=x.to_f64()+0.5-0.5*cam.width.to_f64()
+            let base=row.add(cam.right.scale(px*cam.scale))
+            let color=atelier.V{}
+            // Rotated four-sample grid resolves thin rings at grazing angles.
+            let dx=cam.right.scale(cam.scale*0.125)
+            let dy=cam.up.scale(cam.scale*0.125)
+            let a=dx.scale(3.0).add(dy)
+            let b=dy.scale(3.0).sub(dx)
+            color=color.add(ray(cam,materials,surface.unit(base.add(a))))
+            color=color.add(ray(cam,materials,surface.unit(base.sub(a))))
+            color=color.add(ray(cam,materials,surface.unit(base.add(b))))
+            color=color.add(ray(cam,materials,surface.unit(base.sub(b)))).scale(0.25)
+            let corner=(sq(px)+sq(py))/sq(cam.width.to_f64())
+            let light=0.91-0.76*corner
+            let i=(y*cam.width+x)*3
+            frame.rgb[i]=display(color.x*light)
+            frame.rgb[i+1]=display(color.y*light)
+            frame.rgb[i+2]=display(color.z*light)
+        }
+    }
+    if materials.len()==4 {
+        let names=["W O O D","M E T A L","G L A S S","S N O W"]
+        for i in 0..4 {
+            let v=center(i,4).sub(cam.eye)
+            let mid=640.0+v.dot(cam.right)/(v.dot(cam.forward)*cam.scale)
+            let label=names[i]
+            let x=mid.to_u64()-6*label.len()
+            screen.label(mut frame,x+1,643,2,label,rgb(5.0,13.0,23.0))
+            screen.label(mut frame,x,641,2,label,rgb(245.0,233.0,205.0))
+        }
+    }
+    move frame.rgb
+}
+
+// Planar detail review. Keep the far pair at identical pixel centers and
+// magnification so the only difference between them is the footprint.
+pub fn strip(m:surface.Material) -> Vec<u8> {
+    let frame=atelier.Buffer{rgb:Vec.filled<u8>(960*356*3,16),depth:[]}
+    let view=atelier.Viewport{stride:960,x:0,y:0,width:960,height:356}
+    let names=["2 MM PER PX","40 MM PER PX   RAW","40 MM PER PX   FILTERED"]
+    let key=surface.unit(rgb(0.0,-0.11,1.0))
+    for i in 0..3 {
+        let spacing:f64=if i==0 { 0.002 } else { 0.04 }
+        let footprint=if i==1 { 0.0 } else { spacing }
+        for y in 0..320 {
+            for x in 0..320 {
+                let u=x.to_f64()-159.5
+                let v=159.5-y.to_f64()
+                let p=rgb(u*spacing,v*spacing,0.0)
+                let n=atelier.V{z:1.0}
+                let eye=surface.unit(rgb(u/380.0,0.25+v/420.0,1.0))
+                let s=surface.sample(m,p,n,footprint)
+                let env=environment(surface.reflection(eye,s.normal),s.roughness,key)
+                let l=surface.Lighting{eye,key,radiance:rgb(3.0,2.7,2.5),fill:rgb(0.2,0.3,0.4),
+                    reflected:env,through:rgb(0.42,0.61,0.83)}
+                let c=surface.shade(m,s,l)
+                let k=3*(960*y+320*i+x)
+                frame.rgb[k]=display(c.x)
+                frame.rgb[k+1]=display(c.y)
+                frame.rgb[k+2]=display(c.z)
+            }
+        }
+        view.label(mut frame,320*i+18,331,2,names[i],rgb(233.0,227.0,207.0))
+    }
+    move frame.rgb
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "wood",
+  "base_srgb": {
+    "x": 205,
+    "y": 115,
+    "z": 52
+  },
+  "roughness": 0.52,
+  "metallic": 0,
+  "transmission": 0,
+  "ior": 1.47,
+  "pattern": "wood",
+  "period_mm": 64,
+  "detail": 0.92
+}

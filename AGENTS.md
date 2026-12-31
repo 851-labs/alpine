@@ -45,6 +45,7 @@ for native dependencies. Pick the checks that cover your change.
 
 | Changed area | Check |
 | --- | --- |
+| [Stylized surface shading and maps](docs/glint.md) | `make glint-test` for lighting, detail and color space, `make glint` for the gallery and `make glint-capture` for the moving camera |
 | Asset library, sockets or gear | `make atelier-test` for quick edits, then `make beacon beacon-kits` |
 | [Skin weight diagnostics](docs/validation.md) | `make atelier-test` for invalid parts, then `make piper` for a multi-part model |
 | [Animation track validation](docs/tracks.md) and [sampled keys](docs/key-edit.md) | `make atelier-test` for key order and edit equivalence, then `make beacon` for a complete character |

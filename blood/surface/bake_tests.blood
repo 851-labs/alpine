@@ -1,0 +1,51 @@
+namespace surface
+
+priv fn bake_fixture(pattern:u64) -> Material {
+    Material{base:atelier.v(0.0,0.5,1.0),roughness:0.25,metallic:0.75,
+        transmission:0.0,ior:1.5,detail:0.8,period:0.37,pattern}
+}
+
+test "solid bake returns unlit sRGB and linear data without headers" {
+    let m=bake_fixture(0)
+    let base=bake(m,"base",1)?
+    let normal=bake(m,"normal",1)?
+    let orm=bake(m,"orm",1)?
+    assert base.len()==3 && normal.len()==3 && orm.len()==3
+    assert base[0]==0 && base[1]==188 && base[2]==255
+    assert normal[0]==128 && normal[1]==128 && normal[2]==255
+    assert orm[0]==255 && orm[1]==64 && orm[2]==191
+}
+
+test "procedural maps share top-first texel centers and positive Y green" {
+    for pattern in 1..4 {
+        let m=bake_fixture(pattern)
+        let base=bake(m,"base",8)?
+        let normal=bake(m,"normal",8)?
+        let orm=bake(m,"orm",8)?
+        assert base.len()==192 && normal.len()==192 && orm.len()==192
+        for i in 0..64 {
+            let x= -0.4375+(i%8).to_f64()*0.125
+            let y=0.4375-(i/8).to_f64()*0.125
+            let s=sample(m,atelier.v(x,y,0.0),atelier.v(0.0,0.0,1.0),0.125)
+            let k=3*i
+            assert base[k+1]==bake_byte(srgb(s.base.y))
+            assert normal[k]==bake_byte((s.normal.x+1.0)*0.5)
+            assert normal[k+1]==bake_byte((s.normal.y+1.0)*0.5)
+            assert normal[k+2]==bake_byte((s.normal.z+1.0)*0.5)
+            assert orm[k]==255 && orm[k+1]==bake_byte(s.roughness) && orm[k+2]==bake_byte(s.metallic)
+        }
+    }
+}
+
+priv fn bake_rejected(channel:str,size:u64) -> bool {
+    try {
+        let unexpected=bake(bake_fixture(0),channel,size)?
+        false
+    } catch { atelier.Issue.Invalid {..} => true }
+}
+
+test "bake rejects unknown channels and invalid dimensions before allocation" {
+    assert bake_rejected("all",8)
+    assert bake_rejected("base",0)
+    assert bake_rejected("orm",8193)
+}

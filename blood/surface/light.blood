@@ -1,0 +1,50 @@
+namespace surface
+
+// Inputs and output are scene-linear. Directions point away from the
+// surface. The caller supplies irradiance and filtered environment radiance.
+@derive(Copy)
+pub struct Lighting {
+    eye:atelier.V, key:atelier.V, radiance:atelier.V
+    fill:atelier.V, reflected:atelier.V, through:atelier.V=atelier.V{}
+}
+
+pub fn reflection(eye:atelier.V,n:atelier.V) -> atelier.V {
+    n.scale(2.0*n.dot(eye)).sub(eye)
+}
+
+pub fn refract(ray:atelier.V,n:atelier.V,ratio:f64) -> Option<atelier.V> {
+    let c=sat(-n.dot(ray))
+    let k=1.0-ratio*ratio*(1.0-c*c)
+    if k<0.0 { return .None }
+    .Some(ray.scale(ratio).add(n.scale(ratio*c-k.sqrt())))
+}
+
+priv fn fresnel(f0:atelier.V,cosine:f64) -> atelier.V {
+    let t=1.0-sat(cosine)
+    f0.mix(atelier.v(1.0,1.0,1.0),t*t*t*t*t)
+}
+
+pub fn shade(m:Material,s:Sample,l:Lighting) -> atelier.V {
+    let n=s.normal
+    let h=unit(l.eye.add(l.key))
+    let nl=sat(n.dot(l.key))
+    let nv=std.num.max(0.001,sat(n.dot(l.eye)))
+    let nh=sat(n.dot(h))
+    let f=(m.ior-1.0)/(m.ior+1.0)
+    let f0=atelier.v(f*f,f*f,f*f).mix(s.base,s.metallic)
+    let white=atelier.v(1.0,1.0,1.0)
+    let direct=fresnel(f0,l.eye.dot(h))
+    let env=fresnel(f0,nv)
+    // GGX distribution and height-correlated Smith visibility.
+    let alpha=s.roughness*s.roughness
+    let a2=alpha*alpha
+    let q=nh*nh*(a2-1.0)+1.0
+    let dist=a2/(3.141592653589793*q*q)
+    let smith=nl*(nv*nv*(1.0-a2)+a2).sqrt()+nv*(nl*nl*(1.0-a2)+a2).sqrt()
+    let spec=product(l.radiance,direct).scale(dist*0.5*nl/std.num.max(0.000001,smith))
+    let diffuse=s.base.scale(std.num.max(0.0,1.0-s.metallic-m.transmission))
+    let lit=product(l.radiance,white.sub(direct)).scale(nl/3.141592653589793)
+    let color=product(diffuse,lit.add(product(l.fill,white.sub(env))))
+    let glass=product(product(l.through,s.base),white.sub(env)).scale(m.transmission)
+    color.add(spec).add(glass).add(product(env,l.reflected))
+}

@@ -1,0 +1,71 @@
+namespace surface
+
+@derive(Copy)
+pub struct Sample {
+    base:atelier.V, normal:atelier.V, roughness:f64, metallic:f64
+}
+
+// Fade each band before a pixel spans half its wavelength. Unresolved
+// slopes add to roughness so removing bump detail does not sharpen glints.
+pub fn band(cycles_per_pixel:f64) -> f64 {
+    let t=sat((0.5-cycles_per_pixel)/0.30)
+    t*t*(3.0-2.0*t)
+}
+
+priv fn square(x:f64) -> f64 { x*x }
+
+pub fn sample(m:Material,p:atelier.V,n:atelier.V,footprint:f64) -> Sample {
+    let s=Sample{base:m.base,normal:n,roughness:m.roughness,metallic:m.metallic}
+    if m.pattern==0 || m.detail==0.0 { return s }
+    let width=footprint/m.period
+    let mask=band(width)
+    let d=m.detail
+    let bump=atelier.V{}
+    let slope:f64=0.0
+    let tint:f64=1.0
+    let x=p.x
+    let y=p.y
+    let z=p.z
+    let f=6.283185307179586/m.period
+    if m.pattern==1 {
+        // Growth bands around an off-centre heart, with a small knot.
+        let a=y+0.24*x+0.13*z+0.29
+        let b=0.58*z-0.24
+        let knot=1.0/(1.0+square(4.0*(x+0.11))+square(11.0*(y-0.12)))
+        let ring=f*((a*a+b*b+0.004).sqrt()+0.018*(x*10.0+y*8.0).sin()+0.11*knot)
+        let late=square(square(0.5+0.5*ring.cos()))-0.2734375
+        let fibre=(ring*5.0+x*6.0).sin()*band(width*5.0)
+        tint=1.0+d*(mask*(0.21*ring.sin()-0.67*late)+0.135*fibre-0.42*knot)
+        slope=0.044
+        bump=atelier.v(0.22,1.0,0.13).scale(mask*slope*ring.sin()+0.014*fibre)
+        s.roughness=s.roughness+0.06*mask*d*late
+    } else if m.pattern==2 {
+        let line=f*(y+0.034*x+0.002*(x*9.0+z*4.0).sin())
+        let scratch=mask*line.cos()+0.55*band(width*2.7)*(line*2.7).sin()
+        slope=0.082
+        bump=atelier.V{y:slope*scratch}
+        tint=1.0+0.045*d*scratch
+        s.roughness=s.roughness+0.043*d*scratch
+    } else {
+        // Crystals in object space. No random per-frame noise.
+        let u=f*(0.83*x+0.42*y-0.35*z)
+        let v=f*(0.78*y+0.53*z-0.32*x)
+        let j=(f*(0.47*x-0.81*y+0.32*z)).cos()
+        let a=(u+1.6*j+0.76*(v*0.371).sin()).sin()
+        let b=(v+1.25*(u*0.524).sin()+j).cos()
+        let ice=a*b
+        let spark=square(square(std.num.max(0.0,ice)))*band(width*1.5)
+        let patch=(x*21.0+z*19.0+2.0*(y*9.0).cos()).sin()*(y*15.0-x*11.0).cos()
+        let frost=patch*band(footprint*5.0)
+        slope=0.23
+        bump=atelier.v(ice,b*j,a*j).scale(slope*mask)
+        bump=bump.add(atelier.v(frost,0.7*frost,-0.4*frost).scale(0.115))
+        tint=1.0+d*(0.14*frost+0.18*ice*mask+0.43*spark)
+        s.roughness=s.roughness-d*0.68*spark
+    }
+    s.base=atelier.v(sat(m.base.x*tint),sat(m.base.y*tint),sat(m.base.z*tint))
+    let tangent=bump.sub(n.scale(n.dot(bump)))
+    s.normal=unit(n.add(tangent.scale(d)))
+    s.roughness=std.num.clamp((square(std.num.max(0.03,s.roughness))+square(d*slope)*(1.0-mask*mask)).sqrt(),0.03,1.0)
+    s
+}

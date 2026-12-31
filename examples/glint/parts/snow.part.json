@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "snow",
+  "base_srgb": {
+    "x": 214,
+    "y": 236,
+    "z": 255
+  },
+  "roughness": 0.81,
+  "metallic": 0,
+  "transmission": 0,
+  "ior": 1.31,
+  "pattern": "frost",
+  "period_mm": 26,
+  "detail": 0.95
+}

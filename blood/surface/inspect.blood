@@ -1,0 +1,56 @@
+namespace surface
+
+@derive(std.Json)
+pub struct Inspection {
+    name:str, period_mm:f64, near_rms:f64, far_raw_rms:f64, far_rms:f64
+    scale_pass:bool, shimmer_pass:bool, pass:bool
+}
+
+// A fixed planar patch under a highlight. A quarter-pixel pan changes the
+// object-space sample position. Use the same offsets with filtering off
+// and on. Compress radiance to keep one very bright sample from dominating.
+priv fn luminance(m:Material,p:atelier.V,footprint:f64,l:Lighting) -> f64 {
+    let s=sample(m,p,atelier.V{z:1.0},footprint)
+    let color=shade(m,s,l)
+    let y=color.dot(atelier.v(0.2126,0.7152,0.0722))
+    y/(1.0+y)
+}
+
+priv fn drift(m:Material,spacing:f64,filtered:bool) -> f64 {
+    let footprint=if filtered { spacing } else { 0.0 }
+    let shift=atelier.v(0.15*spacing,0.20*spacing,0.0)
+    let l=Lighting{eye:unit(atelier.v(0.0,0.25,1.0)),key:unit(atelier.v(0.0,-0.11,1.0)),
+        radiance:atelier.v(3.0,2.7,2.5),fill:atelier.v(0.2,0.3,0.4),reflected:atelier.V{}}
+    let sum:f64=0.0
+    for y in 0..24 {
+        for x in 0..24 {
+            let p=atelier.v((x.to_f64()-11.5)*spacing,(y.to_f64()-11.5)*spacing,0.0)
+            let diff=luminance(m,p,footprint,l)-luminance(m,p.add(shift),footprint,l)
+            sum=sum+diff*diff
+        }
+    }
+    (sum/576.0).sqrt()
+}
+
+pub fn Part.inspect(p:Part,min_mm:f64,max_mm:f64,max_rms:f64) -> Inspection fails { atelier.Issue } {
+    atelier.need(min_mm>=0.0 && max_mm>=min_mm && max_mm<=2000.0 && max_rms>=0.0 && max_rms<=1.0,
+        "invalid check limits")?
+    let m=p.material()?
+    let far=drift(m,0.04,true)
+    let scale_pass=p.period_mm>=min_mm && p.period_mm<=max_mm
+    let shimmer_pass=far<=max_rms
+    Inspection{name:p.name.clone(),period_mm:p.period_mm,near_rms:drift(m,0.002,true),
+        far_raw_rms:drift(m,0.04,false),far_rms:far,scale_pass,shimmer_pass,pass:scale_pass && shimmer_pass}
+}
+
+test "distance check separates a period mismatch from unstable highlights" {
+    let p=Part{version:1,name:"rail",base_srgb:atelier.v(220.0,134.0,74.0),roughness:0.24,metallic:1.0,
+        transmission:0.0,ior:1.5,pattern:"brushed",period_mm:13.0,detail:0.8}
+    let first=p.inspect(10.0,16.0,0.001)?
+    assert first.pass && first.far_raw_rms>first.far_rms && first.far_rms<0.0001
+    let scale=p.inspect(2.0,5.0,0.001)?
+    assert !scale.pass && !scale.scale_pass && scale.shimmer_pass
+    p.period_mm=180.0
+    let noisy=p.inspect(175.0,185.0,0.001)?
+    assert !noisy.pass && noisy.scale_pass && !noisy.shimmer_pass
+}

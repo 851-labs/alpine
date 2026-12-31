@@ -1,0 +1,5 @@
+Package {
+    name: "glint"
+    entry: "glint.main"
+    deps: [Dep { name: "surface" },Dep { name: "atelier" }]
+}

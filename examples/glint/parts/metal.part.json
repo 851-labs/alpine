@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "metal",
+  "base_srgb": {
+    "x": 239,
+    "y": 167,
+    "z": 75
+  },
+  "roughness": 0.235,
+  "metallic": 1,
+  "transmission": 0,
+  "ior": 1.5,
+  "pattern": "brushed",
+  "period_mm": 13,
+  "detail": 0.74
+}

@@ -2,6 +2,10 @@
 
 Alpine is building one fully headless game engine and 3D creation platform in Blood. The goal is to let independent contributors model, rig, animate, simulate, render, playtest and ship a game from reproducible commands. Every feature should be inspectable through data and, where visible, a real rendered frame.
 
+## Inspect stylized materials
+
+Run `make glint` to [review four editable surfaces under moving light](docs/glint.md). Recheck one material, compare distant highlights or [export unlit maps](docs/map-bake.md) without rebuilding. `make glint-capture` records a five-second camera sweep.
+
 ## Run multiplayer locally
 
 ```sh

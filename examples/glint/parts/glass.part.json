@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "glass",
+  "base_srgb": {
+    "x": 118,
+    "y": 226,
+    "z": 244
+  },
+  "roughness": 0.09,
+  "metallic": 0,
+  "transmission": 1,
+  "ior": 1.49,
+  "pattern": "solid",
+  "period_mm": 1,
+  "detail": 0
+}

@@ -1,0 +1,79 @@
+namespace surface
+
+// Portable authored data. Keep color in the same sRGB byte units as Paint
+// and all procedural distances in metres, independent of preview zoom.
+@derive(std.Json)
+pub struct Part {
+    version:u64, name:str, base_srgb:atelier.V
+    metallic:f64, roughness:f64, transmission:f64, ior:f64
+    pattern:str, period_mm:f64, detail:f64
+}
+
+@derive(Copy)
+pub struct Material {
+    base:atelier.V, roughness:f64, metallic:f64, transmission:f64, ior:f64
+    detail:f64, period:f64, pattern:u64
+}
+
+pub fn sat(x:f64) -> f64 { std.num.clamp(x,0.0,1.0) }
+
+pub fn unit(v:atelier.V) -> atelier.V {
+    v.scale(1.0/std.num.max(1e-12,v.length()))
+}
+
+pub fn product(a:atelier.V,b:atelier.V) -> atelier.V {
+    atelier.v(a.x*b.x,a.y*b.y,a.z*b.z)
+}
+
+pub fn linear(x:f64) -> f64 {
+    if x<=0.04045 { return x/12.92 }
+    ((x+0.055)/1.055).pow(2.4)
+}
+
+pub fn srgb(x:f64) -> f64 {
+    if x<=0.0031308 { return sat(x*12.92) }
+    1.055*sat(x).pow(1.0/2.4)-0.055
+}
+
+priv fn within(x:f64,lo:f64,hi:f64) -> bool { x>=lo && x<=hi }
+
+pub fn Part.material(p:Part) -> Material fails { atelier.Issue } {
+    let id=p.name
+    atelier.need(p.version==1 && !id.trim().is_empty(),"expected named version 1 surface")?
+    let c=p.base_srgb
+    atelier.need(within(c.x,0.0,255.0) && within(c.y,0.0,255.0) && within(c.z,0.0,255.0),"$id base_srgb needs 0..255")?
+    atelier.need(within(p.roughness,0.03,1.0),"$id roughness needs 0.03..1")?
+    atelier.need(within(p.metallic,0.0,1.0) && within(p.transmission,0.0,1.0) &&
+        p.metallic+p.transmission<=1.0,"$id metallic and transmission must fit within 1")?
+    atelier.need(within(p.ior,1.0,2.5),"$id ior needs 1..2.5")?
+    atelier.need(within(p.period_mm,0.1,2000.0),"$id period_mm needs 0.1..2000")?
+    atelier.need(within(p.detail,0.0,1.0),"$id detail needs 0..1")?
+    let pattern=0u64
+    if p.pattern=="wood" { pattern=1 }
+    else if p.pattern=="brushed" { pattern=2 }
+    else if p.pattern=="frost" { pattern=3 }
+    else { atelier.need(p.pattern=="solid","$id unknown pattern ${p.pattern}")? }
+    let base=atelier.v(linear(c.x/255.0),linear(c.y/255.0),linear(c.z/255.0))
+    Material{base,roughness:p.roughness,metallic:p.metallic,transmission:p.transmission,
+        ior:p.ior,detail:p.detail,period:p.period_mm*0.001,pattern}
+}
+
+// Existing named, non-emissive Atelier colors can acquire a finish without
+// changing the source asset or the legacy triangle renderer.
+pub fn painted(p:atelier.Paint,roughness:f64) -> Material fails { atelier.Issue } {
+    atelier.need(p.glow==0.0,"emissive paint requires separate lighting")?
+    let part=Part{version:1,name:p.name.clone(),base_srgb:p.rgb,roughness,metallic:0.0,
+        transmission:0.0,ior:1.5,pattern:"solid",detail:0.0,period_mm:1.0}
+    part.material()?
+}
+
+pub fn read(path:str) -> Part needs { std.sys.Fs } fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    let text=std.sys.Fs.read_text(path)?
+    let part=std.json.decode<Part>(text) catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("$path expected $expected at byte $at")
+    }
+    let valid=part.material() catch {
+        atelier.Issue.Invalid {reason} => fail .Invalid("$path $reason")
+    }
+    part
+}

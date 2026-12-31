@@ -1,0 +1,74 @@
+namespace surface
+
+priv fn standard() -> Part {
+    Part{version:1,name:"ash",base_srgb:atelier.v(128.0,192.0,255.0),
+        metallic:0.0,roughness:0.32,transmission:0.0,ior:1.5,pattern:"wood",period_mm:32.0,detail:0.9}
+}
+
+test "sRGB base and legacy Paint are decoded exactly once" {
+    let p=standard()
+    let m=p.material()?
+    let paint=painted(atelier.Paint{name:"coat",rgb:p.base_srgb},p.roughness)?
+    assert (m.base.x-0.2158605001).abs()<1e-7
+    assert (srgb(m.base.y)*255.0-192.0).abs()<1e-7
+    assert paint.base.sub(m.base).length()<1e-8 && paint.pattern==0
+    assert m.period==0.032
+}
+
+priv fn rejected(p:Part) -> bool {
+    try {
+        let bad=p.material()?
+        false
+    } catch { atelier.Issue.Invalid {..} => true }
+}
+
+test "invalid units and impossible mixed weights fail" {
+    let p=standard()
+    p.period_mm=0.0
+    assert rejected(p)
+    p=standard()
+    p.metallic=0.7
+    p.transmission=0.6
+    assert rejected(p)
+    p=standard()
+    p.pattern="brush"
+    assert rejected(p)
+    p=standard()
+    p.roughness=0.0
+    assert rejected(p)
+}
+
+test "at distance fine scratches fall away and their slope widens the lobe" {
+    let m=standard().material()?
+    m.pattern=2
+    let n=atelier.V{z:1.0}
+    let near=sample(m,atelier.V{},n,0.0001)
+    let far=sample(m,atelier.V{},n,m.period)
+    assert near.normal.y>0.01 && far.normal.y==0.0
+    assert (near.normal.length()-1.0).abs()<1e-8 && far.roughness>m.roughness
+}
+
+test "a neutral window passes light at normal incidence and reflects at grazing" {
+    let m=standard().material()?
+    m.transmission=1.0
+    m.base=atelier.v(1.0,1.0,1.0)
+    m.pattern=0
+    let n=atelier.V{z:1.0}
+    let s=sample(m,atelier.V{},n,0.01)
+    let l=Lighting{eye:n,key:n,radiance:atelier.V{},fill:atelier.V{},
+        reflected:atelier.V{x:1.0},through:atelier.V{y:1.0}}
+    let center=shade(m,s,l)
+    assert (center.x-0.04).abs()<1e-6 && (center.y-0.96).abs()<1e-6
+    l.eye=atelier.V{x:1.0}
+    assert shade(m,s,l).x>0.98
+    assert refract(l.eye,n,1.5) is .None
+}
+
+test "all metal rejects diffuse fill" {
+    let m=standard().material()?
+    m.metallic=1.0
+    let n=atelier.V{z:1.0}
+    let s=sample(m,atelier.V{},n,0.01)
+    let l=Lighting{eye:n,key:n,radiance:atelier.V{},fill:atelier.v(1.0,1.0,1.0),reflected:atelier.V{}}
+    assert shade(m,s,l).length()==0.0
+}
