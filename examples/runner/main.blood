@@ -1,0 +1,157 @@
+namespace runner
+pub fn main() {}
+
+// Sixteen rounded shells, each with two poles and seven ten-point rings.
+// Keep the static buffers across frames. Only transforms and controls change.
+@export("runner_sizes")
+pub fn sizes(mut out:[u32]) -> i32 {
+    if out.len()!=5 { return 0 }
+    out[0]=1152
+    out[1]=6720
+    out[2]=2304
+    out[3]=97
+    out[4]=31
+    1
+}
+
+@derive(Copy)
+priv struct Part { center:atelier.V, radius:atelier.V, color:atelier.V }
+
+priv fn part(k:u64) -> Part {
+    let deep=atelier.v(0.035,0.12,0.23)
+    let sun=atelier.v(1.0,0.44,0.058)
+    let white=atelier.v(0.91,0.96,0.94)
+    let reef=atelier.v(0.02,0.67,0.65)
+    if k==0 { return Part{center:atelier.v(0.0,0.94,0.0),radius:atelier.v(0.175,0.145,0.125),color:deep} }
+    if k==1 { return Part{center:atelier.v(0.0,1.23,0.0),radius:atelier.v(0.215,0.313,0.14),color:reef} }
+    if k==2 { return Part{center:atelier.v(0.0,1.64,0.0),radius:atelier.v(0.145,0.17,0.147),color:white} }
+    if k==3 { return Part{center:atelier.v(0.0,1.66,0.074),radius:atelier.v(0.151,0.069,0.11),color:deep} }
+    let side:f64=if k<10 { -1.0 } else { 1.0 }
+    let limb=(k-4)%6
+    if limb==0 { return Part{center:atelier.v(side*0.101,0.716,0.0),radius:atelier.v(0.094,0.263,0.108),color:deep} }
+    if limb==1 { return Part{center:atelier.v(side*0.101,0.319,0.0),radius:atelier.v(0.071,0.227,0.082),color:reef} }
+    if limb==2 { return Part{center:atelier.v(side*0.101,0.079,0.058),radius:atelier.v(0.085,0.075,0.155),color:sun} }
+    if limb==3 { return Part{center:atelier.v(side*0.236,1.24,0.0),radius:atelier.v(0.079,0.197,0.079),color:white} }
+    if limb==4 { return Part{center:atelier.v(side*0.25,0.96,0.0),radius:atelier.v(0.062,0.168,0.065),color:deep} }
+    Part{center:atelier.v(side*0.25,0.79,0.02),radius:atelier.v(0.062,0.085,0.074),color:sun}
+}
+
+priv fn tri(mut indices:[u32],at:u64,x:u64,y:u64,z:u64) {
+    indices[at]=x.to_u32()
+    indices[at+1]=y.to_u32()
+    indices[at+2]=z.to_u32()
+}
+
+@export("runner_mesh")
+pub fn mesh(mut vertices:[atelier.SkinVertex],mut indices:[u32],mut shapes:[f32]) -> i32 {
+    if vertices.len()!=1152 || indices.len()!=6720 || shapes.len()!=9216 { return 0 }
+    for k in 0..16 {
+        let p=part(k)
+        let base=k*72
+        for i in 0..72 {
+            let row=if i==0 { 0u64 } else if i==71 { 8u64 } else { (i-1)/10+1 }
+            let u=if i==0 { 0.0 } else { ((i-1)%10).to_f64()*0.1 }
+            let v=row.to_f64()/8.0
+            let theta=6.283185307179586*u
+            let phi=(v-0.5)*3.141592653589793
+            let dx=theta.cos()*phi.cos()
+            let dz=theta.sin()*phi.cos()
+            let dy=phi.sin()
+            let radius=p.radius
+            let normal=atelier.v(dx/radius.x,dy/radius.y,dz/radius.z)
+            normal=normal.scale(1.0/normal.length())
+            let point=p.center.add(atelier.v(dx*radius.x,dy*radius.y,dz*radius.z))
+            let j=(k*6+1+row/3).to_u8()
+            let end=if k==0 && row==0 { 0u8 } else { j+3 }
+            vertices[base+i]=atelier.SkinVertex{
+                x:point.x.to_f32(),y:point.y.to_f32(),z:point.z.to_f32(),
+                j0:j,j1:j+1,j2:j+2,j3:end,
+                nx:normal.x.to_f32(),ny:normal.y.to_f32(),nz:normal.z.to_f32(),
+                first:((base+i)*2).to_u32(),count:2,
+                red:p.color.x.to_f32(),green:p.color.y.to_f32(),blue:p.color.z.to_f32(),
+                u:u.to_f32(),v:v.to_f32(),w0:32768,w1:16384,w2:12288,w3:4095}
+            let pos=(base+i)*8
+            shapes[pos]=(dx*0.012).to_f32()
+            shapes[pos+1]=0.0
+            shapes[pos+2]=(dz*0.012).to_f32()
+            shapes[pos+3]=(2*k).to_f32()
+            shapes[pos+4]=0.0
+            shapes[pos+5]=(dy*0.005).to_f32()
+            shapes[pos+6]=(v*0.004).to_f32()
+            shapes[pos+7]=((2*k+1)%31).to_f32()
+        }
+        for j in 0..10 {
+            let next=(j+1)%10
+            let start=k*420+j*42
+            tri(mut indices,start,base,base+1+j,base+1+next)
+            for band in 0..6 {
+                let a=base+1+band*10+j
+                let b=base+1+band*10+next
+                tri(mut indices,start+3+band*6,a,a+10,b)
+                tri(mut indices,start+6+band*6,b,a+10,b+10)
+            }
+            tri(mut indices,start+39,base+71,base+61+next,base+61+j)
+        }
+    }
+    1
+}
+
+priv fn rotate(pose:atelier.Pose,pivot:atelier.V,turn:atelier.V) -> atelier.Pose {
+    pose.child(pivot,turn).child(pivot.scale(-1.0),atelier.V{})
+}
+
+@export("runner_frame")
+pub fn frame(phase:f64,mut controls:[f32],mut palette:[f32],mut camera:[f32]) -> i32 {
+    if !(phase>=0.0 && phase<=1.0) || controls.len()!=31 || palette.len()!=1552 || camera.len()!=16 { return 0 }
+    let cycle=phase*6.283185307179586
+    let wave=cycle.sin()
+    let base=atelier.identity().child(atelier.V{y:0.035*wave*wave},atelier.V{})
+    if !base.palette(atelier.identity(),mut palette,0) { return 0 }
+    let chest=rotate(base,atelier.V{y:0.95},atelier.v(9.0,9.0*wave,0.0))
+    let head=rotate(chest,atelier.V{y:1.48},atelier.v(-8.0,-13.0*wave,0.0))
+    let limb=base
+    for k in 0..16 {
+        if k==0 { limb=base }
+        else if k==1 { limb=chest }
+        else if k<=3 { limb=head }
+        else {
+            let side:f64=if k<10 { -1.0 } else { 1.0 }
+            let swing=side*wave
+            let bend=side*cycle.cos()
+            let joint=(k-4)%6
+            if joint==0 { limb=rotate(base,atelier.V{y:0.92},atelier.V{x: -18.0+38.0*swing}) }
+            if joint==1 { limb=rotate(limb,atelier.V{y:0.51},atelier.V{x:39.0+36.0*bend}) }
+            if joint==2 { limb=rotate(limb,atelier.V{y:0.115},atelier.V{x: -16.0-17.0*bend}) }
+            if joint==3 { limb=rotate(chest,atelier.V{y:1.39},atelier.V{x:18.0-39.0*swing}) }
+            if joint==4 { limb=rotate(limb,atelier.V{y:1.09},atelier.V{x: -65.0+10.0*swing}) }
+        }
+        for band in 0..6 {
+            let twist=(band.to_f64()-2.5)*wave*1.35
+            let bone=rotate(limb,part(k).center,atelier.V{y:twist})
+            if !bone.palette(atelier.identity(),mut palette,1+k*6+band) { return 0 }
+        }
+    }
+    for i in 0..31 {
+        controls[i]=(0.5+0.5*(cycle+i.to_f64()*0.71).sin()).to_f32()
+    }
+    if !atelier.camera_clip(atelier.v(3.15,1.36,2.35),atelier.v(0.0,0.95,0.08),
+            atelier.V{y:1.0},32.0,4.0/3.0,0.032,420.0,mut camera) { return 0 }
+    1
+}
+
+@export("runner_evaluate")
+pub fn evaluate(vertices:[atelier.SkinVertex],shapes:[f32],controls:[f32],palette:[f32],
+                camera:[f32],mut samples:[f32]) -> i32 {
+    if atelier.evaluate_skin(vertices,shapes,controls,palette,camera,mut samples) { 1 } else { 0 }
+}
+
+test "a short output slice is rejected before writing dimensions" {
+    let dims=Vec.filled<u32>(4,99)
+    assert sizes(mut dims)==0 && dims[0]==99
+    dims.push(99)
+    assert sizes(mut dims)==1 && dims[3]==97 && dims[4]==31
+    let palette=Vec.filled<f32>(1552,0.0)
+    let controls=Vec.filled<f32>(31,0.0)
+    let camera=Vec.filled<f32>(15,0.0)
+    assert frame(0.25,mut controls,mut palette,mut camera)==0
+}

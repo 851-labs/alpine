@@ -1,0 +1,21 @@
+namespace atelier
+
+test "shape offsets act before skinning and translation never moves a normal" {
+    let points=[SkinVertex{x:0.25,ny:0.0,nx:1.0,count:1,j0:96}]
+    let palette=Vec.filled<f32>(97*16,0.0)
+    let arm=identity().child(v(1.0,0.0,0.0),V{z:90.0})
+    assert arm.palette(identity(),mut palette,96)
+    let camera=Vec.filled<f32>(16,0.0)
+    assert identity().palette(identity(),mut camera,0)
+    let out=Vec.filled<f32>(12,0.0)
+    assert evaluate_skin(points,[0.5,0.0,0.0,0.0],[0.5],palette,camera,mut out)==false
+    assert identity().palette(identity(),mut palette,0)
+    assert evaluate_skin(points,[0.5,0.0,0.0,0.0],[0.5],palette,camera,mut out)
+    assert (out[0]-1.0).abs()<1e-6 && (out[1]-0.5).abs()<1e-6
+    assert out[4].abs()<1e-6 && (out[5]-1.0).abs()<1e-6 && out[7]==0.0
+    assert out[8]==out[0] && out[9]==out[1] && out[11]==1.0
+    assert !evaluate_skin(points,[0.0,0.0,0.0,0.5],[0.0],palette,camera,mut out)
+    assert !evaluate_skin(points,[],[0.0],palette,camera,mut out)
+    points[0].j0=97
+    assert !evaluate_skin(points,[0.0,0.0,0.0,0.0],[0.0],palette,camera,mut out)
+}

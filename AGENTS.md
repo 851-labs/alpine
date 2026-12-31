@@ -62,6 +62,7 @@ for native dependencies. Pick the checks that cover your change.
 | [Leg posing and garment motion](docs/stride.md) | `make stride-test` for leg and ribbon helpers, `make stride` for the full motion check, `make stride-capture` for the comparison clip |
 | Skinning, seams or motion | `make piper` and `make piper-section` |
 | [Metal frame data](docs/metal.md) | `make pennant-test pennant` for CPU checks, then `make pennant-metal` on an isolated Mac for GPU readback |
+| [Packed character skinning](docs/runner.md) | `make runner-test runner` for CPU conformance or `make runner-cycle` for all 24 frames |
 | [Fixed steps, history or input correction](docs/simulation.md) | `make sim-test` during edits, then `make parity` against native Orbit |
 | [Multiplayer](docs/multiplayer.md), transport or game views | `make multiplayer-test` for room and wire tests, `make multiplayer` for the separate-process demo |
 | [Prediction and interpolation](docs/prediction.md) | `make multiplayer-test` for deterministic replay, `make multiplayer-latency` for timed clients, `make multiplayer-capture` for a replay and `make auction` for a second game |

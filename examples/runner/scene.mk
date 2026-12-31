@@ -1,0 +1,20 @@
+runner_dir := $(OUT)/runner
+runner_lib := $(runner_dir)/runner
+runner_src := examples/runner blood/atelier
+$(runner_lib).a $(runner_lib).h &: $(foreach pkg,$(runner_src),$(wildcard $(pkg)/*.blood) $(pkg)) tools/blood.sh
+	bash tools/blood.sh examples/runner $(runner_dir) runner standalone blood/atelier
+
+.PHONY: runner-build runner-test
+runner-build: $(runner_lib).a $(runner_lib).h
+runner-test:
+	bash tools/blood.sh examples/runner $(runner_dir) runner test blood/atelier
+
+.PHONY: runner
+$(runner_dir)/check: tests/runner.cpp tests/runner_reference.hpp tests/runner_pixels.hpp $(runner_lib).a $(runner_lib).h
+	$(compile) -I$(runner_dir) $< $(runner_lib).a -o $@
+runner: $(runner_dir)/check
+	$(runner_dir)/check $(runner_dir)
+
+.PHONY: runner-cycle
+runner-cycle: $(runner_dir)/check
+	$(runner_dir)/check $(runner_dir) --cycle

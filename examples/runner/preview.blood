@@ -1,0 +1,89 @@
+namespace runner
+
+// CPU test view of the same fully visible mesh and clip coordinates used
+// for the device test. Reject out-of-frustum inputs rather than hiding them.
+@derive(Copy)
+priv struct PixelVertex { p:atelier.V, inv:f64, light:atelier.V }
+
+priv fn byte(c:f64) -> u8 {
+    (std.num.clamp(c,0.0,1.0).sqrt()*255.0+0.5).to_u8()
+}
+
+priv fn edge(a:atelier.V,b:atelier.V,x:f64,y:f64) -> f64 {
+    (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x)
+}
+
+priv fn triangle(a:PixelVertex,b:PixelVertex,c:PixelVertex,mut rgba:[u8],mut depth:[f32]) {
+    let area=edge(a.p,b.p,c.p.x,c.p.y)
+    if area.abs()<1e-10 { return }
+    let x0=std.num.min(a.p.x,std.num.min(b.p.x,c.p.x)).to_u64()
+    let y0=std.num.min(a.p.y,std.num.min(b.p.y,c.p.y)).to_u64()
+    let x1=std.num.min(640.0,1.0+std.num.max(a.p.x,std.num.max(b.p.x,c.p.x))).to_u64()
+    let y1=std.num.min(480.0,1.0+std.num.max(a.p.y,std.num.max(b.p.y,c.p.y))).to_u64()
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let u=edge(b.p,c.p,x.to_f64()+0.5,y.to_f64()+0.5)/area
+            let v=edge(c.p,a.p,x.to_f64()+0.5,y.to_f64()+0.5)/area
+            let w=1.0-u-v
+            if u < -1e-9 || v < -1e-9 || w < -1e-9 { continue }
+            let z=(u*a.p.z+v*b.p.z+w*c.p.z).to_f32()
+            let pixel=y*640+x
+            if z>depth[pixel] { continue }
+            depth[pixel]=z
+            let rgb=a.light.scale(u).add(b.light.scale(v)).add(c.light.scale(w))
+            rgb=rgb.scale(1.0/(u*a.inv+v*b.inv+w*c.inv))
+            rgba[4*pixel]=byte(rgb.x)
+            rgba[4*pixel+1]=byte(rgb.y)
+            rgba[4*pixel+2]=byte(rgb.z)
+            rgba[4*pixel+3]=255
+        }
+    }
+}
+
+@export("runner_preview")
+pub fn preview(vertices:[atelier.SkinVertex],indices:[u32],samples:[f32],mut rgba:[u8],mut depth:[f32]) -> i32 {
+    if vertices.len()!=1152 || indices.len()!=6720 || samples.len()!=13824 ||
+       rgba.len()!=1228800 || depth.len()!=307200 { return 0 }
+    let points=Vec.with_capacity<PixelVertex>(vertices.len())
+    for i in 0..vertices.len() {
+        let a=vertices[i]
+        let j=i*12
+        let n=atelier.v(samples[j+4].to_f64(),samples[j+5].to_f64(),samples[j+6].to_f64())
+        let w=samples[j+11].to_f64()
+        if !(w>1e-8 && w<1e8 && n.dot(n)>0.9 && n.dot(n)<1.1) { return 0 }
+        let inv=1.0/w
+        let x=samples[j+8].to_f64()*inv
+        let y=samples[j+9].to_f64()*inv
+        let z=samples[j+10].to_f64()*inv
+        if !(x.abs()<=1.0 && y.abs()<=1.0 && z>=0.0 && z<=1.0) { return 0 }
+        let p=atelier.v((1.0+x)*320.0,(1.0-y)*240.0,z)
+        let tint=atelier.v(a.red.to_f64(),a.green.to_f64(),a.blue.to_f64())
+        if !(tint.dot(tint)<=3.0) { return 0 }
+        let direct=std.num.max(0.0,n.dot(atelier.v(0.24,0.8,0.55)))
+        let rim=std.num.max(0.0,n.dot(atelier.v(-0.95,0.2,0.22)))
+        let light=tint.scale(0.28+direct*0.8).add(atelier.v(0.05,0.3,0.47).scale(rim*rim))
+        points.push(PixelVertex{p,inv,light:light.scale(inv)})
+    }
+    for y in 0..480 {
+        for x in 0..640 {
+            let i=y*640+x
+            let t=y.to_f64()/480.0
+            let dx=(x.to_f64()-318.0)/130.0
+            let dy=(y.to_f64()-438.0)/13.0
+            let shade=1.0-0.64*std.num.max(0.0,1.0-dx*dx-dy*dy)
+            rgba[4*i]=((12.0+22.0*t)*shade).to_u8()
+            rgba[4*i+1]=((26.0+34.0*t)*shade).to_u8()
+            rgba[4*i+2]=((48.0+26.0*t)*shade).to_u8()
+            rgba[4*i+3]=0
+            depth[i]=1.0
+        }
+    }
+    for i in 0..2240 {
+        let a=indices[i*3].to_u64()
+        let b=indices[i*3+1].to_u64()
+        let c=indices[i*3+2].to_u64()
+        if a>=points.len() || b>=points.len() || c>=points.len() { return 0 }
+        triangle(points[a],points[b],points[c],mut rgba,mut depth)
+    }
+    1
+}

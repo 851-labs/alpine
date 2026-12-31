@@ -1,0 +1,72 @@
+namespace atelier
+
+// Interleaved, 64 bytes. Scalar members keep the same offsets for C,
+// Blood and packed_float3 in a Metal device buffer.
+@repr(C) @derive(Copy)
+pub struct SkinVertex {
+    x:f32=0.0, y:f32=0.0, z:f32=0.0
+    j0:u8=0, j1:u8=0, j2:u8=0, j3:u8=0
+    nx:f32=0.0, ny:f32=1.0, nz:f32=0.0
+    first:u32=0
+    red:f32=1.0, green:f32=1.0, blue:f32=1.0
+    count:u32=0
+    u:f32=0.0, v:f32=0.0
+    w0:u16=65535, w1:u16=0, w2:u16=0, w3:u16=0
+}
+
+priv fn component(matrix:[f32],at:u64,p:V,w:f64) -> f64 {
+    matrix[at].to_f64()*p.x+matrix[at+4].to_f64()*p.y+
+        matrix[at+8].to_f64()*p.z+matrix[at+12].to_f64()*w
+}
+
+priv fn transform(matrix:[f32],at:u64,p:V,w:f64) -> V {
+    v(component(matrix,at,p,w),component(matrix,at+1,p,w),component(matrix,at+2,p,w))
+}
+
+// Compare CPU evaluation against a GPU buffer in vertex order. Only rigid
+// joint transforms are supported. Records hold world, normal and clip float4s.
+// Invalid input may leave a partial output which the caller must discard.
+pub fn evaluate_skin(vertices:[SkinVertex],shapes:[f32],controls:[f32],palette:[f32],
+                     camera:[f32],mut samples:[f32]) -> bool {
+    let bones=palette.len()/16
+    if bones==0 || bones>256 || palette.len()%16!=0 || camera.len()!=16 ||
+       shapes.len()%4!=0 || vertices.is_empty() || samples.len()!=vertices.len()*12 { return false }
+    for i in 0..vertices.len() {
+        let a=vertices[i]
+        let point=v(a.x.to_f64(),a.y.to_f64(),a.z.to_f64())
+        let normal=v(a.nx.to_f64(),a.ny.to_f64(),a.nz.to_f64())
+        let begin=a.first.to_u64()
+        let end=begin+a.count.to_u64()
+        if end>shapes.len()/4 { return false }
+        for j in begin..end {
+            let at=4*j
+            let id=shapes[at+3].to_f64()
+            if !(id>=0.0 && id<controls.len().to_f64()) || id.to_u64().to_f64()!=id { return false }
+            let offset=v(shapes[at].to_f64(),shapes[at+1].to_f64(),shapes[at+2].to_f64())
+            point=point.add(offset.scale(controls[id.to_u64()].to_f64()))
+        }
+        let position=V{}
+        let direction=V{}
+        let sum=0u64
+        for j in 0..4 {
+            let index=if j==0 { a.j0 } else if j==1 { a.j1 } else if j==2 { a.j2 } else { a.j3 }
+            let weight=if j==0 { a.w0 } else if j==1 { a.w1 } else if j==2 { a.w2 } else { a.w3 }
+            if index.to_u64()>=bones { return false }
+            let m=index.to_u64()*16
+            if palette[m+3]!=0.0 || palette[m+7]!=0.0 || palette[m+11]!=0.0 || palette[m+15]!=1.0 { return false }
+            sum=sum+weight.to_u64()
+            let factor=weight.to_f64()/65535.0
+            position=position.add(transform(palette,m,point,1.0).scale(factor))
+            direction=direction.add(transform(palette,m,normal,0.0).scale(factor))
+        }
+        let length=direction.length()
+        if sum!=65535 || !(length>1e-12 && length<1e30) { return false }
+        column(mut samples,12*i,position,1.0)
+        column(mut samples,12*i+4,direction.scale(1.0/length),0.0)
+        column(mut samples,12*i+8,transform(camera,0,position,1.0),component(camera,3,position,1.0))
+    }
+    for i in 0..samples.len() {
+        if !(samples[i].abs()<1e30) { return false }
+    }
+    true
+}
