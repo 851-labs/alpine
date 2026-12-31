@@ -64,7 +64,12 @@ with visibility in [0,1]. Both local terms must share that visibility.
   between camera and shadow queries. Bias the start along the geometric
   normal only enough to clear reconstruction error. Keep the bias below
   nearby wall thickness. The test includes a 0.1 mm blocker and a wall
-  beyond the emitter.
+  beyond the emitter. Use `surface.path(origin, delta)` to retain the
+  original displacement for the slab calculation. A box that starts
+  at a lamp exactly 1.9 m away leaves it visible. A lamp just inside
+  that box is blocked. No distance tolerance is subtracted from the
+  segment. Existing `Path` literals with only `origin` and `inverse`
+  retain the older reciprocal arithmetic and its rounding limits.
 
 ## Read the measurements
 

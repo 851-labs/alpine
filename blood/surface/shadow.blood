@@ -4,14 +4,14 @@ namespace surface
 pub struct Block { low:atelier.V, high:atelier.V }
 
 @derive(Copy)
-pub struct Path { origin:atelier.V, inverse:atelier.V }
+pub struct Path { origin:atelier.V, inverse:atelier.V, delta:atelier.V=atelier.V{} }
 
 priv fn reciprocal(d:f64) -> f64 { if d==0.0 { 0.0 } else { 1.0/d } }
 
 // A unit direction measures metres. A displacement from receiver to
 // emitter places the emitter at t=1, regardless of segment length.
 pub fn path(origin:atelier.V,delta:atelier.V) -> Path {
-    Path{origin,inverse:atelier.v(reciprocal(delta.x),reciprocal(delta.y),reciprocal(delta.z))}
+    Path{origin,delta,inverse:atelier.v(reciprocal(delta.x),reciprocal(delta.y),reciprocal(delta.z))}
 }
 
 @derive(Copy)
@@ -20,13 +20,17 @@ pub struct Crossing { hit:bool=false, t:f64=0.0, normal:atelier.V=atelier.V{} }
 @derive(Copy)
 priv struct Interval { near:f64, far:f64 }
 
-priv fn clip(p:f64,inv:f64,lo:f64,hi:f64) -> Interval {
+priv fn clip(p:f64,inv:f64,delta:f64,lo:f64,hi:f64) -> Interval {
     if inv==0.0 {
         if p<=lo || p>=hi { return Interval{near:1.0,far:0.0} }
         return Interval{near:-1e30,far:1e30}
     }
-    if inv>0.0 { return Interval{near:(lo-p)*inv,far:(hi-p)*inv} }
-    Interval{near:(hi-p)*inv,far:(lo-p)*inv}
+    // An exact endpoint must stay at t=1 even if delta*(1/delta)
+    // rounds down. Retain the inverse path for older two-field literals.
+    let a=if delta!=0.0 { (lo-p)/delta } else { (lo-p)*inv }
+    let b=if delta!=0.0 { (hi-p)/delta } else { (hi-p)*inv }
+    if inv>0.0 { return Interval{near:a,far:b} }
+    Interval{near:b,far:a}
 }
 
 priv fn sign(inv:f64) -> f64 { if inv>0.0 { -1.0 } else { 1.0 } }
@@ -36,15 +40,15 @@ priv fn sign(inv:f64) -> f64 { if inv>0.0 { -1.0 } else { 1.0 } }
 pub fn crossing(ray:Path,b:Block,limit:f64) -> Crossing {
     let p=ray.origin
     let d=ray.inverse
-    let x=clip(p.x,d.x,b.low.x,b.high.x)
+    let x=clip(p.x,d.x,ray.delta.x,b.low.x,b.high.x)
     let enter=std.num.max(x.near,0.0)
     let leave=std.num.min(x.far,limit)
     if enter>=leave { return Crossing{} }
-    let z=clip(p.z,d.z,b.low.z,b.high.z)
+    let z=clip(p.z,d.z,ray.delta.z,b.low.z,b.high.z)
     enter=std.num.max(enter,z.near)
     leave=std.num.min(leave,z.far)
     if enter>=leave { return Crossing{} }
-    let y=clip(p.y,d.y,b.low.y,b.high.y)
+    let y=clip(p.y,d.y,ray.delta.y,b.low.y,b.high.y)
     enter=std.num.max(enter,y.near)
     leave=std.num.min(leave,y.far)
     if enter>=leave { return Crossing{} }

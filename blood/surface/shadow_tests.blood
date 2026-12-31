@@ -29,3 +29,27 @@ test "a wall extinguishes diffuse and specular together and a distant box has no
     let blocked=shadowed_lamp(m,s,p,n,n,light,[far,wall],0.00001)
     assert blocked.diffuse.length()==0.0 && blocked.specular.length()==0.0
 }
+
+test "a lamp on the near face is visible even when reciprocal multiplication rounds down" {
+    let start=atelier.V{}
+    let light=atelier.V{x:1.9}
+    let wall=Block{low:atelier.v(1.9,-1.0,-1.0),high:atelier.v(2.2,1.0,1.0)}
+    assert visible(start,light,[wall])
+    assert visible(light,start,[wall])
+    let ray=path(start,light)
+    assert !crossing(ray,wall,1.0).hit
+    let entry=crossing(ray,wall,1.001)
+    assert entry.hit && entry.t==1.0 && entry.normal.x== -1.0
+    let within=atelier.V{x:1.900000000000001}
+    assert !visible(start,within,[wall]) && !visible(within,start,[wall])
+    let opposite=Block{low:atelier.v(-1.0,-2.2,-1.0),high:atelier.v(1.0,-1.9,1.0)}
+    assert visible(start,atelier.V{y:-1.9},[opposite])
+    assert !visible(start,atelier.V{y:-1.900000000000001},[opposite])
+}
+
+test "existing origin and inverse literals still measure a camera hit" {
+    let camera=Path{origin:atelier.V{},inverse:atelier.V{z:0.5}}
+    let box=Block{low:atelier.v(-1.0,-1.0,3.0),high:atelier.v(1.0,1.0,4.0)}
+    let hit=crossing(camera,box,2.0)
+    assert hit.hit && hit.t==1.5 && hit.normal.z== -1.0
+}
