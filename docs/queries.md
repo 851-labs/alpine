@@ -19,7 +19,9 @@ inputs, 4,002 comparisons with the native axis-aligned API, and four readers
 sharing 300 boxes. It compares all 19,200 queries with serial results and
 verifies that the world bytes did not change. Four readers with different
 masks also check 16,320 casts, overlaps and support queries against 170
-rotated boxes. The rate printed for the original 300-box trial is specific
+rotated boxes. Another 5,400 queries vary yaw and position for sliding,
+separating, entering and overlapping starts and for grazing cylinders.
+The rate printed for the original 300-box trial is specific
 to a sparse grid with half hits and half misses. There is no timing threshold.
 
 ## First cast
@@ -121,6 +123,16 @@ The seven query values are center, displacement and nonnegative margin.
 The output follows the same six-value layout as `sweep`. A zero margin casts
 a point. Starting inside blocks at zero. Touching a face and moving parallel
 or away is free. An isolated tangent has no interval inside the solid.
+
+The cast accounts for double-precision rounding when it projects a flush
+start and a parallel path into box space. For example, with a box centered
+at X = 10, half width 1 and margin 0.11, starting at X = 11.11 and moving
+along Z must allow sliding. Direct subtraction can put the start just inside.
+The same allowance applies to cylinder and support footprint distances.
+It scales with the coordinates along the tested axis. Keep contact details
+well above the precision of the scene coordinates. The native regression
+still catches an overlap of 1e-10 at offsets through 100. Supply any larger
+gameplay clearance in the query itself.
 
 For a horizontal floor pass scalar heights and vertical displacement to
 `alpine_collision_floor(height, delta, radius, level, skin)`. Use the

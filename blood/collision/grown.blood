@@ -29,6 +29,27 @@ priv fn square_cast(p:V,d:V,h:V) -> Contact {
     Contact{hit:true,fraction:t,normal:n}
 }
 
+// The subtraction and dot product can round an exact contact into an
+// overlap. Scale the allowance by the operands along this axis, so a
+// distant coordinate perpendicular to the face cannot widen the band.
+priv fn projected_size(a:V,axis:V) -> f64 {
+    (a.x*axis.x).abs()+(a.y*axis.y).abs()+(a.z*axis.z).abs()
+}
+
+priv fn contact_error(point:V,center:V,axis:V,h:f64) -> f64 {
+    4.440892098500626e-16*(projected_size(point,axis)+projected_size(center,axis)+h)
+}
+
+priv fn flush(p:f64,h:f64,error:f64) -> f64 {
+    if p.abs()>h*0.5 && (p.abs()-h).abs()<=error { return direction(p)*h }
+    p
+}
+
+priv fn motion(d:f64,delta:V,axis:V) -> f64 {
+    if d.abs()<=4.440892098500626e-16*projected_size(delta,axis) { return 0.0 }
+    d
+}
+
 // Same immutable box world as sweep. Each layer word belongs to one row.
 // The margin expands each local half extent independently, preserving
 // square corners. Zero margin is a point cast.
@@ -60,7 +81,13 @@ pub fn grown_box(world:[f64],layers:[u32],mask:u32,query:[f64],mut result:[f64])
         let x=read(world,row+13)
         let y=read(world,row+16)
         let z=read(world,row+19)
-        let c=square_cast(project(difference(start,center),x,y,z),project(delta,x,y,z),h)
+        let p=project(difference(start,center),x,y,z)
+        let d=project(delta,x,y,z)
+        let origin=vec(flush(p.x,h.x,contact_error(start,center,x,h.x)),
+                       flush(p.y,h.y,contact_error(start,center,y,h.y)),
+                       flush(p.z,h.z,contact_error(start,center,z,h.z)))
+        let path=vec(motion(d.x,delta,x),motion(d.y,delta,y),motion(d.z,delta,z))
+        let c=square_cast(origin,path,h)
         if c.hit && (!best.hit || c.fraction<best.fraction) {
             best=c
             best.normal=unproject(c.normal,x,y,z)
@@ -113,6 +140,14 @@ priv fn footprint(world:[f64],layers:[u32],mask:u32,q:[f64],support:bool,mut res
         let x=std.num.max(0.0,local.x.abs()-world[row+10])
         let z=std.num.max(0.0,local.z.abs()-world[row+12])
         if x*x+z*z>=radius*radius { continue }
+        if x>0.0 || z>0.0 {
+            // Only a positive gap contributes to the corner distance.
+            let point=vec(q[0],0.0,q[2])
+            let center=read(world,row+7)
+            let dx=if x>0.0 { x+contact_error(point,center,read(world,row+13),world[row+10]+radius) } else { 0.0 }
+            let dz=if z>0.0 { z+contact_error(point,center,read(world,row+19),world[row+12]+radius) } else { 0.0 }
+            if dx*dx+dz*dz>=radius*radius { continue }
+        }
         result[0]=world[row+6]
         result[1]=top
         if !support { return 1 }

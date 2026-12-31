@@ -117,6 +117,48 @@ void analytic() {
           {6,1./3, -1,0,0, 0});
 }
 
+// Construct contact in world space, then vary the origin and the yaw.
+// A slight intentional overlap must still block a separating cast.
+void translated_contacts() {
+    const uint32_t layers[] = {1};
+    for (double offset : {0., 1., 10., 30., 100.}) {
+        for (int degrees = 0; degrees < 90; ++degrees) {
+            const double angle = degrees * (std::acos(-1.) / 180.);
+            const double c = std::cos(angle), s = std::sin(angle);
+            const World w = build({Box{7, offset,0,-offset, 1,1,1, c,0,-s, 0,1,0, s,0,c}});
+            for (double margin : {0., .11}) {
+                const double x = offset + (1 + margin) * c;
+                const double z = -offset - (1 + margin) * s;
+                auto verify = [&](bool ok, const char* what) {
+                    if (!ok) {
+                        std::fprintf(stderr, "offset=%g yaw=%d margin=%g ", offset, degrees, margin);
+                        require(false, what);
+                    }
+                };
+                Contact hit{};
+                auto cast = [&](double dx, double dz, double inset) {
+                    const double q[] = {x-inset*c,0,z+inset*s, dx,0,dz, margin};
+                    return alpine_collision_grown_box(w.data(),w.size(),layers,1,1,q,7,hit.data(),6);
+                };
+                verify(cast(s,c,0)==0, "flush parallel");
+                verify(cast(c,-s,0)==0, "flush separating");
+                verify(cast(-c,s,0)==1 && hit[1]==0 && hit[5]==0, "flush inward");
+                verify(cast(c,-s,1e-10)==1 && hit[1]==0 && hit[5]>0, "embedded separating");
+                if (margin == 0) continue;
+                for (double inset : {0., 1e-10}) {
+                    const double q[] = {x-inset*c,0,z+inset*s,margin,1};
+                    const int expected = inset > 0;
+                    verify(alpine_collision_cylinder(w.data(),w.size(),layers,1,1,q,5,hit.data(),2)==expected,
+                           "cylinder wall");
+                    verify(alpine_collision_support(w.data(),w.size(),layers,1,1,q,5,hit.data(),2)==expected,
+                           "support edge");
+                }
+            }
+        }
+    }
+    std::puts("collision_contacts offsets=5 angles=90 queries=5400");
+}
+
 void masked_queries() {
     const World world = build({box(23), box(42, 0, 1, 0)});
     const uint32_t layers[] = {1, 0x80000000u};
@@ -362,6 +404,7 @@ int main() {
     analytic();
     invalid_inputs();
     masked_queries();
+    translated_contacts();
     shared_layers();
     static_fixtures();
     parity();
