@@ -256,3 +256,69 @@ depth output and an invalid final index must leave all outputs untouched.
 
 This is a CPU reference for two passes. It runs independently of the
 three-slot stream and does not exercise Metal shadow rendering.
+
+## Stream two passes
+
+Use `make runner-test runner-ground` to exercise the same 240 light frames
+through the [stream](../platform/metal/stream.hpp). Each of 80 batches
+submits three tickets before reading any of them. The test overwrites
+dynamic inputs after submission. The CPU backend defers rendering until
+readback. It uses Blood for the mesh and an independent C++ implementation
+for the packed light, checked against the direct Blood image. Inspect
+`build/runner/ground/ground-{0,60,120,180}.ppm`.
+
+### Host inputs
+
+Use `open_ground_stream` with the packed and receiver shader paths, a
+validated mesh, width, height and a square shadow size. The fixture uses
+640 × 480 with a 256 × 256 map. Rebuild the C++ host and adapter together.
+The submission and readback structs gained optional fields. The ordinary
+stream leaves these fields empty.
+
+Supply 40 finite floats from [`runner_ground`](../examples/runner/receiver.blood)
+in `Submission.ground`, set `groundFloats` to 40 and provide one float per
+shadow texel in `Readback.shadow` with the corresponding `shadowFloats`.
+The [shader](../platform/metal/ground.metal) accepts the following rows
+of four floats.
+
+| Float offsets | Values |
+| --- | --- |
+| 0–15 | Column-major light clip matrix |
+| 16–19 | World-space camera eye XYZ and horizontal floor Y |
+| 20–23 | Ray XYZ at the top left corner and bias in normalized depth |
+| 24–27 | Ray step right one pixel and receiver depth step right one texel |
+| 28–31 | Ray step down one pixel and receiver depth step down one texel |
+| 32–35 | Shadow RGB in [0,1] and one reserved float |
+| 36–39 | Lit RGB in [0,1] and one reserved float |
+
+Use pixel centers to evaluate the ray. Recompute the depth for each
+comparison tap on the receiving plane. Clamp the test depth to at most 1
+before the less-or-equal comparison. At frame 0, pixel (266, 346) has an
+empty tap past the back plane. Without the clamp the red channel drops
+from 134 to 125. The regression requires full light there.
+
+### Isolated hardware check
+
+**Apple validation pending for these two passes.** Run `make runner-ground-metal`
+or use a matching prebuilt arm64 archive and header.
+
+```sh
+MTL_DEBUG_LAYER=1 bash tools/metal-check.sh build/apple/runner build/metal-ground ground
+```
+
+Require exit 0, no Metal API validation errors and `PASS Metal Runner ground`.
+The native host owns the device, pipelines, textures, encoding, waits
+and readback. Each slot gets its own Depth32Float shadow map. The first
+render pass casts the indexed posed mesh. The second uses a fullscreen
+triangle to shade the floor from the stored depth and then draws the
+character. A separate compute encoder inspects the vertices.
+
+The same independent checks cover the character, light map and fully lit
+and shaded probes. The filter check reconstructs the floor from actual
+device depth to separate rasterization differences from shading errors.
+It requires at least 100 partially shaded pixels per frame and allows at
+most 1% of them to differ by more than three byte values in any channel.
+Sky color is outside the comparison. The Metal path uses a flat clear.
+Only the ground receives the moving shadow. The character uses its
+existing material. This probe does not cover presentation, resizing,
+HDR output, character self-shadowing or GPU performance.

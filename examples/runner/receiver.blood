@@ -1,0 +1,46 @@
+namespace runner
+
+// Ten float4s for a depth-only caster pass and a horizontal receiver.
+// No geometry, color buffer or CPU depth texture is needed for submission.
+@export("runner_ground")
+pub fn ground(phase:f64,mut packet:[f32]) -> i32 {
+    if !(phase>=0.0 && phase<=1.0) || packet.len()!=40 { return 0 }
+    let turn=6.283185307179586*phase
+    let sun=atelier.sun_view(atelier.V{y:0.9},atelier.v(turn.cos(),1.35,turn.sin()),
+                            atelier.V{x:1.0},256,256,3.0/256.0) catch { _ => return 0 }
+    let matrix=Vec.filled<f32>(16,0.0)
+    if !sun.clip(-2.0,2.0,mut matrix) { return 0 }
+    let eye=atelier.v(3.15,1.36,2.35)
+    let look=atelier.v(0.0,0.95,0.08).sub(eye)
+    let forward=look.scale(1.0/look.length())
+    let side=forward.cross(atelier.V{y:1.0})
+    let right=side.scale(1.0/side.length())
+    let angle=16.0f64*0.017453292519943295
+    let slope=angle.sin()/(240.0*angle.cos())
+    let dx=right.scale(slope)
+    let dy=right.cross(forward).scale(-slope)
+    let ray=forward.sub(dx.scale(320.0)).sub(dy.scale(240.0))
+    // Move a tap by one texel on the horizontal plane. Depth falls with
+    // distance toward the source, with four world units per depth unit.
+    let gradient=sun.texel/(4.0*sun.frame.z.y)
+    let data=[eye.x,eye.y,eye.z,-0.08,
+              ray.x,ray.y,ray.z,0.002/4.0,
+              dx.x,dx.y,dx.z,gradient*sun.frame.x.y,
+              dy.x,dy.y,dy.z,gradient*sun.frame.y.y,
+              34.0/255.0,50.0/255.0,66.0/255.0,0.0,
+              134.0/255.0,165.0/255.0,194.0/255.0,0.0]
+    for i in 0..16 { packet[i]=matrix[i] }
+    for i in 0..24 { packet[i+16]=data[i].to_f32() }
+    1
+}
+
+test "light packet rejects a short buffer and has a periodic projection" {
+    let short=Vec.filled<f32>(39,2.0)
+    assert ground(0.0,mut short)==0 && short[0]==2.0
+    let a=Vec.filled<f32>(40,2.0)
+    let b=Vec.filled<f32>(40,2.0)
+    assert ground(1.5,mut a)==0 && a[39]==2.0
+    assert ground(0.0,mut a)==1 && ground(1.0,mut b)==1
+    for i in 0..40 { assert (a[i]-b[i]).abs()<0.000001 }
+    assert a[19]<0.0 && a[23]>0.0 && a[29]<0.0 && a[36]>a[32]
+}

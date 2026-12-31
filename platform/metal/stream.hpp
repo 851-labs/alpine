@@ -2,6 +2,7 @@
 
 #include "packed.hpp"
 #include <memory>
+#include <cmath>
 
 namespace alpine::metal {
 
@@ -12,12 +13,16 @@ struct Submission {
     size_t paletteFloats, cameraFloats, controlFloats;
     const uint32_t *pairs;
     size_t words;
+    const float* ground=nullptr; // optional light matrix and receiver, 10 float4s
+    size_t groundFloats=0;
 };
 
 struct Readback {
     float *samples, *depth;
     uint8_t *rgba;
     size_t sampleFloats, depthFloats, rgbaBytes;
+    float* shadow=nullptr;
+    size_t shadowFloats=0;
 };
 
 // Single encoder thread. The client chooses when to retire each ticket.
@@ -35,6 +40,10 @@ public:
             !in.palette || !in.camera || !in.controls ||
             in.paletteFloats!=16*bones || in.cameraFloats!=16 || in.controlFloats!=controls ||
             (in.words && !in.pairs) || in.words%2 || in.words/2>elements/3) return false;
+        if (in.groundFloats!=(shadowPixels ? 40u : 0u) ||
+            bool(in.ground)!=bool(shadowPixels)) return false;
+        for (size_t i=0;i<in.groundFloats;++i)
+            if (!std::isfinite(in.ground[i])) return false;
         size_t end=0;
         for (size_t i=0;i<in.words;i+=2) {
             const size_t first=in.pairs[i], n=in.pairs[i+1];
@@ -50,20 +59,21 @@ public:
     bool read(unsigned slot, uint64_t ticket, const Readback& out) {
         if (slot>=slots || !ticket || pending[slot]!=ticket ||
             !out.samples || !out.rgba || !out.depth || out.sampleFloats!=12*vertices ||
-            out.depthFloats!=pixels || out.rgbaBytes!=4*pixels) return false;
+            out.depthFloats!=pixels || out.rgbaBytes!=4*pixels ||
+            out.shadowFloats!=shadowPixels || bool(out.shadow)!=bool(shadowPixels)) return false;
         const bool ok=collect(slot,out);
         pending[slot]=0;
         return ok;
     }
 
 protected:
-    Stream(const PackedMesh& m,unsigned width,unsigned height)
+    Stream(const PackedMesh& m,unsigned width,unsigned height,unsigned side=0)
         : vertices(m.count),bones(m.bones),controls(m.controlCount),
-          elements(m.elements),pixels(size_t(width)*height) {}
+          elements(m.elements),pixels(size_t(width)*height),shadowPixels(size_t(side)*side) {}
 private:
     virtual bool encode(unsigned,const Submission&)=0;
     virtual bool collect(unsigned,const Readback&)=0;
-    const size_t vertices,bones,controls,elements,pixels;
+    const size_t vertices,bones,controls,elements,pixels,shadowPixels;
     uint64_t pending[slots]{},last=0;
 };
 
@@ -71,5 +81,11 @@ private:
 // Submit copies the dynamic data and consumes the draw list before returning.
 std::unique_ptr<Stream> open_stream(const char *shader,const PackedMesh& mesh,
                                    unsigned width,unsigned height);
+
+// Append the receiver shader to the packed shader. Both passes use the
+// same draw list, deformation inputs and slot lifetime.
+std::unique_ptr<Stream> open_ground_stream(const char *shader,const char *receiver,
+                                          const PackedMesh& mesh,unsigned width,
+                                          unsigned height,unsigned side);
 
 }

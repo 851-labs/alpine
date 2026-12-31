@@ -262,6 +262,23 @@ struct Frame {
 int main(int argc,char **argv) {
     std::setvbuf(stdout,nullptr,_IOLBF,0);
 #ifdef ALPINE_RUNNER_LIGHT
+    if (argc==3 && std::string(argv[2])=="--ground") {
+        check_readbacks();
+        Frame f;
+        f.pose(0);
+#ifdef ALPINE_METAL_STREAM
+        auto stream=alpine::metal::open_ground_stream("platform/metal/packed.metal",
+                          "platform/metal/ground.metal",f.packet(),640,480,256);
+        require(bool(stream),"open ground stream");
+        check_light(f,argv[1],stream.get());
+        std::puts("PASS Metal Runner ground");
+#else
+        SoftwareQueue stream(f,true);
+        check_light(f,argv[1],&stream);
+        std::puts("PASS CPU Runner ground");
+#endif
+        return 0;
+    }
     if (argc==3 && std::string(argv[2])=="--light") {
         Frame f;
         check_light(f,argv[1]);

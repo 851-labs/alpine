@@ -31,7 +31,7 @@ struct Light {
 };
 } // namespace runner_light_ref
 
-static void check_light(Frame& f,const std::string& dir) {
+static void check_light(Frame& f,const std::string& dir,alpine::metal::Stream* stream=nullptr) {
     using runner_light_ref::Vec;
     using runner_light_ref::Light;
     using runner_ref::pixels::Point;
@@ -64,10 +64,45 @@ static void check_light(Frame& f,const std::string& dir) {
                                     f.indices.size(),mask.data(),map.data(),n,n,false);
     };
 
+    std::array<std::array<float,40>,3> constants{};
+    std::vector<float> actual(f.samples.size());
+    auto submit=[&](int t) {
+        const unsigned slot=t%3;
+        f.pose((t%24)/24.0);
+        std::array<uint32_t,32> pairs{};
+        require(runner_draws(0xffff,pairs.data(),pairs.size())==16 && !blood_last_trap_code(),
+                "shadow draw list");
+        std::array<float,40> packet;
+        packet.fill(poison);
+        require(runner_ground(t/240.0,packet.data(),packet.size())==1,"receiver constants");
+        constants[slot]=packet;
+        const alpine::metal::Submission in{f.palette.data(),f.camera.data(),f.controls.data(),
+            f.palette.size(),f.camera.size(),f.controls.size(),pairs.data(),pairs.size(),
+            packet.data(),packet.size()};
+        if (!t) {
+            auto bad=in;
+            bad.groundFloats--;
+            require(!stream->submit(0,1,bad),"short receiver");
+            bad=in;
+            bad.ground=nullptr;
+            require(!stream->submit(0,1,bad),"missing receiver");
+            packet[31]=poison;
+            require(!stream->submit(0,1,in),"nonfinite depth gradient");
+            packet=constants[slot];
+        }
+        require(stream->submit(slot,t+1,in),"submit ground passes");
+        std::fill(f.palette.begin(),f.palette.end(),poison);
+        std::fill(f.controls.begin(),f.controls.end(),poison);
+        std::fill(f.camera.begin(),f.camera.end(),poison);
+        packet.fill(poison);
+        pairs.fill(UINT32_MAX);
+    };
     double maxMatrix=0,maxProjection=0;
-    std::size_t lit=0,dark=0,body=0,shadowHits=0;
+    std::size_t lit=0,dark=0,body=0,shadowHits=0,mixed=0,badMixed=0;
+    std::vector<uint8_t> filtered;
     int darkFrames=0;
     for (int t=0;t<240;++t) {
+        if (stream && t%3==0) for (int j=t;j<t+3;++j) submit(j);
         const double phase=t/240.0;
         f.pose((t%24)/24.0);
         require(runner_preview(f.vertices.data(),f.vertices.size(),f.indices.data(),f.indices.size(),
@@ -97,6 +132,67 @@ static void check_light(Frame& f,const std::string& dir) {
                              matrix.data(),matrix.size(),shadow.data(),shadow.size(),
                              rgba.data(),rgba.size())==1,"light export");
 
+        if (stream) {
+            require(std::equal(matrix.begin(),matrix.end(),constants[t%3].begin()),"light projection drift");
+#ifndef ALPINE_METAL_STREAM
+            // The delayed CPU backend uses the independent packed-packet
+            // implementation. Compare it directly to the Blood rendering.
+            filtered=rgba;
+#endif
+            std::fill(actual.begin(),actual.end(),poison);
+            std::fill(depth.begin(),depth.end(),poison);
+            std::fill(shadow.begin(),shadow.end(),poison);
+            std::fill(rgba.begin(),rgba.end(),127);
+            const alpine::metal::Readback out{actual.data(),depth.data(),rgba.data(),
+                actual.size(),depth.size(),rgba.size(),shadow.data(),shadow.size()};
+            if (!t) {
+                auto bad=out;
+                bad.shadowFloats--;
+                require(!stream->read(0,1,bad),"accepted short shadow output");
+                bad=out;
+                bad.shadow=nullptr;
+                require(!stream->read(0,1,bad),"accepted missing shadow output");
+            }
+            require(stream->read(t%3,t+1,out),"read ground passes");
+            require(f.compare(actual.data(),t,"stream"),"ground vertex comparison");
+            if (!runner_ref::coverage(f.ref.data(),f.ref.size(),f.indices.data(),f.indices.size(),
+                                      rgba.data(),depth.data(),w,h,false,base.data())) {
+                std::fprintf(stderr,"ground tick=%d ",t);
+                runner_ref::coverage(f.ref.data(),f.ref.size(),f.indices.data(),f.indices.size(),
+                                     rgba.data(),depth.data(),w,h,true,base.data());
+                require(false,"ground character coverage");
+            }
+#ifdef ALPINE_METAL_STREAM
+            // Inspect the comparison filter independently of silhouette
+            // tolerance. Use the actual map, so a raster edge shift cannot
+            // compensate for a nearest-only or reversed depth comparison.
+            filtered=base;
+            require(ground_reference(constants[t%3].data(),nullptr,nullptr,0,
+                                     shadow.data(),filtered.data()),"ground comparison filter");
+#endif
+            std::size_t checked=0,errors=0;
+            for (int i=0;i<w*h*4;i+=4) {
+                if (filtered[i+3] || rgba[i+3] || filtered[i]<38 || filtered[i]>130) continue;
+                ++checked;
+                for (int k=0;k<3;++k) if (std::abs(int(filtered[i+k])-rgba[i+k])>3) {
+                    if (!errors) std::fprintf(stderr,"filter tick=%d pixel=(%d,%d) rgb[%d]=%d expected=%d\n",
+                        t,i/4%w,i/(4*w),k,rgba[i+k],filtered[i+k]);
+                    ++errors;
+                    break;
+                }
+            }
+            require(checked>=100 && errors*100<=checked,"shadow edge filter");
+            mixed+=checked;
+            badMixed+=errors;
+        }
+
+        if (!t) {
+            // The left tap at this pixel is beyond the back plane. Its empty
+            // texel must stay lit even though the test depth exceeds 1.
+            const int i=4*(346*w+266);
+            require(rgba[i]==134 && rgba[i+1]==165 && rgba[i+2]==194 && !rgba[i+3],
+                    "far-plane false occlusion");
+        }
         const double angle=2*pi*phase;
         const Vec z=Vec{std::cos(angle),1.35,std::sin(angle)}.unit();
         const Vec y=z.cross({1,0,0}).unit();
@@ -151,11 +247,11 @@ static void check_light(Frame& f,const std::string& dir) {
         for (int i=0;i<w*h;++i) {
             const auto* before=base.data()+4*i;
             const auto* after=rgba.data()+4*i;
-            if (before[3]!=after[3] || (before[3] && !std::equal(before,before+3,after))) {
+            if (!stream && (before[3]!=after[3] || (before[3] && !std::equal(before,before+3,after)))) {
                 std::fprintf(stderr,"light tick=%d pixel=(%d,%d)\n",t,i%w,i/w);
                 require(false,"light changed alpha or body RGB");
             }
-            body+=before[3]!=0;
+            body+=after[3]!=0;
         }
 
         // Rebuild depth from the independent geometry. Never derive the
@@ -167,7 +263,7 @@ static void check_light(Frame& f,const std::string& dir) {
         const auto oldLit=lit,oldDark=dark;
         for (const auto& probe:probes) {
             const int i=probe.pixel;
-            if (base[4*i+3]) continue;
+            if (base[4*i+3] || rgba[4*i+3]) continue;
             const Vec a=light.project(probe.ground);
             const double u=(1+a.x)*n*.5,v=(1-a.y)*n*.5;
             // Stay away from the filter footprint, clipping and depth bias.
@@ -198,7 +294,7 @@ static void check_light(Frame& f,const std::string& dir) {
         require(lit>oldLit,"no lit ground probes");
         darkFrames+=dark>oldDark;
         if (t%60==0) {
-            std::ofstream file(dir+"/runner-light-"+std::to_string(t)+".ppm",std::ios::binary);
+            std::ofstream file(dir+(stream ? "/ground-" : "/runner-light-")+std::to_string(t)+".ppm",std::ios::binary);
             file<<"P6\n"<<w<<" "<<h<<"\n255\n";
             for (int i=0;i<w*h;++i)
                 file.write(reinterpret_cast<const char*>(rgba.data()+4*i),3);
@@ -207,6 +303,7 @@ static void check_light(Frame& f,const std::string& dir) {
         }
     }
     require(dark>=100 && darkFrames==240,"insufficient fully shadowed ground probes");
+    if (stream) std::printf("PASS ground slots=3 batches=80 filtered=%zu bad_filtered=%zu\n",mixed,badMixed);
     std::printf("PASS light frames=240 vertices=%zu matrix_error=%.8g projection_error=%.8g "
                 "shadow_texels=%zu body_pixels=%zu lit=%zu occluded=%zu occluded_frames=%d "
                 "stale_rejected=1 flip_rejected=1\n",

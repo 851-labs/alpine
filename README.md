@@ -48,7 +48,7 @@ For a native game with its own transport, run `make native-client` to [test pers
 
 Use `make runner-stream` to [change visibility between frames](docs/runner.md#stream-indexed-sections) without rebuilding the mesh. The three-slot host has a separate Metal check pending hardware validation.
 
-Run `make runner-light` to [check the moving ground shadow](docs/runner.md#check-a-moving-shadow-on-cpu) against independent depth and lighting probes over 240 CPU frames.
+Run `make runner-light` to [check the moving ground shadow](docs/runner.md#check-a-moving-shadow-on-cpu) against independent depth and lighting probes over 240 CPU frames. Use [`make runner-ground`](docs/runner.md#stream-two-passes) to check the same lighting through three reusable frame slots. The two-pass Metal version awaits hardware validation.
 
 Run `make atelier-test` to [check facial landmarks](docs/face.md) on a four-weight mask. The test follows a turning head and an authored jaw opening, then locates a lip pulled sideways during idle. Use [facecheck](docs/facecheck.md) to check evaluated points, compare two skinning passes or measure blink symmetry from a file or stdin.
 
