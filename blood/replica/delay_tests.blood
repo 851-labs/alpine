@@ -1,0 +1,74 @@
+namespace replica
+
+test "delay ignores stale arrivals and missing frames with either clock ahead" {
+    let a=adaptive_delay(4,9,2)?
+    let b=adaptive_delay(4,9,2)?
+    assert a.delay()==4
+    assert a.observe(1000,0) && b.observe(0,1000)
+    assert a.observe(1040,40) && b.observe(40,1040)
+    assert a.delay()==4 && b.delay()==4
+    assert a.observe(1050,58) && b.observe(50,1058)
+    assert a.delay()==9 && b.delay()==9
+    assert !a.observe(1050,500)
+    assert !a.observe(1049,501)
+    assert !a.observe(1051,57)
+    assert a.delay()==9
+    assert a.observe(1060,60) && b.observe(60,1060)
+    assert a.delay()==7 && b.delay()==7
+    assert a.observe(1070,60) && a.delay()==5
+    assert a.observe(1080,70) && a.delay()==4
+}
+
+test "delay accumulates gradual jitter and respects a fixed range" {
+    let d=adaptive_delay(2,10,1)?
+    let fixed=adaptive_delay(3,3,1)?
+    for i in 0..5 {
+        assert d.observe(i*4,i*6)
+        assert fixed.observe(i*4,i*6)
+        assert d.delay()==2+i*2 && fixed.delay()==3
+    }
+}
+
+// A frame every four units. In each burst four alternating frames arrive
+// three units late, just before their on-time successors.
+priv fn arrival_time(t:u64) -> u64 {
+    if t>=16 && t<96 && t%48>=16 && t%8==0 { return t+3 }
+    t
+}
+
+priv struct Display { position:u64=0, age_sum:u64=0, stalls:u64=0 }
+
+priv fn Display.draw(mut d:Display,p:Playout,now:u64,delay:u64) fails { Fault } {
+    let target=std.num.max(d.position,now-delay)
+    if p.sample(target) is .Some(b) {
+        // Position equals source time. Holds have elapsed zero.
+        let position=(b.from_seq-1)*4+b.elapsed
+        if now>4 && position==d.position { d.stalls=d.stalls+1 }
+        d.position=position
+        d.age_sum=d.age_sum+(now-position)
+    } else { fail .Invalid("missing delay sample at $now") }
+}
+
+test "two jitter bursts reduce stalls at a measured delay cost and recover" {
+    let p=playout(8)
+    let d=adaptive_delay(4,8,1)?
+    let fixed=Display{}
+    let adaptive=Display{}
+    let source=0u64
+    for now in 0..104 {
+        if now==arrival_time(source) {
+            assert p.push(source,Frame{seq:source/4+1})?
+            assert d.observe(source,now+1000)
+            source=source+4
+        }
+        if now==19 || now==67 { assert d.delay()==7 }
+        if now==52 || now==100 { assert d.delay()==4 }
+        if now>=4 {
+            fixed.draw(p,now,4)?
+            adaptive.draw(p,now,d.delay())?
+        }
+    }
+    // 100 displayed samples each, including all held positions.
+    assert fixed.age_sum==424 && fixed.stalls==16
+    assert adaptive.age_sum==538 && adaptive.stalls==12
+}

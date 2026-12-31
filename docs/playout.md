@@ -51,3 +51,5 @@ a fraction of 0/1. Sampling leaves the buffer and simulation unchanged.
 - On reconnect or viewer change, discard the buffer and create a receiver
   with the new route. Only push that receiver's applied views. A Frame
   carries no session identity and cannot reject foreign traffic on its own.
+
+Use [adaptive delay](delay.md) to increase the buffer during bursts of jitter and release it on steadier arrivals.

@@ -1,0 +1,37 @@
+namespace replica
+
+// One estimator per source clock and receiver session.
+pub struct AdaptiveDelay {
+    priv minimum:u64, priv maximum:u64, priv decay:u64
+    priv started:bool=false, priv source:u64=0, priv received:u64=0
+    priv excess:u64=0, priv extra:u64=0
+}
+
+pub fn adaptive_delay(minimum:u64,maximum:u64,decay:u64) -> AdaptiveDelay fails { Fault } {
+    require(minimum<=maximum,"minimum delay exceeds maximum")?
+    require(decay>0,"expected positive delay decay")?
+    AdaptiveDelay{minimum,maximum,decay}
+}
+
+pub fn AdaptiveDelay.delay(d:AdaptiveDelay) -> u64 { d.minimum+d.extra }
+
+// Track transit time above the fastest observation without subtracting
+// timestamps from different clocks. Only accepted frames age the peak.
+pub fn AdaptiveDelay.observe(mut d:AdaptiveDelay,source:u64,received:u64) -> bool {
+    if d.started {
+        if source<=d.source || received<d.received { return false }
+        let sent_gap=source-d.source
+        let arrival_gap=received-d.received
+        if arrival_gap>sent_gap {
+            d.excess=d.excess+(arrival_gap-sent_gap)
+        } else {
+            d.excess=d.excess-std.num.min(d.excess,sent_gap-arrival_gap)
+        }
+        let peak=d.extra-std.num.min(d.extra,d.decay)
+        d.extra=std.num.max(peak,std.num.min(d.excess,d.maximum-d.minimum))
+    }
+    d.started=true
+    d.source=source
+    d.received=received
+    true
+}
