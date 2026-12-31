@@ -1,0 +1,29 @@
+namespace arena
+
+test "the public board agrees while battery changes stay private" {
+    let r = net.room<State,Move>(net.Config{players:2},State{})
+    r.join("","a")
+    r.join("","b")
+    r.advance(step)
+    let before = r.snapshot(1,visible)
+    r.state.drones[1].charge=1
+    let after = r.snapshot(1,visible)
+    assert std.json.encode(before)==std.json.encode(after)
+    let other = r.snapshot(2,visible)
+    assert net.parse<View>(other.data)?.my_charge==1
+    assert net.parse<View>(before.data)?.board==net.parse<View>(other.data)?.board
+}
+
+test "game rules recheck charge at execution after earlier queued moves" {
+    let r = net.room<State,Move>(net.Config{players:2},State{})
+    r.join("","a")
+    r.advance(step)
+    r.state.drones[0].charge=1
+    for i in 1..3 {
+        let req=net.Request{kind:"input",seq:i,tick:i+1,data:net.value(Move{dx:1})}
+        assert r.submit(1,req,decode).kind=="accepted"
+    }
+    r.advance(step)
+    r.advance(step)
+    assert r.seats[0].applied==2 && r.state.drones[0].x==1 && r.state.drones[0].charge==0
+}

@@ -24,6 +24,9 @@ work on the same scene.
 - Use a distinct `OUT` per concurrent job, such as `make OUT=build/rig atelier`,
   or a separate CMake `-B` directory. Reuse it between edits. Write previews and
   generated assets outside source directories.
+- Keep transport, seats and acknowledgements in [net](blood/net), fixed steps
+  and replay in [sim](blood/sim), and game-specific state, validation and
+  visibility in the example. Use loopback port zero for concurrent tests.
 - Reusable modeling, rigging, animation and rendering belong in
   [Atelier](blood/atelier). Keep game rules, art and tuning in `examples/<game>/`.
   Make discovers each example’s `scene.mk` automatically.
@@ -44,6 +47,7 @@ for native dependencies. Pick the checks that cover your change.
 | Asset library, sockets or gear | `make atelier-test` for quick edits, then `make beacon beacon-kits` |
 | Skinning, seams or motion | `make piper` and `make piper-section` |
 | [Fixed steps, history or input correction](docs/simulation.md) | `make sim-test` during edits, then `make parity` against native Orbit |
+| [Multiplayer](docs/multiplayer.md), transport or game views | `make multiplayer-test` for room and wire tests, `make multiplayer` for the separate-process demo |
 | Crosswind game, replay or bundle | `make crosswind` for every single-input delay, `make crosswind-recovery` for the comparison clip |
 | Native simulation, collision or rasterizer | `make core` |
 | Orbit rules or native bindings | `make rules` during edits, then `make test` |

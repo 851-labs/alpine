@@ -1,0 +1,140 @@
+namespace net
+
+@derive(std.Json)
+pub struct Request {
+    kind: str, version: u64 = 1, seq: u64 = 0, tick: u64 = 0
+    token: str = "", data: std.json.Value = .Null
+}
+
+@derive(std.Json)
+pub struct Reply {
+    kind: str, version: u64 = 1, tick: u64, player: u64
+    seq: u64 = 0, applied: u64 = 0, token: str = "", error: str = ""
+    data: std.json.Value = .Null
+}
+
+pub struct Config {
+    bind: str = "127.0.0.1", port: u16 = 7777, hz: u32 = 20, ticks: u64 = 0
+    players: u64 = 8, grace_ticks: u64 = 200, lead_ticks: u64 = 12
+}
+
+@derive(Copy)
+pub struct Presence { joined: bool = false, online: bool = false, generation: u64 = 0 }
+pub struct Command<C:Discard> { player: u64, seq: u64, tick: u64, value: C }
+
+pub struct Seat {
+    presence: Presence = Presence{}, expires: u64 = 0, token: str = ""
+    seq: u64 = 0, applied: u64 = 0
+}
+
+pub struct Room<S:Discard,C:Discard> {
+    config: Config, state: S, tick: u64 = 0, seats: Vec<Seat> = []
+    pending: Vec<Command<C>> = []
+}
+
+pub fn room<S,C>(config: Config, move state: S) -> Room<S,C> {
+    let r = Room<S,C>{config:config.clone(),state:move state}
+    for i in 0..config.players { r.seats.push(Seat{}) }
+    r
+}
+
+pub fn reject(tick: u64, player: u64, reason: str) -> Reply {
+    Reply{kind:"error",tick,player,error:reason.clone()}
+}
+
+// A peer owns at most one server-assigned seat. Player IDs are one-based.
+// Resume rotates the opaque value and preserves the accepted sequence.
+pub fn Room.join<S,C>(mut r: Room<S,C>, token: str, fresh: str) -> Reply {
+    for i in 0..r.seats.len() {
+        if token.is_empty() {
+            if r.seats[i].presence.joined { continue }
+            let generation = r.seats[i].presence.generation + 1
+            r.seats[i] = Seat{presence:Presence{joined:true,online:true,generation}}
+        } else {
+            if !r.seats[i].presence.joined || r.seats[i].presence.online || r.seats[i].token != token { continue }
+            r.seats[i].presence.online = true
+            r.seats[i].expires = 0
+        }
+        r.seats[i].token = fresh.clone()
+        return Reply{kind:"welcome",player:i+1,tick:r.tick,token:fresh.clone(),
+                     seq:r.seats[i].seq,applied:r.seats[i].applied}
+    }
+    reject(r.tick,0,if token.is_empty() { "full" } else { "resume" })
+}
+
+pub fn Room.leave<S,C>(mut r: Room<S,C>, player: u64) {
+    if player==0 || player>r.seats.len() { return }
+    let i = player-1
+    r.seats[i].presence.online = false
+    r.seats[i].expires = r.tick + r.config.grace_ticks
+}
+
+// A command labeled N contributes to authoritative snapshot N. Zero asks
+// for the next available tick. Rejecting a message never consumes its seq.
+pub fn Room.submit<S,C>(mut r: Room<S,C>, player: u64, req: Request,
+                       decode: (S,u64,std.json.Value) -> Result<C,str>) -> Reply {
+    if player==0 || player>r.seats.len() || !r.seats[player-1].presence.online {
+        return reject(r.tick,player,"join")
+    }
+    if req.version!=1 { return reject(r.tick,player,"version") }
+    if req.kind!="input" { return reject(r.tick,player,"kind") }
+    if req.seq!=r.seats[player-1].seq+1 { return reject(r.tick,player,"sequence") }
+    let tick = if req.tick==0 { r.tick+1 } else { req.tick }
+    if tick<=r.tick { return reject(r.tick,player,"late") }
+    if tick-r.tick>r.config.lead_ticks { return reject(r.tick,player,"early") }
+    if r.config.ticks>0 && tick>r.config.ticks { return reject(r.tick,player,"end") }
+    for cmd in r.pending {
+        if cmd.player==player && cmd.tick>=tick { return reject(r.tick,player,"order") }
+    }
+    let decoded = decode(r.state,player,req.data)
+    let value = match move decoded {
+        .Ok(c) => move c
+        .Err(msg) => return reject(r.tick,player,msg)
+    }
+    r.pending.push(Command<C>{player,tick,seq:req.seq,value:move value})
+    r.seats[player-1].seq = req.seq
+    Reply{kind:"accepted",tick,player,seq:req.seq,applied:r.seats[player-1].applied}
+}
+
+// Execute simultaneous commands in seat order. The game resolves contests
+// and validates state-dependent effects against the completed prior tick.
+pub fn Room.advance<S,C>(mut r: Room<S,C>,
+        step: (S,u64,[Presence],[Command<C>]) -> S) {
+    let tick = r.tick+1
+    let roster: Vec<Presence> = []
+    let due: Vec<Command<C>> = []
+    for i in 0..r.seats.len() {
+        let p = r.seats[i].presence
+        if p.joined && !p.online && tick>=r.seats[i].expires {
+            r.seats[i] = Seat{presence:Presence{generation:p.generation}}
+        }
+        roster.push(r.seats[i].presence)
+    }
+    let pending = move r.pending
+    r.pending = []
+    for cmd in move pending {
+        if !roster[cmd.player-1].joined { continue }
+        if cmd.tick==tick {
+            r.seats[cmd.player-1].applied = cmd.seq
+            due.push(move cmd)
+        } else { r.pending.push(move cmd) }
+    }
+    due.sort_by_key { cmd => cmd.player }
+    let after = step(r.state,tick,roster,due)
+    r.state = move after
+    r.tick = tick
+}
+
+pub fn Room.snapshot<S,C>(r: Room<S,C>, player: u64,
+                 view: (S,u64) -> std.json.Value) -> Reply {
+    let seat = r.seats[player-1]
+    Reply{kind:"snapshot",player,tick:r.tick,seq:seat.seq,applied:seat.applied,data:view(r.state,player)}
+}
+
+// Keep the wire envelope generic while letting games use typed JSON structs.
+pub fn value<T: std.Json>(payload: T) -> std.json.Value {
+    std.json.decode<std.json.Value>(std.json.encode(payload)) ?? std.json.Value.Null
+}
+pub fn parse<T: std.Json>(data: std.json.Value) -> T fails { std.json.Bad } {
+    std.json.decode<T>(std.json.encode(data))?
+}

@@ -1,0 +1,113 @@
+namespace arena
+
+@derive(std.Json)
+pub struct Report {
+    player: u64, tick: u64, applied: u64, rejected: u64
+    reconnected: bool, view: View
+}
+
+priv fn receive(mut client: net.Client, kind: str, applied: u64) -> net.Reply
+    needs { std.sys.Clock, std.sys.Net } fails { net.Fault } {
+    for i in 0..120 {
+        let msg = client.receive()?
+        if msg.kind=="snapshot" {
+            if kind!="snapshot" || msg.applied<applied { continue }
+            net.require(msg.token.is_empty(),"unexpected snapshot metadata")?
+            return msg
+        }
+        net.require(msg.kind==kind,"wanted $kind at tick ${msg.tick}, got ${msg.kind} ${msg.error}")?
+        return msg
+    }
+    fail .Invalid("snapshot deadline")
+}
+
+priv fn state(msg: net.Reply) -> View fails { net.Fault } {
+    let view = net.parse<View>(msg.data) catch { _ => fail net.Fault.Invalid("invalid game view") }
+    // Round-trip the typed projection to catch extra private fields on the wire.
+    net.require(net.value(view)==msg.data,"unexpected field in projected view")?
+    view
+}
+
+priv fn expect_error(mut c: net.Client, reason: str)
+    needs { std.sys.Clock, std.sys.Net } fails { net.Fault } {
+    let msg = receive(mut c,"error",0)?
+    net.require(msg.error==reason,"expected $reason at tick ${msg.tick}, got ${msg.error}")?
+}
+
+priv fn join(mut c: net.Client, token: str) -> net.Reply
+    needs { std.sys.Clock, std.sys.Net } fails { net.Fault } {
+    c.send(net.Request{kind:"join",token:token.clone()})?
+    let welcome = receive(mut c,"welcome",0)?
+    net.require(welcome.player>0 && !welcome.token.is_empty(),"invalid welcome")?
+    welcome
+}
+
+priv fn action(seq: u64, tick: u64, dx: i64) -> net.Request {
+    net.Request{kind:"input",seq,tick,data:net.value(Move{dx})}
+}
+
+// One real client deliberately sends invalid inputs, waits past the target
+// tick, then disconnects after acceptance but before observing application.
+priv fn interrupted(cfg: net.Config) -> net.Reply
+    needs { std.sys.Clock, std.sys.Net } fails { net.Fault, std.sys.IoError } {
+    let c = net.connect(cfg.bind,cfg.port)?
+    defer net.Client.close(move c)
+    let welcome = join(mut c,"")?
+    let initial = receive(mut c,"snapshot",0)?
+    c.send_line("{")?
+    expect_error(mut c,"json")?
+    c.send(action(1,0,7))?
+    expect_error(mut c,"direction")?
+    c.send(action(1,initial.tick+5000,1))?
+    expect_error(mut c,"early")?
+    c.send(action(2,0,1))?
+    expect_error(mut c,"sequence")?
+    std.sys.Clock.sleep(std.time.millis(160))
+    c.send(action(1,initial.tick+1,1))?
+    expect_error(mut c,"late")?
+    let live = receive(mut c,"snapshot",0)?
+    net.require(live.seq==0 && live.applied==0,"rejection changed input history")?
+    c.send(action(1,live.tick+3,1))?
+    let accepted = receive(mut c,"accepted",0)?
+    net.require(accepted.seq==1,"first valid action was not accepted")?
+    welcome
+}
+
+pub fn fly(cfg: net.Config, moves: str, delay: bool, team: bool) -> Report
+    needs { std.sys.Clock, std.sys.Net } fails { net.Fault,std.sys.IoError } {
+    let old = if delay { interrupted(cfg)? } else { net.Reply{kind:"",tick:0,player:0} }
+    if delay { std.sys.Clock.sleep(std.time.millis(230)) }
+    let c = net.connect(cfg.bind,cfg.port)?
+    defer net.Client.close(move c)
+    let welcome = join(mut c,old.token)?
+    let rejected = 0u64
+    if delay {
+        net.require(welcome.player==old.player && welcome.seq==1 && welcome.token!=old.token,
+                    "resume did not restore the reserved seat")?
+        c.send(action(1,0,1))?
+        expect_error(mut c,"sequence")?
+        rejected = 6
+    }
+    let current = receive(mut c,"snapshot",welcome.seq)?
+    if delay {
+        let v = state(current)?
+        net.require(v.my_charge==4+welcome.player.to_i64(),"resumed charge drift")?
+    }
+    for i in welcome.seq..moves.len() {
+        let dx = if moves.byte(i)==82 { 1i64 } else { -1i64 }
+        c.send(action(i+1,0,dx))?
+        let ack = receive(mut c,"accepted",0)?
+        net.require(ack.seq==i+1,"out-of-order acknowledgement")?
+        current = receive(mut c,"snapshot",ack.seq)?
+        net.require(current.tick>=ack.tick,"applied before scheduled tick")?
+    }
+    for i in 0..100 {
+        let v = state(current)?
+        if !team || v.board.powered {
+            return Report{player:welcome.player,tick:current.tick,applied:current.applied,
+                          rejected,reconnected:delay,view:move v}
+        }
+        current = receive(mut c,"snapshot",welcome.seq)?
+    }
+    fail .Invalid("team did not converge")
+}

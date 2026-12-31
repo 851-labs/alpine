@@ -8,7 +8,7 @@ trap 'rm -rf -- "$TMPDIR"' EXIT
 export BLOOD_CACHE_DIR="$TMPDIR/cache"
 mkdir -m700 "$BLOOD_CACHE_DIR"
 entry=()
-if [[ ${4:-} == exe && -n ${5:-} ]]; then
+if [[ ( ${4:-} == exe || ${4:-} == test ) && -n ${5:-} ]]; then
     # Keep only the flat app and its explicitly selected local packages in scope.
     mkdir -p "$TMPDIR/project/app"
     cp "$1"/*.blood "$TMPDIR/project/app/"

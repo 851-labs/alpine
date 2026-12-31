@@ -1,0 +1,72 @@
+namespace net
+
+pub enum Fault { Invalid { reason: str } }
+
+pub fn require(ok: bool, reason: str) fails { Fault } {
+    if !ok { fail .Invalid(reason.clone()) }
+}
+pub fn address(host: str, port: u16) -> std.sys.SocketAddr fails { Fault } {
+    std.sys.SocketAddr.parse("$host:$port") catch { _ => fail .Invalid("expected a numeric IP address and port") }
+}
+
+pub fn pause() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(2)) }
+
+pub struct Wire {
+    input: std.bytes.Bytes = std.bytes.Bytes.new()
+    output: std.bytes.Bytes = std.bytes.Bytes.new()
+    sent: u64 = 0
+}
+
+pub fn Wire.queue(mut w: Wire, line: str) -> bool {
+    if line.len()>16384 || line.len()+w.output.len()+1>65536 { return false }
+    w.output.push_str(line)
+    w.output.push_byte(10)
+    true
+}
+
+pub fn Wire.flush(mut w: Wire, fd: std.os.Fd) -> bool needs { std.sys.Net } {
+    if w.sent==w.output.len() { return true }
+    let n = std.sys.Net.send_from(fd,w.output,w.sent) catch {
+        std.sys.IoError {kind,..} => return kind==std.sys.IoKind.WouldBlock
+    }
+    w.sent = w.sent+n
+    if w.sent==w.output.len() {
+        w.output.clear()
+        w.sent = 0
+    }
+    n>0
+}
+
+// Handle fragmentation and coalescing without waiting on one peer. A frame
+// larger than the configured bound closes only that connection.
+pub fn Wire.read(mut w: Wire, fd: std.os.Fd, limit: u64) -> bool needs { std.sys.Net } {
+    let n = std.sys.Net.recv_upto(fd,mut w.input,4096) catch {
+        std.sys.IoError {kind,..} => return kind==std.sys.IoKind.WouldBlock
+    }
+    n>0 && w.input.len()<=limit+4096
+}
+
+pub fn Wire.line(mut w: Wire, limit: u64) -> Option<str> fails { Fault } {
+    for i in 0..w.input.len() {
+        require(i<=limit,"line too long")?
+        if w.input.byte(i)!=10 { continue }
+        let found = std.bytes.Bytes.new()
+        found.push_bytes(w.input.view_of()[0..i])
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(w.input.view_of()[(i+1)..])
+        w.input = move rest
+        let text = found.into_str() catch { _ => fail .Invalid("invalid UTF-8") }
+        return .Some(move text)
+    }
+    .None
+}
+
+test "split and coalesced lines" {
+    let w = Wire{}
+    w.input.push_str("ab")
+    assert w.line(3)? is .None
+    w.input.push_str("c\nd\n")
+    assert w.line(3)?==Option.Some("abc")
+    assert w.line(3)?==Option.Some("d")
+    assert w.line(3)? is .None
+}

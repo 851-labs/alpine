@@ -1,0 +1,5 @@
+Package {
+    name: "arena"
+    entry: "arena.main"
+    deps: [Dep { name: "net" }]
+}

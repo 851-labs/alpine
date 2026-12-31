@@ -1,0 +1,115 @@
+namespace net
+
+@derive(std.Json)
+pub struct Ready { event: str = "ready", bind: str, port: u16, transport: str = "tcp", hz: u32 }
+
+priv struct Peer {
+    fd: std.os.Fd, wire: Wire = Wire{}, player: u64 = 0, opened: u64
+}
+
+priv fn close_peer(move p: Peer) needs { std.sys.Net } {
+    std.sys.Net.close_quiet(move p.fd)
+}
+priv fn close_all(move peers: Vec<Peer>) needs { std.sys.Net } {
+    for peer in move peers { close_peer(move peer) }
+}
+
+priv fn fresh_token() -> str needs { std.sys.Random } fails { Fault } {
+    let bytes = std.sys.Random.bytes(24) catch { _ => fail .Invalid("system randomness unavailable") }
+    let output = std.bytes.Bytes.new()
+    for b in bytes {
+        output.push_byte(std.enc.hex_digit_lower(b.to_u64()/16))
+        output.push_byte(std.enc.hex_digit_lower(b.to_u64()))
+    }
+    output.into_str() catch { _ => fail .Invalid("invalid resume value") }
+}
+
+priv fn dispatch<S,C>(mut r: Room<S,C>, mut peer: Peer, text: str,
+             decode: (S,u64,std.json.Value) -> Result<C,str>) -> Reply
+    needs { std.sys.Random } fails { Fault } {
+    let req = std.json.decode<Request>(text) catch { _ => return reject(r.tick,peer.player,"json") }
+    if req.version!=1 { return reject(r.tick,peer.player,"version") }
+    if req.kind=="join" {
+        if peer.player!=0 { return reject(r.tick,peer.player,"joined") }
+        let reply = r.join(req.token,fresh_token()?)
+        peer.player = reply.player
+        return reply
+    }
+    r.submit(peer.player,req,decode)
+}
+
+priv fn service_peer<S,C>(mut r: Room<S,C>, mut peer: Peer, broadcast: bool,
+            decode: (S,u64,std.json.Value) -> Result<C,str>, view: (S,u64) -> std.json.Value)
+    -> bool needs { std.sys.Net, std.sys.Random } {
+    let already_joined = peer.player!=0
+    if peer.player==0 && r.tick-peer.opened>r.config.hz.to_u64()*5 { return false }
+    if !peer.wire.flush(peer.fd) || !peer.wire.read(peer.fd,4096) { return false }
+    for i in 0..16 {
+        let line = peer.wire.line(4096) catch { _ => return false }
+        if line is .Some(text) {
+            let reply = dispatch(mut r,mut peer,text,decode) catch { _ => return false }
+            if !peer.wire.queue(std.json.encode(reply)) { return false }
+        } else { break }
+    }
+    if broadcast && already_joined {
+        if !peer.wire.queue(std.json.encode(r.snapshot(peer.player,view))) { return false }
+    }
+    peer.wire.flush(peer.fd)
+}
+
+priv fn accept_peers(listener: std.os.Fd, mut peers: Vec<Peer>, tick: u64, limit: u64)
+    needs { std.sys.Net } fails { std.sys.IoError } {
+    for i in 0..8 {
+        let fd = std.sys.Net.accept_nonblocking(listener) catch {
+            std.sys.IoError {kind,path} => {
+                if kind==std.sys.IoKind.WouldBlock { return }
+                fail std.sys.IoError{kind,path:path.clone()}
+            }
+        }
+        if peers.len()>=limit { std.sys.Net.close_quiet(move fd) }
+        else { peers.push(Peer{fd:move fd,opened:tick}) }
+    }
+}
+
+pub fn serve<S,C>(mut r: Room<S,C>,
+        decode: (S,u64,std.json.Value) -> Result<C,str>,
+        step: (S,u64,[Presence],[Command<C>]) -> S,
+        view: (S,u64) -> std.json.Value)
+    needs { std.sys.Net, std.sys.Random, std.sys.Stdio, std.sys.Clock }
+    fails { Fault, std.sys.IoError } {
+    let cfg = r.config.clone()
+    require(cfg.hz>0 && cfg.hz<=240 && cfg.players>0 && cfg.players<=1024 &&
+            cfg.lead_ticks>0 && cfg.lead_ticks<=1024,"invalid server configuration")?
+    let listener = std.sys.Net.listen(address(cfg.bind,cfg.port)?,std.sys.ListenOptions{})?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener,true)?
+    let ready = Ready{bind:cfg.bind.clone(),port:std.sys.Net.local_port(listener)?,hz:cfg.hz}
+    std.sys.Stdio.write_out(std.json.encode(ready))?
+    std.sys.Stdio.write_out("\n")?
+
+    let peers: Vec<Peer> = []
+    defer close_all(move peers)
+    let clock = sim.Clock{hz:cfg.hz}
+    let last = std.perf.now_ns()
+    while cfg.ticks==0 || r.tick<cfg.ticks {
+        let now = std.perf.now_ns()
+        let steps = clock.advance((now-last).to_i64())
+        last = now
+        for i in 0..steps.to_u64() {
+            if cfg.ticks!=0 && r.tick>=cfg.ticks { break }
+            r.advance(step)
+        }
+        accept_peers(listener,mut peers,r.tick,cfg.players+8)?
+        let i = 0u64
+        while i<peers.len() {
+            if service_peer(mut r,mut peers[i],steps>0,decode,view) { i=i+1 }
+            else {
+                r.leave(peers[i].player)
+                let closed = peers.swap_remove(i) catch { _ => break }
+                close_peer(move closed)
+            }
+        }
+        pause()
+    }
+    std.sys.Stdio.write_out("{\"event\":\"stopped\",\"tick\":${r.tick}}\n")?
+}

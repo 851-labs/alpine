@@ -1,0 +1,55 @@
+namespace arena
+
+// Both drones must land on station three. Battery reserves are private.
+@derive(Copy,std.Json)
+pub struct Move { dx: i64 }
+@derive(Copy)
+pub struct Drone { generation: u64 = 0, x: i64 = 0, charge: i64 = 0 }
+pub struct State { drones: Vec<Drone> = [] }
+
+@derive(Copy,std.Json,std.Eq)
+pub struct Marker { player: u64, x: i64 }
+@derive(std.Json,std.Eq)
+pub struct Board { drones: Vec<Marker> = [], powered: bool = false }
+@derive(std.Json,std.Eq)
+pub struct View { board: Board, my_charge: i64 }
+
+pub fn decode(state: State, player: u64, data: std.json.Value) -> Result<Move,str> {
+    let command = net.parse<Move>(data) catch { _ => return .Err("command") }
+    if command.dx!=1 && command.dx!= -1 { return .Err("direction") }
+    .Ok(command)
+}
+
+pub fn step(state: State, tick: u64, roster: [net.Presence], commands: [net.Command<Move>]) -> State {
+    let next = State{}
+    for i in 0..roster.len() {
+        let p = roster[i]
+        let drone = Drone{}
+        if p.joined {
+            drone = if i<state.drones.len() && state.drones[i].generation==p.generation {
+                state.drones[i]
+            } else { Drone{generation:p.generation,charge:6+i.to_i64()} }
+        }
+        next.drones.push(drone)
+    }
+    for cmd in commands {
+        let i = cmd.player-1
+        let before = next.drones[i]
+        let x = before.x+cmd.value.dx
+        if before.charge>0 && x>=0 && x<=5 {
+            next.drones[i].x = x
+            next.drones[i].charge = before.charge-1
+        }
+    }
+    next
+}
+
+pub fn visible(state: State, player: u64) -> std.json.Value {
+    let board = Board{powered:true}
+    for i in 0..state.drones.len() {
+        let d = state.drones[i]
+        if d.generation!=0 { board.drones.push(Marker{player:i+1,x:d.x}) }
+        if d.x!=3 { board.powered=false }
+    }
+    net.value(View{board:move board,my_charge:state.drones[player-1].charge})
+}

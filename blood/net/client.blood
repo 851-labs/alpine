@@ -1,0 +1,43 @@
+namespace net
+
+pub struct Client { fd: std.os.Fd, wire: Wire = Wire{} }
+pub fn connect(host: str, port: u16) -> Client needs { std.sys.Net } fails { Fault,std.sys.IoError } {
+    let addr = address(host,port)?
+    let fd = std.sys.Net.connect(addr,.Some(std.os.Timespec{sec:3,nsec:0}))?
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd,true)?
+    Client{fd:move fd}
+}
+pub fn Client.close(move c: Client) needs { std.sys.Net } {
+    std.sys.Net.close_quiet(move c.fd)
+}
+pub fn Client.send_line(mut c: Client, line: str)
+    needs { std.sys.Net,std.sys.Clock } fails { Fault } {
+    require(line.len()<=4096 && c.wire.queue(line),"invalid outgoing frame")?
+    let start = std.perf.now_ns()
+    while c.wire.output.len()>0 {
+        require(c.wire.flush(c.fd),"connection closed on send")?
+        if c.wire.output.len()>0 {
+            require(std.perf.now_ns()-start<3000000000,"send timeout")?
+            pause()
+        }
+    }
+}
+pub fn Client.send(mut c: Client, req: Request)
+    needs { std.sys.Net,std.sys.Clock } fails { Fault } {
+    c.send_line(std.json.encode(req))?
+}
+pub fn Client.receive(mut c: Client) -> Reply
+    needs { std.sys.Net,std.sys.Clock } fails { Fault } {
+    let start = std.perf.now_ns()
+    while std.perf.now_ns()-start<3000000000 {
+        if c.wire.line(16384)? is .Some(text) {
+            let reply = std.json.decode<Reply>(text) catch { _ => fail .Invalid("invalid server frame") }
+            require(reply.version==1,"server version mismatch")?
+            return reply
+        }
+        require(c.wire.read(c.fd,16384),"connection closed on receive")?
+        pause()
+    }
+    fail .Invalid("receive timeout")
+}

@@ -1,0 +1,109 @@
+namespace net
+
+priv fn digit(total: u64, player: u64, data: std.json.Value) -> Result<u64,str> {
+    let n = parse<u64>(data) catch { _ => return .Err("number") }
+    if n>9 { return .Err("digit") }
+    .Ok(n)
+}
+priv fn append(total: u64, tick: u64, roster: [Presence], commands: [Command<u64>]) -> u64 {
+    let x = total
+    for c in commands { x=x*10+c.value }
+    x
+}
+priv fn send_digit(seq: u64, tick: u64, n: u64) -> Request {
+    Request{kind:"input",seq,tick,data:value(n)}
+}
+
+test "two input orders give one authoritative step" {
+    for reverse in [false,true] {
+        let r = room<u64,u64>(Config{players:2},0)
+        assert r.join("","one").player==1
+        assert r.join("","two").player==2
+        assert r.join("","three").error=="full"
+        for i in 0..2 {
+            let player = if reverse { 2-i } else { i+1 }
+            assert r.submit(player,send_digit(1,2,player),digit).kind=="accepted"
+        }
+        assert r.submit(1,send_digit(2,2,3),digit).error=="order"
+        r.advance(append)
+        assert r.state==0 && r.seats[0].applied==0
+        r.advance(append)
+        assert r.state==12 && r.seats[0].applied==1 && r.seats[1].applied==1
+    }
+}
+
+test "reconnect preserves accepted work and rotates the reservation" {
+    let r = room<u64,u64>(Config{players:1,grace_ticks:4},0)
+    r.join("","one")
+    r.submit(1,send_digit(1,2,6),digit)
+    r.leave(1)
+    assert r.submit(1,send_digit(2,3,0),digit).error=="join"
+    r.advance(append)
+    r.advance(append)
+    assert r.state==6
+    let next = r.join("one","two")
+    assert next.player==1 && next.seq==1 && next.applied==1
+    assert r.submit(1,send_digit(1,0,6),digit).error=="sequence"
+    r.leave(1)
+    assert r.join("one","unused").error=="resume"
+    assert r.join("two","three").player==1
+}
+
+test "expiry clears future inputs before slot reuse" {
+    let r = room<u64,u64>(Config{players:1,grace_ticks:2},0)
+    r.join("","first")
+    assert r.submit(1,send_digit(1,3,7),digit).kind=="accepted"
+    r.leave(1)
+    r.advance(append)
+    assert r.join("","busy").error=="full"
+    r.advance(append)
+    assert r.join("first","unused").error=="resume"
+    let next = r.join("","second")
+    assert next.player==1 && next.seq==0 && r.seats[0].presence.generation==2
+    r.advance(append)
+    assert r.state==0 && r.pending.len()==0
+}
+
+test "rejected messages leave sequence and queue untouched" {
+    let r = room<u64,u64>(Config{players:1,lead_ticks:4},0)
+    assert r.submit(0,send_digit(1,1,5),digit).error=="join"
+    r.join("","first")
+    r.advance(append)
+    assert r.submit(1,send_digit(1,1,5),digit).error=="late"
+    assert r.submit(1,send_digit(1,6,5),digit).error=="early"
+    assert r.submit(1,send_digit(1,0,10),digit).error=="digit"
+    assert r.submit(1,send_digit(4,0,2),digit).error=="sequence"
+    assert r.submit(1,Request{kind:"input",seq:1},digit).error=="number"
+    assert r.pending.len()==0 && r.seats[0].seq==0
+    assert r.submit(1,send_digit(1,0,1),digit).tick==2
+}
+
+test "oversized lines, invalid UTF-8 and output pressure are bounded" {
+    let w = Wire{}
+    w.input.push_str("long\n")
+    let oversized = try {
+        w.line(3)?
+        false
+    } catch { Fault.Invalid {..} => true }
+    assert oversized
+    w.input.clear()
+    w.input.push_byte(255)
+    w.input.push_byte(10)
+    let invalid = try {
+        w.line(5)?
+        false
+    } catch { Fault.Invalid {..} => true }
+    assert invalid
+    let full = std.bytes.Bytes.new()
+    for i in 0..16384 { full.push_byte(65) }
+    let line = full.to_str()?
+    assert w.queue(line) && w.queue(line) && w.queue(line) && !w.queue(line)
+}
+
+test "bounded sessions cannot accept a command after the last tick" {
+    let r = room<u64,u64>(Config{players:1,ticks:8},0)
+    r.join("","one")
+    assert r.submit(1,send_digit(1,15,1),digit).error=="early"
+    assert r.submit(1,send_digit(1,9,1),digit).error=="end"
+    assert r.submit(1,send_digit(1,8,1),digit).kind=="accepted"
+}
