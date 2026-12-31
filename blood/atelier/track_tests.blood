@@ -1,0 +1,28 @@
+namespace atelier
+
+test "track keys may start late or hold a single pose" {
+    let hold=Track{joint:"wrist",keys:[Key{tick:8}]}
+    hold.validate_keys("wave.part.json")?
+    let wave=Track{joint:"wrist",keys:[Key{tick:8},Key{tick:9}]}
+    wave.validate_keys("wave.part.json")?
+}
+
+test "duplicate ticks identify the part and second conflicting key" {
+    let wave=Track{joint:"wrist",keys:[Key{tick:0},Key{tick:8},Key{tick:8}]}
+    let error=try {
+        wave.validate_keys("wave.part.json")?
+        ""
+    } catch { Issue.Invalid { reason } => reason.clone() }
+    assert error=="wave.part.json: track wrist key 2 tick 8 must be greater than previous tick 8"
+}
+
+test "in-memory assets report the first backwards tick" {
+    let a=Asset{joints:[Joint{name:"wrist"}],paints:[Paint{name:"blue",rgb:V{}}],
+        meshes:[Mesh{name:"cuff",joint:"wrist",material:"blue",size:v(1.0,1.0,1.0)}],
+        tracks:[Track{joint:"wrist",keys:[Key{tick:8},Key{tick:4},Key{tick:2}]}]}
+    let error=try {
+        a.validate()?
+        ""
+    } catch { Issue.Invalid { reason } => reason.clone() }
+    assert error=="asset: track wrist key 1 tick 4 must be greater than previous tick 8"
+}

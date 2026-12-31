@@ -19,6 +19,8 @@ The final JSON line includes ten `edit_us` samples and their median. The clock s
 
 ## Use the CLI in a pinned checkout
 
+When editing a motion file, [check the key order for each joint](tracks.md). Errors include the part, track, key index and conflicting ticks.
+
 Build once with `make atelier`. Use different output paths per task. Source directories remain read-only. Pass the resulting binary an asset directory or a single assembled JSON file.
 
 ```sh

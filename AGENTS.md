@@ -46,6 +46,7 @@ for native dependencies. Pick the checks that cover your change.
 | --- | --- |
 | Asset library, sockets or gear | `make atelier-test` for quick edits, then `make beacon beacon-kits` |
 | [Skin weight diagnostics](docs/validation.md) | `make atelier-test` for invalid parts, then `make piper` for a multi-part model |
+| [Animation track validation](docs/tracks.md) | `make atelier-test` for key order, then `make beacon` for a complete character |
 | [Spawn selection](docs/spawn.md) | `make sim-test` for order, occupancy, ties and coordinate limits |
 | [Rollback effects](docs/events.md) | `make sim-test` checks event order, identities, limits and repeat corrections |
 | Skinning, seams or motion | `make piper` and `make piper-section` |

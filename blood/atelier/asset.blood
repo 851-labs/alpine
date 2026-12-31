@@ -43,11 +43,23 @@ pub fn need(ok:bool, reason:str) fails { Issue } {
     if !ok { fail .Invalid(reason.clone()) }
 }
 
+pub fn Track.validate_keys(track:Track,file:str) fails { Issue } {
+    need(track.keys.len()>0,"$file: empty track: ${track.joint}")?
+    for i in 1..track.keys.len() {
+        let previous=track.keys[i-1].tick
+        let tick=track.keys[i].tick
+        if tick<=previous {
+            fail .Invalid("$file: track ${track.joint} key $i tick $tick must be greater than previous tick $previous")
+        }
+    }
+}
+
 pub fn asset_part(path:str) -> Asset needs { std.sys.Fs } fails { Issue, std.sys.IoError, std.Malformed } {
     let raw=std.sys.Fs.read_text(path)?
     let part=std.json.decode<Asset>(raw) catch { _ => fail .Invalid("invalid asset JSON in $path") }
     need(part.version==1 || part.version==2,"unsupported asset version in $path")?
     part.validate_part_weights(path)?
+    for track in part.tracks { track.validate_keys(path)? }
     part
 }
 
@@ -178,10 +190,7 @@ pub fn Asset.validate(a:Asset) fails { Issue } {
     }
     for track in a.tracks {
         a.bone(track.joint)?
-        need(track.keys.len()>0,"empty track: ${track.joint}")?
-        for i in 1..track.keys.len() {
-            need(track.keys[i].tick>track.keys[i-1].tick,"unordered track: ${track.joint}")?
-        }
+        track.validate_keys("asset")?
     }
     for m in a.mounts {
         need(m.grips.len()>0 && m.grips[0].tick==0,"mount needs initial grip: ${m.name}")?
