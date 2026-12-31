@@ -189,10 +189,24 @@ triangles to verify the offsets, shading, coverage and depth.
 
 [Lookout](camera.md#choosing-sections-for-each-pass) adds
 world-space bounds and produces independent lists for two projections.
-The current offscreen Runner stream accepts one list per submission.
-Both passes use that list. Keep all required casters in it, including
-objects outside the camera. A host with separate encoders can use the
-two Lookout lists directly.
+On a ground stream, assign the camera words to
+`Submission.pairs` and the caster words to `Submission.casters`.
+
+```cpp
+// Check runtime traps, both draw counts and array capacities first.
+submission.pairs = cameraWords.data();
+submission.words = 2 * size_t(cameraCount);
+submission.casters = alpine::metal::DrawList{
+    shadowWords.data(), 2 * size_t(shadowCount)};
+```
+
+Omitting `casters` shares the camera list with the shadow pass for
+compatibility. Assign `alpine::metal::DrawList{}` to clear the shadow
+map without drawing any casters. Use `submission.casters.reset()` to
+resume sharing the list. Both lists are validated before the stream
+accepts the ticket. A stream without a shadow pass rejects an explicit
+caster list. Rebuild the C++ host and adapter together. The generated
+Blood C header is unchanged.
 
 ### Host contract
 
@@ -312,6 +326,14 @@ from 134 to 125. The regression requires full light there.
 
 ### Isolated hardware check
 
+After the 240-frame test, three submissions reuse one pose and light.
+One draws both passes, one draws only the caster and one draws only the
+character. Readback in reverse order must preserve the two depth maps,
+clear the omitted pass and retain the caster’s footprint on the floor.
+On the CPU, 4,112 visible floor pixels changed by more than 40 levels in
+the red channel when the caster was removed. An old consumer that reused
+the main list for both passes failed the camera-only depth check.
+
 **Apple validation pending for these two passes.** Run `make runner-ground-metal`
 or use a matching prebuilt arm64 archive and header.
 
@@ -319,7 +341,8 @@ or use a matching prebuilt arm64 archive and header.
 MTL_DEBUG_LAYER=1 bash tools/metal-check.sh build/apple/runner build/metal-ground ground
 ```
 
-Require exit 0, no Metal API validation errors and `PASS Metal Runner ground`.
+Require exit 0, no Metal API validation errors, `PASS separate camera and caster lists`
+and `PASS Metal Runner ground`.
 The native host owns the device, pipelines, textures, encoding, waits
 and readback. Each slot gets its own Depth32Float shadow map. The first
 render pass casts the indexed posed mesh. The second uses a fullscreen

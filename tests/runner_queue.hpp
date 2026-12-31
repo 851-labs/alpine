@@ -11,7 +11,7 @@
 class SoftwareQueue final : public alpine::metal::Stream {
     struct Pending {
         std::vector<float> palette,camera,controls,ground;
-        std::vector<uint32_t> indices;
+        std::vector<uint32_t> indices,casters;
     };
     Pending frames[slots];
     const std::vector<Vertex> vertices;
@@ -24,11 +24,15 @@ class SoftwareQueue final : public alpine::metal::Stream {
         frame.camera.assign(in.camera,in.camera+in.cameraFloats);
         frame.controls.assign(in.controls,in.controls+in.controlFloats);
         if (in.ground) frame.ground.assign(in.ground,in.ground+in.groundFloats);
-        frame.indices.clear();
-        for (size_t i=0;i<in.words;i+=2) {
-            const auto start=indices.begin()+in.pairs[i];
-            frame.indices.insert(frame.indices.end(),start,start+in.pairs[i+1]);
-        }
+        auto expand=[&](alpine::metal::DrawList list,std::vector<uint32_t>& dst) {
+            dst.clear();
+            for (size_t i=0;i<list.words;i+=2) {
+                const auto start=indices.begin()+list.pairs[i];
+                dst.insert(dst.end(),start,start+list.pairs[i+1]);
+            }
+        };
+        expand(in.main_list(),frame.indices);
+        if (in.ground) expand(in.light_list(),frame.casters);
         return true;
     }
 
@@ -41,7 +45,7 @@ class SoftwareQueue final : public alpine::metal::Stream {
         if (runner_subset(vertices.data(),vertices.size(),src,f.indices.size(),out.samples,
                    out.sampleFloats,out.rgba,out.rgbaBytes,out.depth,out.depthFloats)!=1) return false;
 #ifdef ALPINE_RUNNER_LIGHT
-        if (out.shadow) return ground_reference(f.ground.data(),out.samples,src,f.indices.size(),
+        if (out.shadow) return ground_reference(f.ground.data(),out.samples,f.casters.data(),f.casters.size(),
                                                 out.shadow,out.rgba);
 #endif
         return !out.shadow;

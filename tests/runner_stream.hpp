@@ -81,6 +81,9 @@ static void check_stream(alpine::metal::Stream& stream, Frame& f, const std::str
             require(!stream.submit(3,1,in),"stream invalid slot");
             require(!stream.submit(0,0,in),"stream zero ticket");
             auto bad=in;
+            bad.casters=alpine::metal::DrawList{};
+            require(!stream.submit(0,1,bad),"casters without a shadow pass");
+            bad=in;
             --bad.paletteFloats;
             require(!stream.submit(0,1,bad),"stream short palette");
             bad=in;

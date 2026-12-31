@@ -157,12 +157,12 @@ private:
             [check dispatchThreadgroups:MTLSizeMake(count,1,1) threadsPerThreadgroup:MTLSizeMake(1,1,1)];
             [check endEncoding];
 
-            auto sections=[&](id<MTLRenderCommandEncoder> draw,id<MTLBuffer> projection) {
+            auto sections=[&](id<MTLRenderCommandEncoder> draw,id<MTLBuffer> projection,DrawList list) {
                 for (unsigned i=0;i<5;++i) [draw setVertexBuffer:(i==3 ? projection : inputs[i]) offset:0 atIndex:i];
-                for (size_t i=0;i<in.words;i+=2) {
-                    [draw drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:in.pairs[i+1]
+                for (size_t i=0;i<list.words;i+=2) {
+                    [draw drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:list.pairs[i+1]
                         indexType:MTLIndexTypeUInt32 indexBuffer:indices
-                        indexBufferOffset:size_t(in.pairs[i])*sizeof(uint32_t)];
+                        indexBufferOffset:size_t(list.pairs[i])*sizeof(uint32_t)];
                 }
             };
             if (side) {
@@ -176,7 +176,7 @@ private:
                 if (!cast) return failed("caster encoder");
                 [cast setRenderPipelineState:caster];
                 [cast setDepthStencilState:depthState];
-                sections(cast,f.ground);
+                sections(cast,f.ground,in.light_list());
                 [cast endEncoding];
             }
 
@@ -199,7 +199,7 @@ private:
             }
             [draw setRenderPipelineState:render];
             [draw setDepthStencilState:depthState];
-            sections(draw,f.camera);
+            sections(draw,f.camera,in.main_list());
             [draw endEncoding];
 
             id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];

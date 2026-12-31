@@ -31,6 +31,62 @@ struct Light {
 };
 } // namespace runner_light_ref
 
+// Queue three copies of one pose. Only the two section lists may differ.
+// Reading in reverse submission order also checks per-slot ownership.
+static void check_pass_lists(alpine::metal::Stream& stream,Frame& f) {
+    using namespace alpine::metal;
+    f.pose(0.0);
+    std::array<float,40> packet{};
+    require(runner_ground(0,packet.data(),packet.size())==1,"list receiver");
+    std::array<uint32_t,32> pairs{};
+    require(runner_draws(0xffff,pairs.data(),pairs.size())==16 && !blood_last_trap_code(),
+            "full section list");
+    const Submission shared{f.palette.data(),f.camera.data(),f.controls.data(),
+        f.palette.size(),f.camera.size(),f.controls.size(),pairs.data(),pairs.size(),
+        packet.data(),packet.size()};
+    auto casterOnly=shared;
+    casterOnly.pairs=nullptr;
+    casterOnly.words=0;
+    casterOnly.casters=shared.main_list();
+    auto cameraOnly=shared;
+    cameraOnly.casters=DrawList{};
+    auto invalid=shared;
+    const uint32_t overlap[]={0,420,417,420};
+    for (auto bad : {DrawList{nullptr,2},DrawList{pairs.data(),3},DrawList{overlap,4}}) {
+        invalid.casters=bad;
+        require(!stream.submit(0,241,invalid),"invalid caster list consumed a ticket");
+    }
+    require(stream.submit(0,241,shared),"shared draws");
+    require(stream.submit(1,242,casterOnly),"caster only");
+    require(stream.submit(2,243,cameraOnly),"camera only");
+    pairs.fill(UINT32_MAX);
+    packet.fill(std::numeric_limits<float>::quiet_NaN());
+
+    std::vector<float> samples(f.samples.size()),depth(640*480),shadow(256*256);
+    std::vector<uint8_t> rgba(640*480*4);
+    const Readback out{samples.data(),depth.data(),rgba.data(),samples.size(),
+                       depth.size(),rgba.size(),shadow.data(),shadow.size()};
+    auto empty=[](const std::vector<float>& z) {
+        return std::all_of(z.begin(),z.end(),[](float d){return d==1.f;});
+    };
+    require(stream.read(2,243,out) && !empty(depth) && empty(shadow),"camera-only depth");
+    const auto body=depth;
+    const auto lit=rgba;
+    require(stream.read(1,242,out) && empty(depth) && !empty(shadow),"caster-only depth");
+    const auto cast=shadow;
+    const auto floor=rgba;
+    require(stream.read(0,241,out) && depth==body && shadow==cast,"shared pass depths");
+    size_t changed=0;
+    for (size_t i=0;i<rgba.size();i+=4) {
+        require(floor[i+3]==0,"caster leaked into main pass");
+        if (rgba[i+3] || lit[i+3]) continue;
+        require(std::equal(rgba.data()+i,rgba.data()+i+3,floor.data()+i),"caster lost on floor");
+        if (lit[i]>floor[i]+40) ++changed;
+    }
+    require(changed>100,"no distinct caster footprint");
+    std::printf("PASS separate camera and caster lists floor_pixels=%zu\n",changed);
+}
+
 static void check_light(Frame& f,const std::string& dir,alpine::metal::Stream* stream=nullptr) {
     using runner_light_ref::Vec;
     using runner_light_ref::Light;
@@ -303,6 +359,7 @@ static void check_light(Frame& f,const std::string& dir,alpine::metal::Stream* s
         }
     }
     require(dark>=100 && darkFrames==240,"insufficient fully shadowed ground probes");
+    if (stream) check_pass_lists(*stream,f);
     if (stream) std::printf("PASS ground slots=3 batches=80 filtered=%zu bad_filtered=%zu\n",mixed,badMixed);
     std::printf("PASS light frames=240 vertices=%zu matrix_error=%.8g projection_error=%.8g "
                 "shadow_texels=%zu body_pixels=%zu lit=%zu occluded=%zu occluded_frames=%d "
