@@ -1,0 +1,132 @@
+namespace collision
+
+@derive(Copy)
+priv struct Range { enter:f64= -1.0,leave:f64=2.0 }
+
+priv fn slab(p:f64,d:f64,h:f64) -> Range {
+    if d==0.0 {
+        if p.abs()>=h { return Range{leave:0.0} }
+        return Range{}
+    }
+    let a=(-h-p)/d
+    let b=(h-p)/d
+    Range{enter:std.num.min(a,b),leave:std.num.max(a,b)}
+}
+
+// Intersect the open interiors. Riding a face or touching a corner at a
+// single instant has no interval inside the box.
+priv fn square_cast(p:V,d:V,h:V) -> Contact {
+    let x=slab(p.x,d.x,h.x)
+    let y=slab(p.y,d.y,h.y)
+    let z=slab(p.z,d.z,h.z)
+    let t=std.num.max(x.enter,std.num.max(y.enter,z.enter))
+    let leave=std.num.min(x.leave,std.num.min(y.leave,z.leave))
+    if t>1.0 || leave<=std.num.max(0.0,t) { return Contact{} }
+    if t<0.0 { return embedded(p,h,0.0) }
+    let n=if t==x.enter { V{x:direction(-d.x)} }
+          else if t==y.enter { V{y:direction(-d.y)} }
+          else { V{z:direction(-d.z)} }
+    Contact{hit:true,fraction:t,normal:n}
+}
+
+// Same immutable box world as sweep. Each layer word belongs to one row.
+// The margin expands each local half extent independently, preserving
+// square corners. Zero margin is a point cast.
+@export("alpine_collision_grown_box")
+pub fn grown_box(world:[f64],layers:[u32],mask:u32,query:[f64],mut result:[f64]) -> i32 {
+    if world.len()<3 || world[0]!=31001.0 || (world.len()-3)%22!=0 ||
+       layers.len()!=(world.len()-3)/22 || world[1]!=layers.len().to_f64() ||
+       query.len()!=7 || result.len()!=6 { return -1 }
+    let start=read(query,0)
+    let delta=read(query,3)
+    let margin=query[6]
+    if !(magnitude2(start)<=1e24 && magnitude2(delta)<=1e24 && margin>=0.0 && margin<=1e12) { return -1 }
+    let target=sum(start,delta)
+    // A rotated growth cube can project farther than its own half extent.
+    let bound=margin*1.733
+    let lo=vec(std.num.min(start.x,target.x)-bound,std.num.min(start.y,target.y)-bound,
+               std.num.min(start.z,target.z)-bound)
+    let hi=vec(std.num.max(start.x,target.x)+bound,std.num.max(start.y,target.y)+bound,
+               std.num.max(start.z,target.z)+bound)
+    let best=Contact{}
+    let id:f64=0.0
+    for i in 0..layers.len() {
+        if (layers[i] & mask)==0 { continue }
+        let row=3+i*22
+        if hi.x<world[row] || lo.x>world[row+3] || hi.y<world[row+1] ||
+           lo.y>world[row+4] || hi.z<world[row+2] || lo.z>world[row+5] { continue }
+        let center=read(world,row+7)
+        let h=sum(read(world,row+10),vec(margin,margin,margin))
+        let x=read(world,row+13)
+        let y=read(world,row+16)
+        let z=read(world,row+19)
+        let c=square_cast(project(difference(start,center),x,y,z),project(delta,x,y,z),h)
+        if c.hit && (!best.hit || c.fraction<best.fraction) {
+            best=c
+            best.normal=unproject(c.normal,x,y,z)
+            id=world[row+6]
+            if best.fraction==0.0 { break }
+        }
+    }
+    result[0]=id
+    result[1]=best.fraction
+    put(mut result,2,best.normal)
+    result[5]=best.depth
+    if best.hit { 1 } else { 0 }
+}
+
+// Height and displacement are measured along the caller's up axis.
+// Return -1 for clear, -2 for invalid input or the fraction in [0,1].
+@export("alpine_collision_floor")
+pub fn floor_fraction(height:f64,delta:f64,radius:f64,level:f64,skin:f64) -> f64 {
+    if !(height.abs()<=1e12 && delta.abs()<=1e12 && level.abs()<=1e12 &&
+         radius>=0.0 && radius<=1e12 && skin>=0.0 && skin<=1e12) { return -2.0 }
+    let gap=height-level-radius
+    if gap < -skin { return 0.0 }
+    if delta>=0.0 || gap > -delta { return -1.0 }
+    std.num.max(gap,0.0)/(-delta)
+}
+
+// Query is [x, low, z, radius, high]. For clearance the interval is
+// open, for support the bounds are inclusive. Return [id, top] on hit.
+priv fn footprint(world:[f64],layers:[u32],mask:u32,q:[f64],support:bool,mut result:[f64]) -> i32 {
+    if world.len()<3 || world[0]!=31001.0 || (world.len()-3)%22!=0 ||
+       layers.len()!=(world.len()-3)/22 || world[1]!=layers.len().to_f64() ||
+       q.len()!=5 || result.len()!=2 { return -1 }
+    if !(q[0].abs()<=1e12 && q[1].abs()<=1e12 && q[2].abs()<=1e12 &&
+         q[3]>0.0 && q[3]<=1e12 && q[4].abs()<=1e12 &&
+         (q[1]<q[4] || (support && q[1]==q[4]))) { return -1 }
+    if world[2]!=0.0 { return -2 }
+    let found=false
+    let radius=q[3]
+    for i in 0..layers.len() {
+        if (layers[i] & mask)==0 { continue }
+        let row=3+i*22
+        if q[0]+radius<=world[row] || q[0]-radius>=world[row+3] ||
+           q[2]+radius<=world[row+2] || q[2]-radius>=world[row+5] { continue }
+        let top=world[row+4]
+        if support {
+            if top<q[1] || top>q[4] || (found && top<=result[1]) { continue }
+        } else if top<=q[1] || world[row+1]>=q[4] { continue }
+        let relative=vec(q[0]-world[row+7],0.0,q[2]-world[row+9])
+        let local=project(relative,read(world,row+13),read(world,row+16),read(world,row+19))
+        let x=std.num.max(0.0,local.x.abs()-world[row+10])
+        let z=std.num.max(0.0,local.z.abs()-world[row+12])
+        if x*x+z*z>=radius*radius { continue }
+        result[0]=world[row+6]
+        result[1]=top
+        if !support { return 1 }
+        found=true
+    }
+    if found { 1 } else { 0 }
+}
+
+@export("alpine_collision_cylinder")
+pub fn cylinder(world:[f64],layers:[u32],mask:u32,q:[f64],mut result:[f64]) -> i32 {
+    footprint(world,layers,mask,q,false,mut result)
+}
+
+@export("alpine_collision_support")
+pub fn support(world:[f64],layers:[u32],mask:u32,q:[f64],mut result:[f64]) -> i32 {
+    footprint(world,layers,mask,q,true,mut result)
+}

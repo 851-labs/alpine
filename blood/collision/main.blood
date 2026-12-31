@@ -152,6 +152,13 @@ pub fn build(boxes:[f64],mut world:[f64]) -> i32 {
     1
 }
 
+priv fn magnitude2(v:V) -> f64 { v.dot(v) }
+priv fn difference(a:V,b:V) -> V { a.sub(b) }
+priv fn sum(a:V,b:V) -> V { a.add(b) }
+priv fn unproject(n:V,x:V,y:V,z:V) -> V {
+    x.scale(n.x).add(y.scale(n.y)).add(z.scale(n.z))
+}
+
 priv fn project(v:V,x:V,y:V,z:V) -> V { vec(v.dot(x),v.dot(y),v.dot(z)) }
 
 // Query and result are disjoint host arrays. Reject unsupported worlds as
@@ -189,8 +196,7 @@ pub fn sweep(world:[f64],query:[f64],mut result:[f64]) -> i32 {
         let c=cast(project(start.sub(center),x,y,z),project(delta,x,y,z),h,radius)
         if c.hit && (!best.hit || c.fraction<best.fraction) {
             best=c
-            let n=c.normal
-            best.normal=x.scale(n.x).add(y.scale(n.y)).add(z.scale(n.z))
+            best.normal=unproject(c.normal,x,y,z)
             id=world[row+6]
             if best.fraction==0.0 { break }
         }

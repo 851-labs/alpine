@@ -117,6 +117,85 @@ void analytic() {
           {6,1./3, -1,0,0, 0});
 }
 
+void masked_queries() {
+    const World world = build({box(23), box(42, 0, 1, 0)});
+    const uint32_t layers[] = {1, 0x80000000u};
+    const double q[] = {-2, 1.1, 1.1, 4, 0, 0, .125};
+    Contact result{};
+    auto grown = [&](uint32_t mask) {
+        return alpine_collision_grown_box(world.data(), world.size(), layers, 2, mask,
+                                          q, 7, result.data(), result.size());
+    };
+    require(grown(1)==1 && result[0]==23 && result[1]==.21875 && result[2]==-1,
+            "square corner hit");
+    require(grown(layers[1])==1 && result[0]==42 && result[1]==.21875,
+            "high layer bit");
+    require(grown(0)==0 && !alpine_collision_last_trap_code(), "mask excludes all");
+    require(alpine_collision_grown_box(world.data(),world.size(),layers,1,1,
+                                       q,7,result.data(),6)==-1, "short layer array");
+    require(alpine_collision_floor(1.25,-2,.25,0,.00001)==.5, "floor crossing");
+    const double band[] = {0, 1, 0, .4, 2};
+    double found[2]{};
+    require(alpine_collision_cylinder(world.data(),world.size(),layers,2,1,
+                                      band,5,found,2)==0, "flush feet");
+    require(alpine_collision_cylinder(world.data(),world.size(),layers,2,UINT32_MAX,
+                                      band,5,found,2)==1 && found[0]==42, "blocking step");
+    require(alpine_collision_support(world.data(),world.size(),layers,2,UINT32_MAX,
+                                     band,5,found,2)==1 && found[0]==42 && found[1]==2,
+            "highest in reach");
+    require(alpine_collision_support(world.data(),world.size(),layers,2,1,
+                                     band,5,found,2)==1 && found[0]==23 && found[1]==1,
+            "lowest reachable boundary");
+    const World yaw = build({{8, 0,0,0, 1,1,1, .8,0,-.6, 0,1,0, .6,0,.8}});
+    // The expanded corner projects more than the margin onto world X.
+    const double rotated[] = {1.565,0,.224, 0,0,0, .125};
+    require(alpine_collision_grown_box(yaw.data(),yaw.size(),layers,1,1,rotated,7,
+                                       result.data(),6)==1 && result[0]==8,
+            "rotated growth survives broad phase");
+}
+
+void shared_layers() {
+    constexpr size_t count=170;
+    std::vector<Box> boxes;
+    std::vector<uint32_t> layers;
+    for (size_t i=0; i<count; ++i) {
+        const double x=10*(i%17), z=10*(i/17);
+        boxes.push_back({double(100+i),x,0,z, 1,1,1, .8,0,-.6, 0,1,0, .6,0,.8});
+        layers.push_back(1u<<(i%4));
+    }
+    const auto world=build(boxes);
+    const auto before=world;
+    const auto original=layers;
+    std::array<std::thread,4> workers;
+    for (size_t t=0; t<workers.size(); ++t) {
+        workers[t]=std::thread([&,t] {
+            const uint32_t mask=1u<<t;
+            for (size_t n=0; n<count*8; ++n) {
+                const auto i=(n+t*17)%count;
+                const auto &b=boxes[i];
+                const int hit=(i%4==t);
+                const double path[]={b[1]-2.4,0,b[3]+1.8, 4.8,0,-3.6, .125};
+                const double band[]={b[1],0,b[3],.25,2};
+                double out[6]{};
+                auto ok=alpine_collision_grown_box(world.data(),world.size(),layers.data(),count,
+                                                     mask,path,7,out,6);
+                require(ok==hit && !alpine_collision_last_trap_code() &&
+                        (!hit || (out[0]==b[0] && std::abs(out[1]-.3125)<1e-12)),
+                        "shared rotated cast");
+                for (auto query : {alpine_collision_cylinder,alpine_collision_support}) {
+                    ok=query(world.data(),world.size(),layers.data(),count,mask,band,5,out,2);
+                    require(ok==hit && !alpine_collision_last_trap_code() &&
+                            (!hit || (out[0]==b[0] && out[1]==1)), "shared footprint");
+                }
+            }
+        });
+    }
+    for (auto& w:workers) w.join();
+    require(world==before && layers==original,"shared geometry or masks mutated");
+    std::printf("collision_layers boxes=%zu readers=%zu queries=%zu\n",
+                count,workers.size(),count*8*3*workers.size());
+}
+
 void invalid_inputs() {
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
@@ -282,6 +361,8 @@ void static_fixtures() {
 int main() {
     analytic();
     invalid_inputs();
+    masked_queries();
+    shared_layers();
     static_fixtures();
     parity();
     readers();

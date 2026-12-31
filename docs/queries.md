@@ -17,7 +17,9 @@ make queries-build  # just build/queries/alpine_collision.{a,h}
 The [host test](../tests/collision_host.cpp) checks analytic contacts, bad
 inputs, 4,002 comparisons with the native axis-aligned API, and four readers
 sharing 300 boxes. It compares all 19,200 queries with serial results and
-verifies that the world bytes did not change. The rate it prints is specific
+verifies that the world bytes did not change. Four readers with different
+masks also check 16,320 casts, overlaps and support queries against 170
+rotated boxes. The rate printed for the original 300-box trial is specific
 to a sparse grid with half hits and half misses. There is no timing threshold.
 
 ## First cast
@@ -93,3 +95,61 @@ Y components in its local X and Z axes. The check applies to the whole world,
 even distant boxes, so an unsupported obstacle cannot silently disappear.
 Height fields and moving solids need separate handling. The test compares
 readers within one build. It does not establish bitwise agreement across CPUs.
+
+## Match a square collision margin
+
+Some movement systems cast a point against a box expanded on each local
+axis. This keeps corners square. It also blocks some paths that a rolling
+ball clears. Choose the shape explicitly. On a cube spanning [−1,1] on each
+axis, the path from (−2,1.1,1.1) to (2,1.1,1.1) with margin 0.125 enters the
+grown box at fraction 0.21875. A sphere of the same radius misses.
+
+Keep one immutable array of 32-bit layer words alongside the world, one
+per box in the same order. Pass the array and its element count after the
+world, then a 32-bit mask. A box participates if any selected bit is set.
+Choose a mask per call. Distinct projectile, visibility and movement tests
+can share all geometry.
+
+```c
+const uint32_t layers[] = {4};
+const double path[] = {-2,1.1,1.1, 4,0,0, 0.125};
+double hit[6];
+int status = alpine_collision_grown_box(world, n, layers, 1, 4, path, 7, hit, 6);
+```
+
+The seven query values are center, displacement and nonnegative margin.
+The output follows the same six-value layout as `sweep`. A zero margin casts
+a point. Starting inside blocks at zero. Touching a face and moving parallel
+or away is free. An isolated tangent has no interval inside the solid.
+
+For a horizontal floor pass scalar heights and vertical displacement to
+`alpine_collision_floor(height, delta, radius, level, skin)`. Use the
+earlier of the two valid hits. The result is a fraction in [0,1], −1 for
+clear or −2 for invalid input. A start below the surface by more than
+`skin` returns zero even while rising. A shallow overlap moving out is free.
+The caller decides whether to include the floor and which up axis to use.
+
+## Check standing room and support
+
+Use `alpine_collision_cylinder` and `alpine_collision_support` with the same
+world, layer words and mask as `grown_box`. Pass a five-double query
+`[x, lowY, z, radius, highY]` followed by a two-double result. For each
+slice, pass its element count immediately after the pointer. Both return
+1 on a hit and write the solid ID and top height. Status 0, −1 and −2 have
+the same meaning as for a capsule sweep. Only upright boxes are supported.
+
+- Cylinder overlap requires the open height intervals and the circular
+  footprint to overlap. Touching is clear. Pass the desired bottom and top
+  after applying your own clearance margins. A flat cylinder end can catch
+  a step that a rounded capsule misses.
+- Support picks the highest top in the inclusive interval under the same
+  circular footprint. Set the interval from the lowest acceptable footing
+  to the highest reachable step. Equal heights keep input order. This
+  query never moves the character.
+
+For an engine with +Z up, map world points and each box basis vector
+`(x,y,z)` to `(x,z,−y)` before building. Keep local half extents paired with
+their axes. The local vertical axis must occupy the Y slot, so for an input
+with local Z up, reorder the transformed basis to X, Z, −Y and half
+extents to X, Z, Y. Pass the same rotation for positions and displacements
+and transform normals back with `(x,−z,y)`.
