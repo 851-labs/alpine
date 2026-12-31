@@ -1,0 +1,6 @@
+Package {
+    name: "pane"
+    entry: "pane.main"
+    deps: [Dep { name: "glazing" },Dep { name: "nook" },Dep { name: "finish" },
+           Dep { name: "surface" },Dep { name: "atelier" }]
+}

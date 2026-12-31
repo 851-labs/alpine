@@ -1,0 +1,115 @@
+namespace pane
+
+// Metres, pane in Z=0, opening 2.36 x 1.92. A paper star hangs 44 cm
+// behind the pane. The painted reference freezes the room at normal incidence.
+priv fn room(p:atelier.V,d:atelier.V,star:bool) -> atelier.V {
+    let q=p.add(d.scale(-0.44/d.z))
+    let x=q.x+0.4
+    let y=q.y-0.10
+    if star {
+        if x.abs()<0.005 && y>0.14 { return atelier.v(0.108,0.053,0.012) }
+        let a=std.num.min(x.abs(),y.abs())
+        let b=std.num.max(x.abs(),y.abs())
+        if b+1.75*a<0.278 || a+2.9*(b-a)<0.127 {
+            if a*a+b*b<0.00095 { return atelier.v(3.3,1.9,0.51) }
+            let gold=if x*y<0.0 { 1.0 } else { 0.42 }
+            return atelier.v(1.28,0.093,0.018).scale(gold)
+        }
+    }
+    nook.interior(p.add(atelier.v(-1.05,1.78,0.0)),d)
+}
+
+priv fn response(m:glazing.Pane,p:atelier.V,ray:atelier.V,thin:bool,star:bool,sun:f64) -> atelier.V {
+    let n=atelier.V{z:1.0}
+    let eye=ray.scale(-1.0)
+    let key=surface.unit(atelier.v(-0.62,0.13,1.0))
+    let rim=p.add(key.scale(0.11/key.z))
+    let visible=if rim.x.abs()<1.18 && rim.y.abs()<0.96 { sun } else { 0.0 }
+    let r=surface.reflection(eye,n)
+    let sky=atelier.v(0.07,0.19,0.30).mix(atelier.v(1.24,1.97,2.91),nook.smooth(0.5+2.8*r.y))
+    let light=glazing.Light{eye,key,normal:n,sky,sun:atelier.v(19.0,13.3,7.6).scale(visible)}
+    if thin { return glazing.thin(m,light,room(p,ray,star)) }
+    let paint=surface.product(room(p,atelier.V{z:-1.0},true),m.tint).scale(0.94)
+    glazing.painted(m,light,paint)
+}
+
+priv fn sample(m:glazing.Pane,p:atelier.V,ray:atelier.V,thin:bool,sun:f64) -> atelier.V {
+    let edge=std.num.min(1.18-p.x.abs(),0.96-p.y.abs())
+    let copper=atelier.v(1.23,0.56,0.16)
+    let teal=atelier.v(0.02,0.137,0.171)
+    if edge< -0.16 {
+        let v=p.y*4.5
+        let k=v-v.floor()
+        return atelier.v(0.27,0.103,0.048).scale((0.7+0.18*(v.floor()*4.1).sin())*
+            (0.53+0.47*nook.smooth(k*13.0))*(0.54+0.46*nook.smooth((-edge-0.16)*6.0)))
+    }
+    if edge<0.0 {
+        if (edge+0.118).abs()<0.009 { return copper }
+        return teal.scale(0.58+0.44*(edge*56.0).sin()+0.63*nook.smooth(-edge*13.0))
+    }
+    if (p.y-0.54).abs()<0.023 || (p.y>0.54 && (p.x.abs()-0.43).abs()<0.02) { return teal }
+    let color=response(m,p,ray,thin,true,sun)
+    color.scale(0.56+0.44*nook.smooth(edge*9.0))
+}
+
+pub fn render(m:glazing.Pane,tick:u64) -> Vec<u8> {
+    let phase=(tick%96).to_f64()*6.283185307179586/96.0
+    let yaw=0.55*(1.0-phase.cos())
+    let sun=nook.smooth(0.5+1.1*phase.sin())
+    let forward=atelier.v(-yaw.sin(),0.0,-yaw.cos())
+    let right=atelier.v(yaw.cos(),0.0,-yaw.sin())
+    let eye=forward.scale(-4.0)
+    let data=Vec.filled<u8>(1152*576*3,0)
+    for y in 0..576 {
+        let row=forward.scale(818.0).add(atelier.V{y:287.5-y.to_f64()})
+        for x in 0..576 {
+            let ray=surface.unit(row.add(right.scale(x.to_f64()-287.5)))
+            let p=eye.add(ray.scale(-eye.z/ray.z))
+            for j in 0..2 {
+                let c=sample(m,p,ray,j==1,sun)
+                if (j==0 && x>=574) || (j==1 && x<2) { c=atelier.V{} }
+                let k=3*(y*1152+j*576+x)
+                data[k]=nook.display(c.x)
+                data[k+1]=nook.display(c.y)
+                data[k+2]=nook.display(c.z)
+            }
+        }
+    }
+    data
+}
+
+@derive(std.Json)
+pub struct Probe {
+    pass:bool, shift_m:f64, painted_delta:f64, thin_delta:f64
+    sun_delta:f64, painted_sun_delta:f64, grazing_delta:f64
+}
+
+// Project the same point of the star onto the pane for two camera positions.
+// Switching the star affects only the real room. The paint remains fixed.
+pub fn probe(m:glazing.Pane) -> Probe {
+    let center=atelier.v(-0.40,0.10,-0.44)
+    let eye=atelier.v(3.4641016151377544,0.0,2.0)
+    let ray=surface.unit(center.sub(eye))
+    let p=eye.add(ray.scale(-eye.z/ray.z))
+    let shift=p.x-center.x*4.0/4.44
+    let t=response(m,p,ray,true,true,0.0).sub(response(m,p,ray,true,false,0.0)).length()
+    let fixed=response(m,p,ray,false,true,0.0).sub(response(m,p,ray,false,false,0.0)).length()
+    let mid=atelier.V{}
+    let view=surface.unit(atelier.v(-0.62,0.13,-1.0))
+    let sun=response(m,mid,view,true,true,1.0).sub(response(m,mid,view,true,true,0.0)).length()
+    let paint=response(m,mid,view,false,true,1.0).sub(response(m,mid,view,false,true,0.0)).length()
+    let light=glazing.Light{eye:atelier.V{z:1.0},normal:atelier.V{z:1.0},key:atelier.V{z:1.0},
+        sun:atelier.V{},sky:atelier.v(1.0,1.0,1.0)}
+    let face=glazing.thin(m,light,atelier.V{})
+    light.eye=atelier.v(0.9659258262890683,0.0,0.25881904510252074)
+    let grazing=glazing.thin(m,light,atelier.V{}).x-face.x
+    Probe{pass:shift>0.5 && t>0.4 && fixed==0.0 && sun>0.05 && paint>0.05 && grazing>0.1,
+        shift_m:shift,painted_delta:fixed,thin_delta:t,sun_delta:sun,painted_sun_delta:paint,grazing_delta:grazing}
+}
+
+test "an oblique ray sees the displaced star through the pane only" {
+    let p=glazing.Pane{tint:atelier.v(0.65,0.82,0.95),roughness:0.12,transmission:0.94,ior:1.49}
+    assert probe(p).pass
+    p.transmission=0.0
+    assert !probe(p).pass
+}

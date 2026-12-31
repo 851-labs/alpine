@@ -1,0 +1,25 @@
+namespace pane
+
+pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    provide { std.sys.Host } {
+        let args=std.os.args()
+        atelier.need(args.len()>=2,"pane check|film PART or pane render PART TICK OUT.ppm")?
+        let mat=finish.read(args[1])?.tile()?.material
+        let p=glazing.Pane{tint:mat.base,roughness:mat.roughness,ior:mat.ior,transmission:mat.transmission}
+        if args[0]=="check" && args.len()==2 {
+            let result=probe(p)
+            std.sys.Stdio.write_out(std.json.encode(result))?
+            std.sys.Stdio.write_out("\n")?
+            if !result.pass { std.sys.Process.exit(1) }
+        } else if args[0]=="film" && args.len()==2 {
+            for i in 0..96 { std.sys.Stdio.write_out(render(p,i))? }
+        } else {
+            atelier.need(args[0]=="render" && args.len()==4 && args[3].ends_with(".ppm"),"expected render PART TICK OUT.ppm")?
+            let tick=std.num.parse_u64(args[2]) catch { _ => fail .Invalid("invalid tick") }
+            let data=std.bytes.Bytes.new()
+            data.push_str("P6\n1152 576\n255\n")
+            data.push_bytes(render(p,tick))
+            std.sys.Fs.write(args[3],data.into_vec())?
+        }
+    }
+}

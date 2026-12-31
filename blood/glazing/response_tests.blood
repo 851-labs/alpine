@@ -1,0 +1,58 @@
+namespace glazing
+
+priv fn clear_pane() -> Pane {
+    Pane{tint:atelier.v(1.0,1.0,1.0),roughness:0.12,transmission:1.0,ior:1.5}
+}
+
+priv fn front_light() -> Light {
+    let n=atelier.V{z:1.0}
+    Light{eye:n,normal:n,key:n,sun:atelier.V{},sky:atelier.V{x:1.0}}
+}
+
+test "changing the view behind glass changes only tinted transmission" {
+    let p=clear_pane()
+    p.tint=atelier.v(0.5,1.0,0.25)
+    p.transmission=0.5
+    let l=front_light()
+    let dark=thin(p,l,atelier.V{})
+    let bright=thin(p,l,atelier.v(2.0,1.0,1.0))
+    assert bright.sub(dark).sub(atelier.v(0.48,0.48,0.12)).length()<1e-8
+    p.transmission=0.0
+    assert thin(p,l,atelier.V{y:1.0}).sub(dark).length()<1e-8
+}
+
+test "IOR sets normal reflection and sky takes over at grazing" {
+    let p=clear_pane()
+    let l=front_light()
+    let behind=atelier.V{y:1.0}
+    assert thin(p,l,behind).sub(atelier.v(0.04,0.96,0.0)).length()<1e-8
+    p.ior=2.0
+    assert (thin(p,l,behind).x-1.0/9.0).abs()<1e-8
+    l.eye=atelier.V{x:1.0}
+    assert thin(p,l,behind).sub(l.sky).length()<1e-8
+}
+
+test "shadow and sun direction switch the highlight on both finishes" {
+    let p=clear_pane()
+    let l=front_light()
+    let black=atelier.V{}
+    assert thin(p,l,black).z==0.0 && painted(p,l,black).z==0.0
+    l.sun=atelier.V{z:8.0}
+    assert thin(p,l,black).z>0.1 && painted(p,l,black).z>0.1
+    l.key=atelier.v(0.8,0.0,0.6)
+    assert thin(p,l,black).z<0.001 && painted(p,l,black).z<0.001
+    l.key=atelier.V{z:-1.0}
+    assert thin(p,l,black).z==0.0 && painted(p,l,black).z==0.0
+}
+
+test "opaque paint keeps its frozen color and fixed reflectance" {
+    let p=clear_pane()
+    let l=front_light()
+    let frozen=atelier.V{y:1.0}
+    let expected=atelier.v(0.03,0.97,0.0)
+    assert painted(p,l,frozen).sub(expected).length()<1e-8
+    p.tint=atelier.V{}
+    p.transmission=0.0
+    p.ior=2.0
+    assert painted(p,l,frozen).sub(expected).length()<1e-8
+}

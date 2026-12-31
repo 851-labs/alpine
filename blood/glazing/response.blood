@@ -1,0 +1,44 @@
+namespace glazing
+
+// Linear tint, roughness and transmission in [0,1]. IOR relative to air.
+@derive(Copy)
+pub struct Pane {
+    tint:atelier.V, roughness:f64, transmission:f64, ior:f64
+}
+
+// Unit directions point out from the surface, with normal facing eye.
+// Supply shadowed sun and sky sampled along the reflection, both linear HDR.
+@derive(Copy)
+pub struct Light {
+    eye:atelier.V, normal:atelier.V, key:atelier.V, sun:atelier.V, sky:atelier.V
+}
+
+priv fn fresnel(f0:f64,cosine:f64) -> f64 {
+    let t=1.0-surface.sat(cosine)
+    f0+(1.0-f0)*t*t*t*t*t
+}
+
+priv fn composite(base:atelier.V,roughness:f64,f0:f64,l:Light) -> atelier.V {
+    let color=base.mix(l.sky,fresnel(f0,l.normal.dot(l.eye)))
+    let nl=surface.sat(l.normal.dot(l.key))
+    if nl<=0.0 { return color }
+    let h=surface.unit(l.eye.add(l.key))
+    // Limit the peak gain as the Blinn lobe narrows. Preserve HDR for the host.
+    let r=surface.sat(roughness)
+    let power=2.0/(0.004+r*r)
+    let lobe=surface.sat(l.normal.dot(h)).pow(power)
+    let gain=0.65/(1.0+4.0*r*r)
+    color.add(l.sun.scale(gain*nl*lobe*fresnel(f0,l.eye.dot(h))))
+}
+
+// Sample behind along the original sight line. Tint only the transmitted light.
+pub fn thin(p:Pane,l:Light,behind:atelier.V) -> atelier.V {
+    let f=(p.ior-1.0)/(p.ior+1.0)
+    let base=surface.product(behind,p.tint).scale(surface.sat(p.transmission))
+    composite(base,p.roughness,f*f,l)
+}
+
+// Supply a frozen linear paint color and the two-tone sky sample in l.sky.
+pub fn painted(p:Pane,l:Light,paint:atelier.V) -> atelier.V {
+    composite(paint,p.roughness,0.03,l)
+}

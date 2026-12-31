@@ -46,6 +46,7 @@ for native dependencies. Pick the checks that cover your change.
 | Changed area | Check |
 | --- | --- |
 | [Modular buildings](docs/workshop.md) | `make workshop-test` for geometry and ray queries, `make workshop-proof` for independent edits and failed joins, `make workshop-draft` to preview, `make workshop-capture` for motion |
+| [Thin windows](docs/pane.md) | `make pane-test` for shading, `make pane` for light and visibility controls, `make pane-capture` for the moving comparison |
 | [Material transfer](docs/nook.md#check-the-files-going-into-a-renderer) | `make transfer-test` for byte checks and color decoding, `make nook-transfer` for the actual wood maps |
 | [Repeating finishes](docs/nook.md) | `make nook-test` for wrap and motion, `make nook-compare` for six-metre panels, `make nook` for two lighting angles and `make nook-capture` for the window sweep |
 | [Stylized surface shading and maps](docs/glint.md) | `make glint-test` for lighting, detail and color space, `make glint` for the gallery, `make glint-wood` for one material and `make glint-capture` for the moving camera |
