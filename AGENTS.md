@@ -57,6 +57,7 @@ for native dependencies. Pick the checks that cover your change.
 | [Multiplayer](docs/multiplayer.md), transport or game views | `make multiplayer-test` for room and wire tests, `make multiplayer` for the separate-process demo |
 | [Prediction and interpolation](docs/prediction.md) | `make multiplayer-test` for deterministic replay, `make multiplayer-latency` for timed clients, `make multiplayer-capture` for a replay and `make auction` for a second game |
 | [UDP loopback](docs/live.md) | `make replication-live-test` for the schedule and packet tests, `make replication-live` for wall time, byte counts and per-player checks across 13 processes |
+| [Remote snapshot sampling](docs/playout.md) | `make replica-test` for visibility and expiry, `make replication-playout` for loss and jitter |
 | [Redundant inputs](docs/commands.md) | `make replica-test` for packet handling, `make replication-inputs` for release recovery and explicit skips |
 | [Snapshot replication](docs/replication.md) | `make replica-test` for packet checks, `make replication-test` for game views, `make replication` for the 12-player traffic and recovery trial and `make replication-budget` for a 48-byte limit |
 | [Native client handles](docs/native-client.md) | `make native-client` links the generated C ABI and exercises simultaneous clients, correction, reset and rejoin |

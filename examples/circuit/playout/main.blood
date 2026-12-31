@@ -1,0 +1,66 @@
+namespace playout
+
+@derive(std.Json)
+pub struct Report {
+    snapshot_hz:u64=20, render_hz:u64=60, delay_frames:u64=5
+    received:u64=0, lost:u64=0, samples:u64=0
+    held_stalls:u64=0, smooth_stalls:u64=0
+    held_peak_third_dm:i32=0, smooth_peak_third_dm:i32=0
+}
+
+// Pilot 2 stays on viewer 1's radar. Only interpolate distance, forward
+// across the finish line. Thirds of a decimetre resolve each render step.
+priv fn positions(b:replica.Bracket) -> (i32,i32) fails { replica.Fault } {
+    for pair in b.rows {
+        if pair.before.id!=2 { continue }
+        let x=pair.before.fields[0]*3
+        let travel=(pair.after.fields[0]*3+3600-x)%3600
+        let offset=travel*b.elapsed.to_i32()/b.span.to_i32()
+        return (x,(x+offset)%3600)
+    }
+    fail replica.Fault.Invalid("pilot 2 missing at sequence ${b.from_seq}")
+}
+
+pub fn main() fails { std.sys.IoError, replica.Fault } {
+    let stats=Report{}
+    let buffer=replica.playout(6)
+    let last_held:i32=0
+    let last_smooth:i32=0
+    for now in 0..605 {
+        let tick=now/3
+        // Each packet's delay fits within its three-frame send interval.
+        if now%3==tick%3 {
+            if tick%11==10 {
+                stats.lost=stats.lost+1
+            } else {
+                let frame=replica.Frame{seq:tick+1,rows:circuit.project(tick,1,0)}
+                replica.require(buffer.push(tick*3,move frame)?,"late tick $tick")?
+                stats.received=stats.received+1
+            }
+        }
+        if now<stats.delay_frames { continue }
+        if buffer.sample(now-stats.delay_frames) is .Some(b) {
+            let (held,smooth)=positions(b)?
+            if stats.samples>0 {
+                let h=(held+3600-last_held)%3600
+                let s=(smooth+3600-last_smooth)%3600
+                if h==0 { stats.held_stalls=stats.held_stalls+1 }
+                if s==0 { stats.smooth_stalls=stats.smooth_stalls+1 }
+                stats.held_peak_third_dm=std.num.max(stats.held_peak_third_dm,h)
+                stats.smooth_peak_third_dm=std.num.max(stats.smooth_peak_third_dm,s)
+            }
+            last_held=held
+            last_smooth=smooth
+            stats.samples=stats.samples+1
+        } else {
+            fail replica.Fault.Invalid("no sample at render frame $now")
+        }
+    }
+    replica.require(stats.samples==600 && stats.lost>0,"incomplete playout trial")?
+    replica.require(stats.smooth_stalls<stats.held_stalls &&
+        stats.smooth_peak_third_dm<stats.held_peak_third_dm,"playout regression")?
+    provide { std.sys.Host } {
+        std.sys.Stdio.write_out(std.json.encode(stats))?
+        std.sys.Stdio.write_out("\n")?
+    }
+}

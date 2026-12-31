@@ -1,0 +1,82 @@
+namespace replica
+
+priv struct TimedFrame { time:u64, frame:Frame }
+
+// Use one per viewer and session. All times use the game's clock units.
+pub struct Playout {
+    priv max_gap:u64
+    priv history:Vec<TimedFrame> = []
+}
+
+pub fn playout(max_gap:u64) -> Playout { Playout{max_gap} }
+
+pub struct RowPair { before:Row, after:Row }
+pub struct Bracket {
+    from_seq:u64, to_seq:u64, elapsed:u64, span:u64
+    rows:Vec<RowPair> = []
+}
+
+// Intersect every retained view with the new projection. Once retired,
+// an ID cannot reappear in an old sample, even if it returns next tick.
+priv fn retire_rows(mut old:Vec<Row>,visible:[Row]) {
+    let j=0u64
+    let keep=0u64
+    for i in 0..old.len() {
+        while j<visible.len() && visible[j].id<old[i].id { j=j+1 }
+        if j==visible.len() { break }
+        if visible[j].id!=old[i].id || visible[j].fields.len()!=old[i].fields.len() { continue }
+        if keep!=i {
+            let row=old[i].clone()
+            old[keep]=move row
+        }
+        keep=keep+1
+    }
+    old.truncate(keep)
+}
+
+pub fn Playout.push(mut p:Playout,time:u64,move frame:Frame) -> bool fails { Fault } {
+    let n=p.history.len()
+    require(frame.seq>0 && frame.seq<=4294967295,"invalid playout sequence")?
+    if n>0 && (frame.seq<=p.history[n-1].frame.seq || time<=p.history[n-1].time) {
+        return false
+    }
+    validate(frame.rows)?
+    if n>0 && time-p.history[n-1].time>p.max_gap {
+        p.history.truncate(0)
+    } else if n==32 {
+        p.history.drop_front(1)
+    }
+    for i in 0..p.history.len() {
+        retire_rows(mut p.history[i].frame.rows,frame.rows)
+    }
+    p.history.push(TimedFrame{time,frame:move frame})
+    true
+}
+
+// Exact hits and bounded holds return identical endpoints and 0/1.
+// No extrapolation, preview of new IDs or game-specific field arithmetic.
+pub fn Playout.sample(p:Playout,time:u64) -> Option<Bracket> {
+    let n=p.history.len()
+    if n==0 || time<p.history[0].time { return .None }
+    let i=n-1
+    while p.history[i].time>time { i=i-1 }
+    let a=p.history[i]
+    let age=time-a.time
+    if age>p.max_gap { return .None }
+    let k=i
+    if age>0 && i+1<n { k=i+1 }
+    let b=p.history[k]
+    let result=Bracket{from_seq:a.frame.seq,to_seq:b.frame.seq,elapsed:0,span:1}
+    if k!=i {
+        result.elapsed=age
+        result.span=b.time-a.time
+    }
+    let j=0u64
+    for row in a.frame.rows {
+        while j<b.frame.rows.len() && b.frame.rows[j].id<row.id { j=j+1 }
+        if j<b.frame.rows.len() && b.frame.rows[j].id==row.id {
+            result.rows.push(RowPair{before:row.clone(),after:b.frame.rows[j].clone()})
+        }
+    }
+    .Some(move result)
+}

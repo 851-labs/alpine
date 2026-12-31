@@ -1,0 +1,5 @@
+Package {
+    name: "playout"
+    entry: "playout.main"
+    deps: [Dep { name: "circuit" },Dep { name: "replica" }]
+}

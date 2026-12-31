@@ -29,3 +29,12 @@ $(input_demo): $(foreach pkg,$(input_packages),$(wildcard $(pkg)/*.blood) $(pkg)
 .PHONY: replication-inputs
 replication-inputs: $(input_demo)
 	$(input_demo)
+
+playout_demo := $(circuit_dir)/playout
+playout_packages := examples/circuit/playout examples/circuit blood/replica
+$(playout_demo): $(foreach pkg,$(playout_packages),$(wildcard $(pkg)/*.blood) $(pkg)) tools/blood.sh
+	bash tools/blood.sh examples/circuit/playout $(circuit_dir) playout exe examples/circuit blood/replica
+
+.PHONY: replication-playout
+replication-playout: $(playout_demo)
+	$(playout_demo)
