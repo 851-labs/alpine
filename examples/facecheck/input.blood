@@ -1,0 +1,84 @@
+namespace facecheck
+
+@derive(std.Json)
+priv struct Sample {
+    tick:u64, head:Vec<f64>, points:Vec<f64>, target:Vec<f64> = []
+}
+
+@derive(std.Json)
+priv struct Take {
+    version:u64, limit:f64, names:Vec<str>, neutral:Vec<f64>, samples:Vec<Sample>
+}
+
+// Typed decoding skips unknown fields. In particular, a misspelled target
+// would silently compare an expression to the neutral face.
+priv fn inspect_samples(array:std.json.Cursor) fails { std.json.Bad,atelier.Issue } {
+    let samples=array
+    let i=0u64
+    loop {
+        if samples.next_elem()? is .Some(item) {
+            let sample=item
+            loop {
+                if sample.next_field()? is .Some(f) {
+                    if !f.key_eq("tick") && !f.key_eq("head") &&
+                        !f.key_eq("points") && !f.key_eq("target") {
+                        fail .Invalid("sample $i unknown field ${std.json.encode(f.key_str()?)}")
+                    }
+                } else { break }
+            }
+            i=i+1
+        } else { break }
+    }
+}
+
+priv fn inspect(text:str) fails { std.json.Bad,atelier.Issue } {
+    let root=std.json.Cursor.new(text)
+    loop {
+        if root.next_field()? is .Some(f) {
+            if f.key_eq("samples") { inspect_samples(f.value)? }
+            else if !f.key_eq("version") && !f.key_eq("limit") &&
+                !f.key_eq("names") && !f.key_eq("neutral") {
+                fail .Invalid("unknown field ${std.json.encode(f.key_str()?)}")
+            }
+        } else { break }
+    }
+}
+
+priv fn xyz(values:[f64],offset:u64) -> atelier.V {
+    atelier.v(values[offset],values[offset+1],values[offset+2])
+}
+
+priv fn evaluate(data:Take) -> atelier.FaceReport fails { atelier.Issue } {
+    atelier.need(data.version==1,"expected facecheck version 1")?
+    let count=data.names.len()
+    let width=count*3
+    atelier.need(data.neutral.len()==width,"neutral needs $width coordinates")?
+    let take=atelier.FaceTake{limit:data.limit,landmarks:[],samples:[]}
+    for i in 0..count {
+        take.landmarks.push(atelier.FaceLandmark{name:data.names[i].clone(),neutral:xyz(data.neutral,i*3)})
+    }
+    for s in data.samples {
+        let tick=s.tick
+        atelier.need(s.head.len()==12,"head needs 12 values at tick $tick")?
+        atelier.need(s.points.len()==width,"expected $width coordinates in points at tick $tick")?
+        atelier.need(s.target.len()==0 || s.target.len()==width,"target needs $width coordinates at tick $tick")?
+        let head=atelier.Pose{p:xyz(s.head,0),x:xyz(s.head,3),y:xyz(s.head,6),z:xyz(s.head,9)}
+        let sample=atelier.FaceSample{tick,head,points:[]}
+        for i in 0..count {
+            sample.points.push(xyz(s.points,i*3))
+            if s.target.len()>0 { sample.target.push(xyz(s.target,i*3)) }
+        }
+        take.samples.push(move sample)
+    }
+    take.check()?
+}
+
+pub fn check(text:str) -> atelier.FaceReport fails { atelier.Issue } {
+    try {
+        inspect(text)?
+        evaluate(std.json.decode<Take>(text)?)?
+    } catch {
+        std.json.Bad {at,expected,..} => fail .Invalid("expected $expected at byte $at")
+        atelier.Issue.Invalid {reason} => fail .Invalid(reason.clone())
+    }
+}

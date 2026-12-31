@@ -1,0 +1,50 @@
+namespace facecheck
+
+@derive(std.Json)
+priv struct Report {
+    pass:bool, checked:u64, failed:u64, first_tick:Option<u64>
+    point:str, tick:u64, worst:f64
+}
+
+priv fn run(path:str) -> bool needs { std.sys.Fs,std.sys.Stdio }
+    fails { atelier.Issue,std.sys.IoError,std.Malformed } {
+    let text=if path=="-" { std.sys.Stdio.read_all_bytes(67108864)?.to_str()? }
+             else { std.sys.Fs.read_text(path)? }
+    let r=check(text)?
+    let report=Report{pass:r.pass,checked:r.checked,failed:r.failed,
+        first_tick:if r.pass { .None } else { .Some(r.first_tick) },
+        point:r.point.clone(),tick:r.tick,worst:r.worst}
+    std.sys.Stdio.write_out(std.json.encode(report))?
+    std.sys.Stdio.write_out("\n")?
+    r.pass
+}
+
+pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    provide { std.sys.Host } {
+        let args=std.os.args()
+        if args.len()!=2 || args[0]!="check" {
+            std.sys.Stdio.eprintln("usage: facecheck check FILE|-")
+            std.sys.Process.exit(2)
+            return
+        }
+        let path=args[1]
+        let passed=run(path) catch {
+            atelier.Issue.Invalid {reason} => {
+                std.sys.Stdio.eprintln("$path $reason")
+                std.sys.Process.exit(2)
+                return
+            }
+            std.sys.IoError {kind,..} => {
+                std.sys.Stdio.eprintln("$path I/O error $kind")
+                std.sys.Process.exit(2)
+                return
+            }
+            _ => {
+                std.sys.Stdio.eprintln("$path invalid input encoding")
+                std.sys.Process.exit(2)
+                return
+            }
+        }
+        if !passed { std.sys.Process.exit(1) }
+    }
+}

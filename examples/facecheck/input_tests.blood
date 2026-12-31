@@ -1,0 +1,26 @@
+namespace facecheck
+
+priv fn rejection(text:str) -> str {
+    try {
+        let unexpected=check(text)?
+        ""
+    } catch { atelier.Issue.Invalid {reason} => reason.clone() }
+}
+
+test "a target applies only on its own tick and worst drift can follow the first" {
+    let text=r#"{"version":1,"names":["lip"],"neutral":[2,-10,8],"limit":1,"samples":[{"tick":7,"head":[100,40,-20,0,0,-1,0,1,0,1,0,0],"points":[108,24,-22],"target":[2,-16,8]},{"tick":11,"head":[100,40,-20,0,0,-1,0,1,0,1,0,0],"points":[108,28,-22]},{"tick":14,"head":[100,40,-20,0,0,-1,0,1,0,1,0,0],"points":[108,25,-22]}]}"#
+    let r=check(text)?
+    assert !r.pass && r.checked==3 && r.failed==2 && r.first_tick==11
+    assert r.point=="lip" && r.tick==14 && r.worst==5.0
+}
+
+test "a misspelled target cannot silently select neutral" {
+    let bad=r#"{"version":1,"names":["lip"],"neutral":[0,0,0],"limit":1,"samples":[{"tick":0,"head":[0,0,0,1,0,0,0,1,0,0,0,1],"points":[0,0,0],"targets":[0,3,0]}]}"#
+    assert rejection(bad).contains("targets")
+}
+
+test "malformed JSON and incomplete coordinates are input errors" {
+    assert !rejection("{").is_empty()
+    let bad=r#"{"version":1,"names":["lip"],"neutral":[0,0,0],"limit":1,"samples":[{"tick":9,"head":[0,0,0,1,0,0,0,1,0,0,0,1],"points":[0,0,0],"target":[0,3]}]}"#
+    assert rejection(bad).contains("target needs 3 coordinates at tick 9")
+}
