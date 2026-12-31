@@ -20,6 +20,17 @@ pub fn decode(state: State, player: u64, data: std.json.Value) -> Result<Move,st
     .Ok(command)
 }
 
+// The same pure rule drives local prediction and server execution.
+pub fn drive(before: Drone, tick: u64, command: Option<Move>) -> Drone {
+    if command is .Some(m) {
+        let x = before.x+m.dx
+        if before.charge>0 && x>=0 && x<=5 {
+            return Drone{generation:before.generation,x,charge:before.charge-1}
+        }
+    }
+    before
+}
+
 pub fn step(state: State, tick: u64, roster: [net.Presence], commands: [net.Command<Move>]) -> State {
     let next = State{}
     for i in 0..roster.len() {
@@ -34,12 +45,7 @@ pub fn step(state: State, tick: u64, roster: [net.Presence], commands: [net.Comm
     }
     for cmd in commands {
         let i = cmd.player-1
-        let before = next.drones[i]
-        let x = before.x+cmd.value.dx
-        if before.charge>0 && x>=0 && x<=5 {
-            next.drones[i].x = x
-            next.drones[i].charge = before.charge-1
-        }
+        next.drones[i] = drive(next.drones[i],tick,.Some(cmd.value))
     }
     next
 }

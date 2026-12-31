@@ -1,0 +1,101 @@
+namespace net
+
+@derive(Copy)
+pub struct Pending<C:Copy> { seq: u64, target: u64, command: C, accepted: bool = false }
+
+// Base is a complete, player-visible snapshot. Predict by replaying only
+// commands not represented in that snapshot, in original sequence order.
+pub struct Prediction<S:Copy,C:Copy> {
+    base: S, tick: u64, applied: u64, window: u64
+    pending: Vec<Pending<C>> = []
+}
+
+pub fn prediction<S:Copy,C:Copy>(base: S, tick: u64, applied: u64, window: u64) -> Prediction<S,C> {
+    Prediction<S,C>{base,tick,applied,window}
+}
+
+pub fn Prediction.stage<S:Copy,C:Copy>(mut p: Prediction<S,C>, target: u64, command: C)
+    -> u64 fails { Fault } {
+    require(target>p.tick && target-p.tick<=p.window && p.pending.len()<p.window,"prediction window")?
+    let count = p.pending.len()
+    require(count==0 || p.pending[count-1].target<target,"prediction order")?
+    require(p.applied<18446744073709551615-count,"sequence exhausted")?
+    let seq = p.applied+count+1
+    p.pending.push(Pending<C>{seq,target,command})
+    seq
+}
+
+// Acknowledged inputs are still pending until a snapshot covers them.
+pub fn Prediction.accept<S:Copy,C:Copy>(mut p: Prediction<S,C>, seq: u64, target: u64)
+    -> bool fails { Fault } {
+    if seq<=p.applied { return false }
+    let i = seq-p.applied-1
+    require(i<p.pending.len() && target>p.tick && target-p.tick<=p.window,"unknown or distant acknowledgement")?
+    if p.pending[i].accepted {
+        require(p.pending[i].target==target,"conflicting acknowledgement")?
+        return false
+    }
+    require(i==0 || (p.pending[i-1].accepted && p.pending[i-1].target<target),"acknowledgement order")?
+    p.pending[i].target=target
+    p.pending[i].accepted=true
+    true
+}
+
+// Sequences after a refused input cannot be committed until it is replaced.
+// Return their count so a game can decide which actions to retry.
+pub fn Prediction.reject<S:Copy,C:Copy>(mut p: Prediction<S,C>, seq: u64) -> u64 fails { Fault } {
+    if seq<=p.applied { return 0 }
+    let keep = seq-p.applied-1
+    require(keep<p.pending.len() && !p.pending[keep].accepted,"unknown or accepted rejection")?
+    let removed = p.pending.len()-keep
+    p.pending.truncate(keep)
+    removed
+}
+
+pub fn Prediction.reconcile<S:Copy,C:Copy>(mut p: Prediction<S,C>, tick: u64,
+        applied: u64, base: S) -> bool fails { Fault } {
+    if tick<=p.tick { return false }
+    require(applied>=p.applied && applied-p.applied<=p.pending.len(),"snapshot outside input history")?
+    let consumed = applied-p.applied
+    require(consumed<=tick-p.tick,"too many inputs for snapshot interval")?
+    for i in 0..p.pending.len() {
+        let cmd = p.pending[i]
+        if cmd.accepted {
+            require((cmd.target<=tick)==(i<consumed),"snapshot disagrees with acknowledgement")?
+        }
+    }
+    p.pending.drop_front(consumed)
+    p.tick=tick
+    p.applied=applied
+    p.base=base
+    true
+}
+
+// Project through all in-flight inputs, including commands pushed back
+// by an earlier acknowledgement or by a newer snapshot.
+pub fn Prediction.head<S:Copy,C:Copy>(p: Prediction<S,C>) -> u64 fails { Fault } {
+    let tick = p.tick
+    for item in p.pending {
+        require(tick<18446744073709551615,"prediction tick exhausted")?
+        tick = if item.target>tick { item.target } else { tick+1 }
+    }
+    require(tick-p.tick<=p.window,"sample outside prediction window")?
+    tick
+}
+
+pub fn Prediction.sample<S:Copy,C:Copy>(p: Prediction<S,C>, tick: u64,
+        step: (S,u64,Option<C>) -> S) -> S fails { Fault } {
+    require(tick>=p.tick && tick-p.tick<=p.window,"sample outside prediction window")?
+    let state = p.base.clone()
+    let i = 0u64
+    for offset in 0..(tick-p.tick) {
+        let t = p.tick+offset+1
+        let command: Option<C> = .None
+        if i<p.pending.len() && p.pending[i].target<=t {
+            command = .Some(p.pending[i].command)
+            i=i+1
+        }
+        state=step(state,t,command).clone()
+    }
+    state.clone()
+}

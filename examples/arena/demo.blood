@@ -1,16 +1,16 @@
 namespace arena
 
-priv fn run_client(exe: str, port: u16, role: str) -> Report
+priv fn run_client(exe: str, port: u16, role: str, mode: str) -> str
     needs { std.sys.Process } fails { std.sys.IoError, net.Fault } {
     let cmd = std.sys.command(exe)
-    cmd.args = ["probe",role.clone(),"$port"]
+    cmd.args = [mode.clone(),role.clone(),"$port"]
     cmd.timeout_ns = 5000000000
     let out = std.sys.Process.run_status(cmd)?
     net.require(out.status==std.sys.Exit.Code(0),"$role failed: ${out.stderr}")?
-    std.json.decode<Report>(out.stdout.trim()) catch { _ => fail net.Fault.Invalid("invalid client result") }
+    out.stdout.trim().clone()
 }
 
-priv fn clients(exe: str, mut child: std.sys.IoChild) -> (Report,Report)
+priv fn clients(exe: str, mut child: std.sys.IoChild, mode: str) -> (str,str)
     needs { std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, net.Fault } {
     let bytes = std.bytes.Bytes.new()
     while bytes.len()<1024 {
@@ -23,8 +23,8 @@ priv fn clients(exe: str, mut child: std.sys.IoChild) -> (Report,Report)
     net.require(info.event=="ready" && info.bind=="127.0.0.1" && info.port!=0,"invalid listener")?
     let port = info.port
     let (a,b) = all {
-        run_client(exe,port,"steady")?,
-        run_client(exe,port,"delay")?
+        run_client(exe,port,"steady",mode)?,
+        run_client(exe,port,"delay",mode)?
     }
     (move a,move b)
 }
@@ -35,15 +35,15 @@ priv struct Proof {
     converged: bool, board: Board, private_views: bool
 }
 
-pub fn demo() needs { std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+pub fn launch(mode: str, ticks: u64) -> (str,str) needs { std.sys.Process, std.tasks.Tasks }
     fails { net.Fault,std.sys.IoError } {
     let exe = std.sys.Process.self_path()?
     let cmd = std.sys.command(exe)
-    cmd.args = ["server","--port","0","--ticks","50"]
+    cmd.args = ["server","--port","0","--ticks","$ticks"]
     cmd.timeout_ns = 8000000000
     let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions{stdin:.Null,stdout:.Capture,stderr:.Inherit,
                                                       own_group:true,reset_sigpipe:true})?
-    let (a,b) = clients(exe,mut child) catch {
+    let (a,b) = clients(exe,mut child,mode) catch {
         net.Fault.Invalid {reason} => {
             std.sys.IoChild.abort(move child)
             fail net.Fault.Invalid(reason.clone())
@@ -55,6 +55,14 @@ pub fn demo() needs { std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
     }
     let status = std.sys.IoChild.wait(move child)?
     net.require(status==std.sys.Exit.Code(0),"server did not exit cleanly")?
+    (move a,move b)
+}
+
+pub fn demo() needs { std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+    fails { net.Fault,std.sys.IoError } {
+    let (first,second) = launch("probe",50)?
+    let a = std.json.decode<Report>(first) catch { _ => fail net.Fault.Invalid("invalid steady report") }
+    let b = std.json.decode<Report>(second) catch { _ => fail net.Fault.Invalid("invalid reconnect report") }
     net.require(a.player!=b.player && a.view.board==b.view.board && a.view.board.powered,
                 "clients disagree on the final public world")?
     net.require(a.view.my_charge!=b.view.my_charge && a.view.my_charge==2+a.player.to_i64() &&

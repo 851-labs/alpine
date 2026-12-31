@@ -31,13 +31,21 @@ pub fn Client.receive(mut c: Client) -> Reply
     needs { std.sys.Net,std.sys.Clock } fails { Fault } {
     let start = std.perf.now_ns()
     while std.perf.now_ns()-start<3000000000 {
-        if c.wire.line(16384)? is .Some(text) {
-            let reply = std.json.decode<Reply>(text) catch { _ => fail .Invalid("invalid server frame") }
-            require(reply.version==1,"server version mismatch")?
-            return reply
-        }
-        require(c.wire.read(c.fd,16384),"connection closed on receive")?
+        if c.poll()? is .Some(reply) { return reply.clone() }
         pause()
     }
     fail .Invalid("receive timeout")
+}
+
+// One nonblocking receive turn. Keep the partial line for the next call.
+pub fn Client.poll(mut c: Client) -> Option<Reply> needs { std.sys.Net } fails { Fault } {
+    for i in 0..2 {
+        if c.wire.line(16384)? is .Some(text) {
+            let reply = std.json.decode<Reply>(text) catch { _ => fail .Invalid("invalid server frame") }
+            require(reply.version==1,"server version mismatch")?
+            return .Some(move reply)
+        }
+        if i==0 { require(c.wire.read(c.fd,16384),"connection closed on receive")? }
+    }
+    .None
 }

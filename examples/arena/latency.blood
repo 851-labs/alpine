@@ -1,0 +1,148 @@
+namespace arena
+
+// Artificial application queues surround a real TCP connection. Time keeps
+// advancing on the server and in both client processes during each delay.
+priv struct Inbound { due: u64, reply: net.Reply }
+priv struct Outbound { due: u64, request: net.Request }
+
+@derive(std.Json)
+pub struct Reading {
+    ms: u64, tick: u64, local: i64, confirmed: i64, remote: i64, interpolated: f64
+    pending: u64, corrected: bool
+}
+@derive(std.Json)
+pub struct Metrics {
+    immediate: u64 = 0, corrections: u64 = 0, partial_replays: u64 = 0
+    fractional_samples: u64 = 0, first_confirmation_ms: u64 = 0
+}
+@derive(std.Json)
+pub struct Run {
+    player: u64, stats: Metrics, samples: Vec<Reading>, view: View
+}
+
+priv fn ready_board(mut c: net.Client) -> net.Reply
+    needs { std.sys.Clock, std.sys.Net } fails { net.Fault } {
+    for i in 0..40 {
+        let msg = receive(mut c,"snapshot",0)?
+        if state(msg)?.board.drones.len()==2 { return msg }
+    }
+    fail .Invalid("second client missing")
+}
+
+priv fn local(view: View, player: u64) -> Drone {
+    Drone{x:view.board.drones[player-1].x,charge:view.my_charge}
+}
+
+pub fn delayed(port: u16, offset: u64) -> Run
+    needs { std.sys.Clock, std.sys.Net } fails { net.Fault, std.sys.IoError } {
+    let c = net.connect("127.0.0.1",port)?
+    defer net.Client.close(move c)
+    let player = join(mut c,"")?.player
+    let first = ready_board(mut c)?
+    let view = state(first)?
+    let p = net.prediction<Drone,Move>(local(view,player),first.tick,first.applied,32)
+    let remote = net.Timeline<f64>{capacity:16}
+    remote.push(first.tick,view.board.drones[2-player].x.to_f64(),true)
+    let inbound: Vec<Inbound> = []
+    let outbound: Vec<Outbound> = []
+    let stats = Metrics{}
+    let samples: Vec<Reading> = []
+    let schedule: Vec<u64> = [100,600,740,1440]
+    let next = 0u64
+    let retry_ms = 0u64
+    let start = std.perf.now_ns()
+    while true {
+        let ms = (std.perf.now_ns()-start)/1000000
+        if ms>=2400 { break }
+        if c.poll()? is .Some(msg) {
+            // Preserve stream order, even when a later reply has less delay.
+            inbound.push(Inbound{due:ms+60+20*(msg.tick%3),reply:msg.clone()})
+        }
+        while !inbound.is_empty() && inbound[0].due<=ms {
+            let event = inbound.remove(0) catch { _ => fail net.Fault.Invalid("receive queue") }
+            let msg = event.reply
+            if msg.kind=="accepted" {
+                p.accept(msg.seq,msg.tick)?
+            } else if msg.kind=="error" {
+                net.require(msg.error=="late" && next==1 && p.reject(1)?==1,
+                            "unexpected ${msg.error} at tick ${msg.tick}")?
+                net.require(p.sample(p.head()?,drive)?.x==0,"missed correction at ${msg.tick}")?
+                stats.corrections=stats.corrections+1
+            } else {
+                net.require(msg.kind=="snapshot" && msg.player==player,"unexpected reply")?
+                view = state(msg)?
+                net.require(view.board.drones.len()==2,"missing drone at ${msg.tick}")?
+                let before = p.applied
+                p.reconcile(msg.tick,msg.applied,local(view,player))?
+                if msg.applied>before {
+                    if before==0 { stats.first_confirmation_ms=ms-retry_ms }
+                    if !p.pending.is_empty() {
+                        net.require(p.sample(p.head()?,drive)?.x>p.base.x,"lost pending action at ${p.tick}")?
+                        stats.partial_replays=stats.partial_replays+1
+                    }
+                }
+                remote.push(msg.tick,view.board.drones[2-player].x.to_f64(),false)
+            }
+        }
+        if next<schedule.len() && ms>=schedule[next]+offset {
+            let before = p.sample(p.head()?,drive)?
+            let target = p.head()?+1
+            let seq = p.stage(target,Move{dx:1})?
+            let after = p.sample(p.head()?,drive)?
+            net.require(after.x==before.x+1 && after.charge==before.charge-1,
+                        "input $next was not predicted on tick ${p.tick}")?
+            stats.immediate=stats.immediate+1
+            if next==1 { retry_ms=ms }
+            // Deliberately miss one deadline. The retry asks for the next
+            // tick. It reuses sequence 1 only after receiving the refusal.
+            let tick = if next==0 { target } else { 0u64 }
+            outbound.push(Outbound{due:ms+120,request:action(seq,tick,1)})
+            next=next+1
+        }
+        while !outbound.is_empty() && outbound[0].due<=ms {
+            let event = outbound.remove(0) catch { _ => fail net.Fault.Invalid("send queue") }
+            c.send(event.request)?
+        }
+        // Render at a separate cadence, four 20 Hz ticks behind the clock.
+        if samples.is_empty() || ms>=samples[samples.len()-1].ms+10 {
+            let elapsed = if ms>200 { ms-200 } else { 0u64 }
+            let pair = remote.bracket(first.tick+elapsed/50,(elapsed%50).to_f64()/50.0)?
+            let x = net.linear(pair)
+            if x>pair.a.value && x<pair.b.value { stats.fractional_samples=stats.fractional_samples+1 }
+            let own = p.sample(p.head()?,drive)?
+            samples.push(Reading{ms,tick:p.tick,local:own.x,confirmed:p.base.x,
+                remote:view.board.drones[2-player].x,interpolated:x,pending:p.pending.len(),
+                corrected:stats.corrections==1})
+        }
+        net.pause()
+    }
+    let result = p.sample(p.head()?,drive)?
+    net.require(stats.immediate==4 && stats.corrections==1 && stats.partial_replays>0 &&
+                stats.first_confirmation_ms>=180 && stats.fractional_samples>0,
+                "timing check failed on tick ${p.tick}: ${std.json.encode(stats)}")?
+    net.require(p.applied==3 && p.pending.is_empty() && result.x==3 && view.board.powered &&
+                result.charge==player.to_i64()+2 && samples[samples.len()-1].interpolated==3.0,
+                "client $player failed to converge at ${p.tick}")?
+    Run{player,stats:move stats,samples:move samples,view:move view}
+}
+
+@derive(std.Json)
+priv struct TimingProof {
+    converged: bool, outbound_ms: u64, inbound_ms: Vec<u64>, clients: Vec<Metrics>
+}
+
+pub fn latency(trace: bool) needs { std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+    fails { net.Fault,std.sys.IoError } {
+    let (one,two) = launch("lag-client",60)?
+    let a = std.json.decode<Run>(one) catch { _ => fail net.Fault.Invalid("invalid first run") }
+    let b = std.json.decode<Run>(two) catch { _ => fail net.Fault.Invalid("invalid second run") }
+    net.require(a.player!=b.player && a.view.board==b.view.board && a.view.my_charge!=b.view.my_charge,
+                "delayed clients disagree")?
+    if trace { std.sys.Stdio.write_out(std.json.encode(a.samples))? }
+    else {
+        let proof = TimingProof{converged:true,outbound_ms:120,inbound_ms:[60,80,100],
+                                clients:[a.stats.clone(),b.stats.clone()]}
+        std.sys.Stdio.write_out(std.json.encode(proof))?
+    }
+    std.sys.Stdio.write_out("\n")?
+}

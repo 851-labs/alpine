@@ -1,0 +1,74 @@
+namespace net
+
+priv fn integrate(x: i64, tick: u64, input: Option<i64>) -> i64 {
+    if input is .Some(v) { return x+v }
+    x
+}
+
+test "a snapshot replaces predicted state and replays the outstanding suffix once" {
+    let p=prediction<i64,i64>(10,20,4,8)
+    assert p.stage(21,1)?==5 && p.stage(22,2)?==6
+    assert p.sample(22,integrate)?==13
+    assert p.accept(5,23)?
+    assert p.head()?==24
+    assert p.sample(22,integrate)?==10
+    assert p.sample(24,integrate)?==13
+    assert p.reconcile(23,5,7)?
+    assert p.sample(24,integrate)?==9
+    assert !p.reconcile(22,4,200)?
+    assert !p.accept(5,23)?
+    assert p.reject(6)?==1
+    assert p.stage(24,3)?==6 && p.sample(24,integrate)?==10
+    assert p.reconcile(24,6,10)? && p.pending.len()==0
+}
+
+test "invalid metadata leaves prediction intact and refusal removes dependent inputs" {
+    let p=prediction<i64,i64>(0,0,0,3)
+    p.stage(1,2)?
+    p.stage(2,4)?
+    p.stage(3,8)?
+    let failed=try { p.reconcile(2,4,99)? } catch { Fault.Invalid {..} => false }
+    assert !failed && p.sample(3,integrate)?==14
+    assert p.reject(2)?==2 && p.sample(3,integrate)?==2
+    let refused=try {
+        p.sample(4,integrate)?
+        false
+    } catch { Fault.Invalid {..} => true }
+    assert refused
+}
+
+
+test "remote playback interpolates dropped ticks and holds at boundaries and cuts" {
+    let h=Timeline<f64>{capacity:3}
+    assert h.push(3,9.0,false)
+    assert h.push(7,17.0,false)
+    assert !h.push(6,1000.0,false)
+    assert linear(h.bracket(5,0.5)?)==14.0
+    assert linear(h.bracket(1,0.0)?)==9.0 && linear(h.bracket(18,0.0)?)==17.0
+    h.push(9,200.0,true)
+    assert linear(h.bracket(8,0.9)?)==17.0 && linear(h.bracket(9,0.0)?)==200.0
+    h.push(10,201.0,false)
+    assert linear(h.bracket(1,0.0)?)==17.0
+}
+
+test "a retimed input waits for its snapshot and contradictory snapshots leave the queue untouched" {
+    let p=prediction<i64,i64>(0,5,0,10)
+    p.stage(6,2)?
+    p.stage(7,4)?
+    assert p.accept(1,9)? && !p.accept(1,9)?
+    assert p.reconcile(8,0,10)? && p.head()?==10
+    let invalid=try { p.reconcile(9,0,100)? } catch { Fault.Invalid {..} => false }
+    let fast=try { p.reconcile(9,2,100)? } catch { Fault.Invalid {..} => false }
+    assert !invalid && !fast && p.tick==8 && p.applied==0 && p.pending.len()==2
+    assert p.sample(10,integrate)?==16
+    assert p.reconcile(9,1,12)? && p.sample(10,integrate)?==16
+    assert p.reconcile(13,1,20)? && p.head()?==14
+    assert p.sample(14,integrate)?==24
+}
+
+test "prediction refuses overflowing sequence numbers" {
+    let p=prediction<i64,i64>(0,0,18446744073709551614,2)
+    p.stage(1,3)?
+    let invalid=try { p.stage(2,5)? } catch { Fault.Invalid {..} => 0u64 }
+    assert invalid==0 && p.pending.len()==1
+}

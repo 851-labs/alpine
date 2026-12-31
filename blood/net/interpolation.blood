@@ -1,0 +1,38 @@
+namespace net
+
+@derive(Copy)
+pub struct Timed<T:Copy> { tick: u64, value: T, cut: bool }
+@derive(Copy)
+pub struct Bracket<T:Copy> { a: Timed<T>, b: Timed<T>, weight: f64 }
+pub struct Timeline<T:Copy> { capacity: u64, samples: Vec<Timed<T>> = [] }
+
+// Network snapshots arrive in order on TCP. Ignore stale or repeated frames.
+// Mark teleports and changes of identity as cuts at the destination tick.
+pub fn Timeline.push<T:Copy>(mut h: Timeline<T>, tick: u64, value: T, cut: bool) -> bool {
+    let n=h.samples.len()
+    if h.capacity==0 || (n>0 && h.samples[n-1].tick>=tick) { return false }
+    if n==h.capacity { h.samples.drop_front(1) }
+    h.samples.push(Timed<T>{tick,value,cut})
+    true
+}
+
+pub fn Timeline.bracket<T:Copy>(h: Timeline<T>, tick: u64, fraction: f64) -> Bracket<T> fails { Fault } {
+    require(!h.samples.is_empty(),"empty interpolation history")?
+    require(fraction>=0.0 && fraction<1.0,"expected tick fraction in [0,1)")?
+    let a=h.samples[0]
+    if tick<a.tick { return Bracket<T>{a,b:a,weight:0.0} }
+    for i in 1..h.samples.len() {
+        let b=h.samples[i]
+        if tick<b.tick {
+            if b.cut { return Bracket<T>{a,b:a,weight:0.0} }
+            let weight=((tick-a.tick).to_f64()+fraction)/(b.tick-a.tick).to_f64()
+            return Bracket<T>{a,b,weight}
+        }
+        a=b
+    }
+    Bracket<T>{a,b:a,weight:0.0}
+}
+
+pub fn linear(pair: Bracket<f64>) -> f64 {
+    pair.a.value+(pair.b.value-pair.a.value)*pair.weight
+}

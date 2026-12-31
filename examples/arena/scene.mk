@@ -12,3 +12,7 @@ multiplayer-test:
 .PHONY: multiplayer
 multiplayer: $(arena)
 	$(arena) demo
+
+.PHONY: multiplayer-latency
+multiplayer-latency: $(arena)
+	$(arena) latency

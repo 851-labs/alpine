@@ -14,6 +14,10 @@ Two drones need to reach station 3. Each client knows its own charge. Both see t
 
 Use `make multiplayer-test` for focused tests and `make multiplayer-build` for just the executable. To run separate processes manually, start `build/multiplayer/arena server` and run `build/multiplayer/arena client` in each of two other terminals. A scripted client drives three steps right and exits with its own report. Add `--moves RRLR` as the final option for a different tape. The server binds 127.0.0.1:7777 by default. The flags are `server --bind IP --port N [--ticks N]` and `client --host IP --port N`. Use numeric addresses. A server port of zero requests an ephemeral port. A positive tick limit gives a clean exit with a stopped event. Otherwise the foreground process runs until interrupted.
 
+## Test client response under delay
+
+Run `make multiplayer-latency` for a second three-process scenario with real time spent in both delivery queues. [Predict local movement and interpolate remote snapshots](prediction.md) with the same room, protocol and movement rules.
+
 ## Integrate your game
 
 See the [hosting guide](hosting.md) for a private remote playtest or a persistent Linux service. For a second rule set, compare Arena with [Auction](../examples/auction/README.md). Both use `net.serve`. Auction keeps a bid private until the other player commits.

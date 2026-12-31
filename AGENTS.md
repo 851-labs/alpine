@@ -48,6 +48,7 @@ for native dependencies. Pick the checks that cover your change.
 | Skinning, seams or motion | `make piper` and `make piper-section` |
 | [Fixed steps, history or input correction](docs/simulation.md) | `make sim-test` during edits, then `make parity` against native Orbit |
 | [Multiplayer](docs/multiplayer.md), transport or game views | `make multiplayer-test` for room and wire tests, `make multiplayer` for the separate-process demo |
+| [Prediction and interpolation](docs/prediction.md) | `make multiplayer-test` for deterministic replay, `make multiplayer-latency` for timed clients and `make auction` for a second game |
 | Crosswind game, replay or bundle | `make crosswind` for every single-input delay, `make crosswind-recovery` for the comparison clip |
 | Native simulation, collision or rasterizer | `make core` |
 | Orbit rules or native bindings | `make rules` during edits, then `make test` |

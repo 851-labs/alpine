@@ -27,3 +27,30 @@ test "game rules recheck charge at execution after earlier queued moves" {
     r.advance(step)
     assert r.seats[0].applied==2 && r.state.drones[0].x==1 && r.state.drones[0].charge==0
 }
+
+test "prediction converges after any one omitted snapshot, including a move blocked by the wall" {
+    for skip in 2..8 {
+        let r = net.room<State,Move>(net.Config{players:1},State{})
+        r.join("","a")
+        r.advance(step)
+        let p = net.prediction<Drone,Move>(r.state.drones[0],1,0,12)
+        for tick in 2..8 {
+            let seq = p.stage(tick,Move{dx:1})?
+            let ack = r.submit(1,action(seq,tick,1),decode)
+            assert ack.kind=="accepted" && p.accept(ack.seq,ack.tick)?
+        }
+        for tick in 2..9 {
+            r.advance(step)
+            if tick!=skip {
+                let msg = r.snapshot(1,visible)
+                let v = state(msg)?
+                p.reconcile(msg.tick,msg.applied,Drone{x:v.board.drones[0].x,charge:v.my_charge})?
+            }
+            let at_tick = p.sample(tick,drive)?
+            assert at_tick.x==r.state.drones[0].x && at_tick.charge==r.state.drones[0].charge
+            let forecast = p.sample(p.head()?,drive)?
+            assert forecast.x==5 && forecast.charge==1
+        }
+        assert p.pending.is_empty() && p.applied==6
+    }
+}

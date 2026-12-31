@@ -6,7 +6,7 @@ pub struct Report {
     reconnected: bool, view: View
 }
 
-priv fn receive(mut client: net.Client, kind: str, applied: u64) -> net.Reply
+pub fn receive(mut client: net.Client, kind: str, applied: u64) -> net.Reply
     needs { std.sys.Clock, std.sys.Net } fails { net.Fault } {
     for i in 0..120 {
         let msg = client.receive()?
@@ -21,7 +21,7 @@ priv fn receive(mut client: net.Client, kind: str, applied: u64) -> net.Reply
     fail .Invalid("snapshot deadline")
 }
 
-priv fn state(msg: net.Reply) -> View fails { net.Fault } {
+pub fn state(msg: net.Reply) -> View fails { net.Fault } {
     let view = net.parse<View>(msg.data) catch { _ => fail net.Fault.Invalid("invalid game view") }
     // Round-trip the typed projection to catch extra private fields on the wire.
     net.require(net.value(view)==msg.data,"unexpected field in projected view")?
@@ -34,7 +34,7 @@ priv fn expect_error(mut c: net.Client, reason: str)
     net.require(msg.error==reason,"expected $reason at tick ${msg.tick}, got ${msg.error}")?
 }
 
-priv fn join(mut c: net.Client, token: str) -> net.Reply
+pub fn join(mut c: net.Client, token: str) -> net.Reply
     needs { std.sys.Clock, std.sys.Net } fails { net.Fault } {
     c.send(net.Request{kind:"join",token:token.clone()})?
     let welcome = receive(mut c,"welcome",0)?
@@ -42,7 +42,7 @@ priv fn join(mut c: net.Client, token: str) -> net.Reply
     welcome
 }
 
-priv fn action(seq: u64, tick: u64, dx: i64) -> net.Request {
+pub fn action(seq: u64, tick: u64, dx: i64) -> net.Request {
     net.Request{kind:"input",seq,tick,data:net.value(Move{dx})}
 }
 
