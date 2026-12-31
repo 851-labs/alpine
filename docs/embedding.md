@@ -93,6 +93,51 @@ removes the call site's choice. Give the throwing wrapper a separate name or
 bind the raw function pointer before defining a wrapper macro. Never pass a
 throwing wrapper to `try_blood`, which is `noexcept`.
 
+### Bind before applying a wrapper policy
+
+An object-like macro replaces even `&export_name`. Passing the resulting
+throwing function to `try_blood` can terminate the process if it throws.
+Its C++ type may be identical to the raw pointer's. Bind each export
+immediately after including the generated header and before any macros.
+
+```cpp
+inline constexpr auto shift =
+    alpine::bind_blood<parcel_rt_last_trap_code>(&alpine_parcel_shift);
+// The host may define its checked aliases after this point.
+auto result = shift(&packet);
+```
+
+Use a separate stable name such as `shift` at the call site. Token pasting
+through a second macro may expand the export name first. For a legacy
+throwing wrapper, add an extra defaulted tag parameter. Ordinary calls
+still work, but its function pointer now requires the tag. See
+[Dispatch](../examples/dispatch/authority.cpp) and run
+`make dispatch-test dispatch dispatch-binding-test` for the positive
+example and a compile-only rejection. A same-signature wrapper cannot be
+detected automatically. Keep both the raw export and runtime accessor
+free of throwing wrappers.
+
+### Recover an ordered event
+
+Dispatch gives each authority its own queue. Keep the complete input,
+ID and original tick in order. Copy the value state into a private candidate,
+call each export against it and check each trap immediately. Publish and
+remove the event only after the last call succeeds. A legitimate zero award
+during a cooldown still consumes an event. A sequence refusal needs an
+explicit host decision. Retrying malformed input forever can block play.
+
+On a recoverable trap, stop processing that queue for the tick. Next tick
+retry its front before later inputs. Using the new tick for the old event
+changes the cooldown. The example traps each export independently, including
+a failure after the balance changed in scratch. Both paths catch up with a
+clean run one tick later. In production bound the queue and the retry budget,
+apply backpressure and isolate an authority on persistent failure.
+
+A shallow copy of a pointer still aliases live state. Stage all writable
+buffers separately and defer irreversible effects until commit. This pattern
+assumes pure rules and one owner for the state. It cannot undo I/O, shared
+writes, or a process crash.
+
 Run `make blood-call` to check a real entry trap, another thread's call,
 a normal refusal and a valid zero. The test passes a null pointer with a
 nonzero length only to exercise the generated slice guard.

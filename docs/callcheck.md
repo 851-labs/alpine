@@ -3,7 +3,7 @@
 Run `make callcheck-test callcheck` on Linux x86-64 with Blood 0.0.25,
 GNU Make 4.3+, Bash, Clang 18 and LLVM 18 development files. Use
 `LLVM_CONFIG=llvm-config-18 CLANGXX=clang++-18` as needed. For the diagnostic
-build, put the matching `clang` on PATH. Use a distinct `OUT` for each job
+build, put the matching `clang` or `clang-18` on PATH. Use a distinct `OUT` for each job
 and a private writable `TMPDIR` that allows executable files.
 
 Callcheck exercises the [Parcel example](embedding.md#check-a-record-with-fixed-arrays)
@@ -16,7 +16,11 @@ The negative control uses a different declaration in its own translation
 unit. Three eight-byte slots and four integers become two slots and six
 integers. The 48-byte total stays unchanged. The probe **never links** the
 incorrect translation unit. Expect a `count` mismatch at `arg0.1`, the
-second field of the hidden return destination.
+second field of the hidden return destination. A second control passes the
+same wrong declaration by pointer. Its LLVM signature matches because the
+pointer is opaque. The host must still check array extents and field
+offsets against the generated header. The compile-only control demonstrates
+both diagnostics without running the wrong declaration.
 
 ## Use your own exports
 
@@ -35,8 +39,16 @@ bash examples/callcheck/capture.sh examples/parcel build/probe parcel_rt \
     alpine_parcel_rotate alpine_parcel_shift
 ```
 
-The script selects Blood's Clang backend in a private build, records each
-matching compiler input and forwards the original arguments to Clang.
+The script uses a fresh HOME, XDG data and cache directories and a new
+Blood database for each diagnostic build. This prevents a warm local store
+from skipping the compiler. It intercepts both `clang` and `clang-18`
+and forwards to the matching driver on PATH. On Linux x86-64 it defaults
+to `ALPINE_BLOOD_TARGET=x86_64-unknown-linux-gnu`. An explicit target wins.
+Use an absolute `BLOOD` path if your compiler lives under your usual HOME.
+
+Run `make callcheck-capture-test` for the fast simulated driver regression.
+To force a real recapture with Make, run `make -B callcheck-exports` before
+`make callcheck`. An ordinary up-to-date Make target reuses its outputs.
 It produces `parcel_rt.a`, `parcel_rt.h` and one `SYMBOL.ll` per requested
 export. Use plain C identifiers. A module may contain other functions,
 constants and paths. Keep the entire diagnostic directory private.

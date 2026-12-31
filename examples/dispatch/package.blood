@@ -1,0 +1,6 @@
+Package {
+    name: "dispatch"
+    version: "0.1.0"
+    entry: "dispatch.main"
+    ffi: Ffi { symbols: ["alpine_dispatch_*"] }
+}

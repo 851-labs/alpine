@@ -24,3 +24,8 @@ $(callcheck_dir)/llvm-layout: examples/callcheck/llvm.cpp
 callcheck-exports: $(callcheck_outputs)
 callcheck: $(callcheck) $(callcheck_dir)/llvm-layout callcheck-exports
 	bash examples/callcheck/proof.sh "$(callcheck_dir)" "$(CLANGXX)"
+
+.PHONY: callcheck-capture-test
+callcheck-capture-test:
+	bash tests/callcheck-capture.sh
+callcheck-test: callcheck-capture-test

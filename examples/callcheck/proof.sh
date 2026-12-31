@@ -21,3 +21,16 @@ test "$status" = 1
 grep -Fq '"property":"count"' "$dir/mismatch.json"
 grep -Fq '"path":"arg0.1"' "$dir/mismatch.json"
 echo "PASS rejected the wrong slot count in a 48-byte return record"
+
+# The same incorrect shape is invisible behind an opaque pointer. Demonstrate
+# what still needs a separate header check. Neither control is linked.
+symbol=alpine_parcel_shift
+"$dir/llvm-layout" "$dir/wrong.ll" "$symbol" > "$dir/opaque.json"
+"$dir/callcheck" "$dir/$symbol.blood.json" "$dir/opaque.json"
+if "$compiler" "${flags[@]}" -DCHECK_POINTEE -fsyntax-only examples/callcheck/wrong.cpp 2>"$dir/pointee.log"; then
+    echo "Wrong pointer layout passed the host checks" >&2
+    exit 1
+fi
+grep -Fq 'wrong slot extent' "$dir/pointee.log"
+grep -Fq 'wrong bins offset' "$dir/pointee.log"
+echo "PASS opaque pointer required the independent slot extent and offset checks"

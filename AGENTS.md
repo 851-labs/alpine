@@ -75,6 +75,7 @@ for native dependencies. Pick the checks that cover your change.
 | Crosswind game, replay or bundle | `make crosswind` for every single-input delay, `make crosswind-recovery` for the comparison clip |
 | Native simulation, collision or rasterizer | `make core` |
 | [Compiler call comparison](docs/callcheck.md) | `make callcheck-test callcheck` for Linux x86-64 Blood and Clang export layouts with LLVM 18 |
+| [Ordered recovery](docs/embedding.md#recover-an-ordered-event) | `make dispatch-test dispatch dispatch-binding-test` for staged results, FIFO retry, original ticks and wrong-wrapper rejection |
 | [Native Blood calls](docs/embedding.md#choose-how-to-handle-a-blood-trap) | `make blood-call` for trap recovery and `make parcel-test parcel` for fixed array layout and calls |
 | [Shared collision queries](docs/queries.md) | `make queries-test queries core` for Blood, concurrent readers and native parity |
 | Orbit rules or native bindings | `make rules` during edits, then `make test` |

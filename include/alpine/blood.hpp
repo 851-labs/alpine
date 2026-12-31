@@ -41,4 +41,13 @@ template<std::int32_t (*LastTrap)(), class R, class... Args>
     }
 }
 
+// Bind once immediately after including the generated header. A later macro
+// replacing the export name cannot redirect a call through this object.
+template<std::int32_t (*LastTrap)(), class R, class... Args>
+[[nodiscard]] constexpr auto bind_blood(R (*raw)(Args...)) noexcept {
+    return [raw](Args... args) noexcept {
+        return try_blood<LastTrap>(raw, args...);
+    };
+}
+
 } // namespace alpine
