@@ -1,0 +1,121 @@
+namespace scope
+
+priv fn at(x:f64,y:f64) -> atelier.V { atelier.v(x,y,0.0) }
+priv fn accent() -> atelier.V { atelier.v(251.0,181.0,94.0) }
+priv fn ice() -> atelier.V { atelier.v(77.0,229.0,243.0) }
+priv fn lilac() -> atelier.V { atelier.v(189.0,163.0,255.0) }
+priv fn paper() -> atelier.V { atelier.v(235.0,244.0,255.0) }
+priv fn muted() -> atelier.V { atelier.v(147.0,172.0,195.0) }
+priv fn grid() -> atelier.V { atelier.v(43.0,65.0,88.0) }
+priv fn station(x:f64) -> f64 { 304.0+186.0*x }
+
+priv fn drone(s:atelier.Viewport,mut b:atelier.Buffer,x:f64,y:f64,c:atelier.V) {
+    let dark=atelier.v(8.0,19.0,36.0)
+    for side in [-1.0f64,1.0] {
+        let px=x+side*26.0
+        s.line(mut b,at(x,y),at(px,y-5.0),4.5,c)
+        s.line(mut b,at(px,y-5.0),at(px,y-11.0),3.0,paper())
+        s.line(mut b,at(px-10.0,y-12.0),at(px+10.0,y-12.0),1.7,c)
+        s.line(mut b,at(px-4.0,y+3.0),at(px+4.0,y+3.0),1.0,c)
+        s.line(mut b,at(x+side*6.0,y+7.0),at(x+side*12.0,y+15.0),2.2,c)
+    }
+    s.line(mut b,at(x-6.0,y),at(x+6.0,y),11.0,c)
+    s.line(mut b,at(x-6.0,y),at(x+6.0,y),7.0,dark)
+    for side in [-1.0f64,1.0] { s.line(mut b,at(x+side*6.0,y-2.0),at(x+side*6.0,y+2.0),2.1,paper()) }
+}
+
+priv fn rail(s:atelier.Viewport,mut b:atelier.Buffer,y:u64,display:f64,received:i64,
+             title:str,meaning:str,c:atelier.V) {
+    let cy=y.to_f64()
+    let x=station(display)
+    let raw=station(received.to_f64())
+    s.label(mut b,48,y-35,3,title,paper())
+    s.label(mut b,48,y+2,2,meaning,c)
+    s.label(mut b,48,y+27,2,"LAST SNAPSHOT",accent())
+    s.line(mut b,at(274.0,cy),at(892.0,cy),1.5,grid())
+    for i in 0..4 {
+        let px=station(i.to_f64())
+        s.line(mut b,at(px,cy),at(px,cy),6.0,grid())
+        s.line(mut b,at(px,cy),at(px,cy),2.5,muted())
+    }
+    s.line(mut b,at(304.0,cy),at(x,cy),2.0,grid().mix(c,0.55))
+    // Gold crosshairs always indicate the last complete snapshot.
+    for side in [-1.0f64,1.0] {
+        let ty=cy+side*32.0
+        s.line(mut b,at(raw-13.0,ty),at(raw+13.0,ty),2.0,accent())
+        s.line(mut b,at(raw,ty),at(raw,ty-side*6.0),2.0,accent())
+    }
+    drone(s,mut b,x,cy,c)
+}
+
+priv fn render(row:arena.Reading,total:u64) -> atelier.Buffer {
+    let s=atelier.Viewport{stride:960,x:0,y:0,width:960,height:540}
+    let cam=atelier.lens(0.0)
+    cam.width=960
+    cam.height=540
+    cam.sky=atelier.v(10.0,19.0,36.0)
+    cam.ground=atelier.v(16.0,36.0,55.0)
+    let b=atelier.canvas(cam)
+    s.label(mut b,48,38,5,"ARENA",ice())
+    s.label(mut b,228,45,3,"CLIENT REPLAY",paper())
+    s.label(mut b,684,49,2,"20 HZ    0.25X PLAY",muted())
+    s.line(mut b,at(48.0,98.0),at(912.0,98.0),1.0,grid())
+    for i in 0..4 {
+        let px=station(i.to_f64())
+        s.label(mut b,px.to_u64()-5,120,2,"$i",muted())
+        for j in 0..20 {
+            let y=148.0+12.0*j.to_f64()
+            s.line(mut b,at(px,y),at(px,y+4.0),0.7,grid())
+        }
+    }
+    rail(s,mut b,195,row.local.to_f64(),row.confirmed,"LOCAL","PREDICTED",ice())
+    rail(s,mut b,333,row.interpolated,row.remote,"REMOTE","INTERPOLATED",lilac())
+    let done=row.confirmed==3 && row.interpolated==3.0
+    let event=if done { "BOTH AT GOAL" } else if row.pending>0 { "INPUT PENDING" }
+        else if row.corrected && row.confirmed==0 { "LATE MOVE UNDONE" }
+        else if row.confirmed==0 { "READY" } else { "MOVE CONFIRMED" }
+    let color=if row.pending>0 || (row.corrected && row.confirmed==0) { accent() } else { ice() }
+    s.line(mut b,at(48.0,413.0),at(912.0,413.0),1.0,grid())
+    s.label(mut b,48,445,3,event,color)
+    s.label(mut b,504,449,2,"TICK ${row.tick}",muted())
+    s.label(mut b,632,449,2,"PENDING ${row.pending}",muted())
+    s.label(mut b,813,449,2,"${row.ms} MS",paper())
+    let end=48.0+864.0*row.ms.to_f64()/total.to_f64()
+    s.line(mut b,at(48.0,496.0),at(912.0,496.0),2.0,grid())
+    s.line(mut b,at(48.0,496.0),at(end,496.0),2.0,ice())
+    s.line(mut b,at(end,496.0),at(end,496.0),5.0,paper())
+    b
+}
+
+// Hold the last observed reading. All movement comes from the client itself.
+priv fn replay(args:[str]) needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, atelier.Issue } {
+    atelier.need(args.len()==1,"scope TRACE.json")?
+    let data=std.sys.Fs.read_text(args[0])?
+    let rows=std.json.decode<Vec<arena.Reading>>(data) catch { _ => fail .Invalid("invalid trace") }
+    atelier.need(rows.len()>1 && rows[0].ms==0,"expected a trace starting at zero")?
+    let total=rows[rows.len()-1].ms
+    atelier.need(total>0 && total<=60000,"expected up to one minute of readings")?
+    for i in 1..rows.len() {
+        atelier.need(rows[i].ms>rows[i-1].ms && rows[i].tick>=rows[i-1].tick,"unordered reading $i")?
+    }
+    let i=0u64
+    for frame in 0..((total*96+999)/1000+1) {
+        let elapsed=frame*1000/96
+        while i+1<rows.len() && rows[i+1].ms<=elapsed { i=i+1 }
+        let b=render(rows[i],total)
+        std.sys.Stdio.write_out(b.rgb)?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        replay(std.os.args()) catch {
+            atelier.Issue.Invalid {reason} => {
+                std.sys.Stdio.eprintln(reason)
+                std.sys.Process.exit(1)
+            }
+            _ => ?
+        }
+    }
+}

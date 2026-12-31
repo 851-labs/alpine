@@ -47,3 +47,11 @@ let x = net.linear(pair)
 Use a fraction in [0,1). The bracket spans missing ticks, holds at either edge and never blends across cuts. `net.linear` handles scalars. For other types use `pair.a.value`, `pair.b.value` and `pair.weight` with a game-specific blend. Arena anchors to the first shared snapshot and buffers 200 ms at 20 Hz. A long session needs clock drift handling and a buffer tuned to its traffic.
 
 After `make multiplayer-build`, run `build/multiplayer/arena trace >build/multiplayer/latency.json` to save a fresh run. The first client's rows contain elapsed `ms`, latest snapshot `tick`, predicted `local` and `confirmed` positions, latest `remote` and `interpolated` positions, pending count and whether the refusal has arrived. No resume values are recorded.
+
+## Replay a recorded run
+
+`make multiplayer-capture` runs the same delayed clients, saves the first client's trace and uses [Atelier](../blood/atelier) and FFmpeg to write `build/multiplayer/latency.mp4`. The server has no rendering dependency.
+
+In the quarter-speed replay, the cyan drone follows local input and the purple drone follows the remote playback buffer. The gold marks show each drone's position in the latest received snapshot. Watch the first move return to zero, the next two overlap before confirmation, and the remote drone travel between stations. The renderer uses only recorded readings and holds the latest sample between updates.
+
+For repeatable comparisons, keep the JSON. Run `build/multiplayer/scope build/multiplayer/latency.json` to stream the same 960×540 RGB24 frames again at 24 frames per second. The viewer rejects out-of-order rows and accepts up to one minute of data.

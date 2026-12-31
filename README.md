@@ -8,7 +8,7 @@ Alpine is building one fully headless game engine and 3D creation platform in Bl
 make multiplayer
 ```
 
-With GNU Make 4.3+, Bash and Blood 0.0.25, this starts a headless authoritative server and two real client processes on an ephemeral loopback TCP port. One client sends invalid commands, disconnects and resumes. The demo checks that both see the same game board and different private battery values, then exits. [Use the Blood multiplayer package in your own game](docs/multiplayer.md). Run `make multiplayer-latency` to [test prediction and interpolation with delayed traffic](docs/prediction.md).
+With GNU Make 4.3+, Bash and Blood 0.0.25, this starts a headless authoritative server and two real client processes on an ephemeral loopback TCP port. One client sends invalid commands, disconnects and resumes. The demo checks that both see the same game board and different private battery values, then exits. [Use the Blood multiplayer package in your own game](docs/multiplayer.md). Run `make multiplayer-latency` to [test prediction and interpolation with delayed traffic](docs/prediction.md). Use `make multiplayer-capture` to record the client replay.
 
 [Host a private playtest](docs/hosting.md) locally or on a Linux server. To try turn-based rules on the same server library, [play a sealed-bid auction](examples/auction/README.md).
 
