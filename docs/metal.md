@@ -40,6 +40,10 @@ inside the allowed one-pixel silhouette band. These results cover this
 revision's two offscreen poses only. They establish no frame-time or
 game integration result.
 
+[Runner](runner.md) uses a separate packed vertex layout and shader.
+Its Metal run is pending. The shared host on main has since gained support
+for both layouts. Use the linked Pennant revision for the original run.
+
 ### Reproduce the probe
 
 This probe targets Apple silicon, macOS 15 or newer and a macOS 15 SDK.

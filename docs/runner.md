@@ -58,10 +58,8 @@ Failures report the tick and first different vertex or pixel. At tick 6 the
 test swaps two joint indices and redirects a head weight, then checks that
 restoring the original vertex restores agreement.
 
-This is a CPU conformance scene. It exercises 97 palette entries, 31 controls
-and four nonzero influences per vertex. It does not validate foot contact,
-material shading or an Apple device. [Pennant](metal.md) is the separate
-offscreen Metal test.
+The fixture exercises 97 palette entries, 31 controls and four nonzero
+influences per vertex. It does not validate locomotion or foot contact.
 
 The harness first tests the readback checker itself. A 16×16 image contains
 two overlapping rectangles with different windings. One has varying clip W.
@@ -69,3 +67,67 @@ Both draw orders must match hand-computed screen-space depth. A lost pixel
 on an internal edge, the hidden surface showing through, incorrect depth
 interpolation and nonfinite depths must fail. A one-pixel outline shift
 and a small depth change on the slope must still pass.
+
+## Offscreen Metal check
+
+**Apple validation pending.** The [Pennant result](metal.md) covers a
+different mesh, shader and host revision. Runner runs in isolation. Use
+Apple silicon, macOS 15 or newer and an existing macOS 15 or newer SDK.
+With Blood and GNU Make on that host, run `make runner-metal`.
+
+To prepare a standalone library elsewhere, follow the
+[cross-build requirements](metal.md) and run
+
+```sh
+BLOOD_CPU=generic ALPINE_BLOOD_TARGET=aarch64-apple-darwin make OUT=build/apple runner-build
+```
+
+Bring the resulting `runner.a` and `runner.h` to `build/apple/runner/` in
+the matching checkout. This single-runtime test library must stay out of
+multi-library game binaries. From the checkout root on the Mac run
+
+```sh
+MTL_DEBUG_LAYER=1 bash tools/metal-check.sh build/apple/runner build/metal runner
+```
+
+This path only needs the supplied Blood library, C++ test sources, native
+bridge, Metal shader and existing Apple developer tools. The script builds
+the harness in a private temporary directory. No display, signing or
+installation is required.
+
+The [bridge](../platform/metal/probe.mm) submits an indexed UInt32 draw at
+640 × 480 with RGBA8Unorm color, Depth32Float, less-or-equal depth testing
+and no culling. A separate compute dispatch and the vertex shader call
+the same [skinning function](../platform/metal/packed.metal). They consume
+shape records, interleaved vertices, palette, camera and control values
+in buffer slots 0 through 4. The compute pass writes three float4s per
+vertex to slot 5. Use `alpine::metal::probe_packed` with caller-owned
+buffers as in [the harness](../tests/runner.cpp).
+
+The four normal draws are ticks 0, 6, 12 and 18. A fifth draw repeats tick
+6 with six edits on the head. It exchanges joint indices, redirects an
+influence to the root, swaps weights, moves the first shape record and
+tests one and zero shape records. Each edit must independently change a
+reference component by more than 0.0001.
+
+- Each draw compares all 1,152 world positions, normals and clip vectors
+  against the independent byte decoder within 0.00001 per component.
+- The silhouette uses the one-pixel rule above. At least half the expected
+  body pixels must have checked depth. Tolerance is 0.00002 plus the local
+  depth range divided by 256. No checked depth failures are allowed.
+- For lighting, the reference is the Blood preview. Sample smooth body
+  regions away from the outline and depth discontinuities. At least 1,000
+  pixels must qualify and at least 99% must agree within three byte values
+  in every RGB channel. The checker must reject black and red/blue swapped
+  images. The GPU uses a plain clear color outside the body.
+- Require exit 0, no Metal validation errors and
+  `PASS Metal Runner 4 poses plus challenge draw`. Only then collect the four
+  new GPU RGB captures. The fifth draw is diagnostic only. Record the
+  revision, device, OS, SDK, measured errors and pixel counts together.
+
+Blood generates the mesh, deformation controls, joint and camera transforms,
+CPU skinning and preview. Objective-C++ still creates the device and pipelines,
+uploads buffers, encodes commands, waits and reads back each draw. Shader code
+is hand-written MSL and verification is C++17. The probe recreates resources
+per draw. It does not test frame scheduling, shadows, texture sampling,
+presentation, performance or integration into a game.

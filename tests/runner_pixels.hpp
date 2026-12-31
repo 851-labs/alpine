@@ -54,7 +54,7 @@ inline void raster(Point a, Point b, Point c, int width, int height, double* z) 
 inline bool coverage(const Sample* samples, std::size_t vertex_count,
                      const std::uint32_t* indices, std::size_t index_count,
                      const unsigned char* rgba, const float* depth, int width, int height,
-                     bool verbose = true) {
+                     bool verbose = true, const unsigned char *lighting = nullptr) {
     constexpr double empty = 2.0;
     constexpr double tolerance = 2e-5;
     if (!samples || !indices || !rgba || !depth || !vertex_count || !index_count ||
@@ -88,6 +88,8 @@ inline bool coverage(const Sample* samples, std::size_t vertex_count,
 
     std::size_t expected = 0, actual = 0, missing = 0, extra = 0, invalid = 0;
     std::size_t checked = 0, bad_depth = 0;
+    std::size_t tolerated = 0, shaded = 0, bad_color = 0;
+    int color_x = -1, color_y = -1;
     double worst = 0;
     int first_x = -1, first_y = -1;
     for (int y = 0; y < height; ++y) {
@@ -102,12 +104,19 @@ inline bool coverage(const Sample* samples, std::size_t vertex_count,
             // Derive the one-pixel band only from the resolved CPU mask.
             // Neither internal triangle seams nor readback holes widen it.
             bool boundary = false;
+            bool smooth = lighting && hit && lighting[4*i+3] == 255;
             double low = z[i], high = z[i], curvature = 0;
             for (int dy = -1; dy <= 1; ++dy) {
                 for (int dx = -1; dx <= 1; ++dx) {
                     const int nx = x + dx, ny = y + dy;
                     if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
-                    const double neighbor = z[std::size_t(ny) * width + nx];
+                    const std::size_t j = std::size_t(ny) * width + nx;
+                    const double neighbor = z[j];
+                    if (smooth) {
+                        if (lighting[4*j+3] != 255) smooth = false;
+                        for (int k=0; k<3; ++k)
+                            if (std::abs(int(lighting[4*j+k])-lighting[4*i+k]) > 12) smooth = false;
+                    }
                     if ((neighbor != empty) != hit) boundary = true;
                     low = std::min(low, neighbor);
                     high = std::max(high, neighbor);
@@ -124,6 +133,7 @@ inline bool coverage(const Sample* samples, std::size_t vertex_count,
                                    depth[i] < 0 || depth[i] > 1 || (!body && depth[i] != 1);
             invalid += malformed;
             const bool mismatch = !boundary && hit != body;
+            tolerated += boundary && hit != body;
             missing += mismatch && hit;
             extra += mismatch && !hit;
             bool wrong = false;
@@ -134,6 +144,16 @@ inline bool coverage(const Sample* samples, std::size_t vertex_count,
                 // Allow small subpixel shifts on steep, continuous surfaces.
                 wrong = error > tolerance + (high - low) / 256.0;
                 bad_depth += wrong;
+                if (smooth) {
+                    ++shaded;
+                    int error_rgb = 0;
+                    for (int k=0; k<3; ++k)
+                        error_rgb = std::max(error_rgb, std::abs(int(rgba[4*i+k])-lighting[4*i+k]));
+                    if (error_rgb > 3) {
+                        ++bad_color;
+                        if (color_x < 0) { color_x = x; color_y = y; }
+                    }
+                }
             }
             if ((malformed || mismatch || wrong) && first_x < 0) {
                 first_x = x;
@@ -141,7 +161,12 @@ inline bool coverage(const Sample* samples, std::size_t vertex_count,
             }
         }
     }
-    const bool ok = expected && actual && checked && !missing && !extra && !invalid && !bad_depth;
+    // A sparse set of matching samples cannot establish frame agreement.
+    const bool enough = !lighting || (checked*2 >= expected && shaded >= 1000 && bad_color*100 <= shaded);
+    const bool ok = enough && expected && actual && checked && !missing && !extra && !invalid && !bad_depth;
+    if (verbose && lighting)
+        std::fprintf(stderr, "outline_differences=%zu shaded=%zu bad_rgb=%zu first_rgb=(%d,%d) ",
+                     tolerated,shaded,bad_color,color_x,color_y);
     if (verbose) std::fprintf(stderr, "runner_pixels %s cpu=%zu body=%zu missing=%zu extra=%zu invalid=%zu "
                  "depth_checked=%zu bad_depth=%zu max_error=%.8g first_bad=(%d,%d)\n",
                  ok ? "PASS" : "FAIL", expected, actual, missing, extra, invalid,

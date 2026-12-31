@@ -10,7 +10,7 @@ runner-test:
 	bash tools/blood.sh examples/runner $(runner_dir) runner test blood/atelier
 
 .PHONY: runner
-$(runner_dir)/check: tests/runner.cpp tests/runner_reference.hpp tests/runner_pixels.hpp $(runner_lib).a $(runner_lib).h
+$(runner_dir)/check: tests/runner.cpp tests/runner_reference.hpp tests/runner_pixels.hpp platform/metal/packed.hpp platform/metal/probe.hpp $(runner_lib).a $(runner_lib).h
 	$(compile) -I$(runner_dir) $< $(runner_lib).a -o $@
 runner: $(runner_dir)/check
 	$(runner_dir)/check $(runner_dir)
@@ -18,3 +18,7 @@ runner: $(runner_dir)/check
 .PHONY: runner-cycle
 runner-cycle: $(runner_dir)/check
 	$(runner_dir)/check $(runner_dir) --cycle
+
+.PHONY: runner-metal
+runner-metal: runner-build
+	MTL_DEBUG_LAYER=1 bash tools/metal-check.sh $(runner_dir) $(runner_dir)/metal runner

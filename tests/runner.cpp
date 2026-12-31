@@ -1,5 +1,6 @@
 #include <runner.h>
 #include "runner_pixels.hpp"
+#include "../platform/metal/packed.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -107,6 +108,11 @@ struct Frame {
                 std::all_of(targets.begin(),targets.end(),[](bool b){return b;}),"unused slot");
     }
 
+    alpine::metal::PackedMesh packet() const {
+        return {vertices.size(),palette.size()/16,indices.size(),shapes.size()/4,controls.size(),
+                vertices.data(),indices.data(),shapes.data(),controls.data(),palette.data(),camera.data()};
+    }
+
     bool evaluate() {
         return runner_evaluate(vertices.data(),vertices.size(),shapes.data(),shapes.size(),
             controls.data(),controls.size(),palette.data(),palette.size(),camera.data(),camera.size(),
@@ -156,29 +162,85 @@ struct Frame {
         require(evaluate() && !compare(samples.data(),6,nullptr),"leaked weight went undetected");
         v=saved;
         v.j0=97;
-        require(!evaluate() && !blood_last_trap_code(),"bad joint");
+        require(!packet().valid() && !evaluate() && !blood_last_trap_code(),"bad joint");
         v=saved;
         v.w0--;
         require(!evaluate() && !blood_last_trap_code(),"bad weight sum");
         v=saved;
         v.first=UINT32_MAX;
-        require(!evaluate() && !blood_last_trap_code(),"bad shape range");
+        require(!packet().valid() && !evaluate() && !blood_last_trap_code(),"bad shape range");
         v=saved;
         const auto control=shapes[3];
         shapes[3]=.5f;
-        require(!evaluate() && !blood_last_trap_code(),"fractional control");
+        require(!packet().valid() && !evaluate() && !blood_last_trap_code(),"fractional control");
         shapes[3]=control;
+        const auto index=indices[0];
+        indices[0]=uint32_t(vertices.size());
+        require(!packet().valid(),"bad triangle");
+        indices[0]=index;
         require(evaluate() && compare(samples.data(),6,"restored"),"restore");
     }
 
-    void draw(int tick, const std::string &dir) const {
+    // Deliberately break the regular layout. A shader that assumes the usual
+    // four weights, two shapes or first record of 2*i must fail this draw.
+    void challenge() {
+        pose(0.25);
+        const auto baseline=ref;
+        const int head=2*72+50;
+        auto *v=vertices.data()+head;
+        std::swap(v[0].j0,v[0].j3);
+        v[1].j3=0;
+        std::swap(v[2].w0,v[2].w3);
+        v[3].first=vertices[42].first;
+        v[4].count=1;
+        v[5].count=0;
+        pose(0.25);
+        require(compare(samples.data(),6,"Blood challenge"),"challenge vertex comparison");
+        for (int i=head;i<head+6;++i) {
+            double error=0;
+            for (int j=0;j<3;++j) {
+                error=std::max(error,std::abs(ref[i].position[j]-baseline[i].position[j]));
+                error=std::max(error,std::abs(ref[i].normal[j]-baseline[i].normal[j]));
+            }
+            std::printf("challenge vertex=%d reference_change=%.8g\n",i,error);
+            require(error>1e-4,"ineffective challenge");
+        }
+    }
+
+    void draw(int tick, const std::string &dir, bool challenge=false) const {
         constexpr int width=640, height=480;
         std::vector<unsigned char> rgba(4*width*height);
         std::vector<float> depth(width*height);
         require(runner_preview(vertices.data(),vertices.size(),indices.data(),indices.size(),
             samples.data(),samples.size(),rgba.data(),rgba.size(),depth.data(),depth.size())==1,"Blood preview");
-        require(runner_ref::coverage(ref.data(),ref.size(),indices.data(),indices.size(),
-                                     rgba.data(),depth.data(),width,height),"coverage");
+        require(packet().valid(),"packed buffer ranges");
+        auto check=[&](const unsigned char *pixels,const float *z,bool report) {
+            return runner_ref::coverage(ref.data(),ref.size(),indices.data(),indices.size(),
+                                        pixels,z,width,height,report,rgba.data());
+        };
+        std::fprintf(stderr,"CPU tick=%d challenge=%d ",tick,int(challenge));
+        require(check(rgba.data(),depth.data(),true),"CPU coverage");
+        if (tick==0) {
+            auto altered=rgba;
+            for (size_t i=0;i<altered.size();i+=4)
+                altered[i]=altered[i+1]=altered[i+2]=0;
+            require(!check(altered.data(),depth.data(),false),"black shading went undetected");
+            altered=rgba;
+            for (size_t i=0;i<altered.size();i+=4) std::swap(altered[i],altered[i+2]);
+            require(!check(altered.data(),depth.data(),false),"swapped colors went undetected");
+        }
+#ifdef ALPINE_METAL
+        std::vector<float> actual(samples.size(),std::numeric_limits<float>::quiet_NaN());
+        std::vector<unsigned char> pixels(rgba.size());
+        std::vector<float> z(depth.size());
+        require(alpine::metal::probe_packed("platform/metal/packed.metal",packet(),width,height,
+                    actual.data(),pixels.data(),z.data()),"Metal draw and inspection");
+        require(compare(actual.data(),tick,challenge ? "Metal challenge" : "Metal"),"Metal vertices");
+        std::fprintf(stderr,"Metal tick=%d challenge=%d ",tick,int(challenge));
+        require(check(pixels.data(),z.data(),true),"Metal readback");
+        rgba.swap(pixels);
+#endif
+        if (challenge) return;
         std::ofstream out(dir+"/runner-"+std::to_string(tick)+".ppm",std::ios::binary);
         out<<"P6\n"<<width<<" "<<height<<"\n255\n";
         for (size_t i=0;i<rgba.size();i+=4)
@@ -189,6 +251,7 @@ struct Frame {
 };
 
 int main(int argc,char **argv) {
+    std::setvbuf(stdout,nullptr,_IOLBF,0);
     const bool cycle=argc==3 && std::string(argv[2])=="--cycle";
     if (argc!=2 && !cycle) return 2;
     check_readbacks();
@@ -200,11 +263,17 @@ int main(int argc,char **argv) {
         if (!tick) initial=f.samples;
         if (tick==6) f.faults();
         if ((cycle || tick%6==0) && tick!=24) {
-            std::fprintf(stderr,"tick=%d ",tick);
             f.draw(tick,argv[1]);
         }
     }
     for (size_t i=0;i<initial.size();++i)
         require(std::abs(initial[i]-f.samples[i])<1e-5,"cycle closure");
+    f.challenge();
+    f.draw(6,argv[1],true);
+    std::puts("PASS packed challenge for joints, weights and shape ranges");
+#ifdef ALPINE_METAL
+    std::printf("PASS Metal Runner %d poses plus challenge draw\n",cycle ? 24 : 4);
+#endif
     std::printf("PASS CPU 25 poses, 97 palette entries, 31 controls, %d checked frames\n",cycle ? 24 : 4);
+    return 0;
 }
