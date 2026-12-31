@@ -8,7 +8,7 @@ Run `make -j3 workshop-draft` to [assemble a timber building from three independ
 
 ## Inspect stylized materials
 
-Run `make nook` to [check repeating materials at building scale](docs/nook.md) on a timber corner under two lighting angles. `make nook-wood` exports one material and a six-metre panel. `make nook-capture` records the window and interior as the camera moves.
+Run `make nook` to [check repeating materials at building scale](docs/nook.md) on a timber corner under two lighting angles. `make nook-wood` exports one material and a six-metre panel. `make nook-transfer` [verifies the exported files and measures their linear paint reference](docs/nook.md#check-the-files-going-into-a-renderer). `make nook-capture` records the window and interior as the camera moves.
 
 Run `make glint` to [review four editable surfaces under moving light](docs/glint.md). Recheck one material, compare distant highlights or [export unlit maps](docs/map-bake.md) without rebuilding. `make glint-capture` records a five-second camera sweep.
 

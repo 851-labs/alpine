@@ -1,0 +1,21 @@
+namespace transfer
+
+priv fn run(args:[str]) needs { std.sys.Fs,std.sys.Stdio } fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    atelier.need(args.len()==5,"transfer PART SIZE BASE.ppm NORMAL.ppm ORM.ppm")?
+    let size=std.num.parse_u64(args[1]) catch { _ => fail .Invalid("expected unsigned map size") }
+    let result=inspect(finish.read(args[0])?,size,args[2..])?
+    std.sys.Stdio.write_out(std.json.encode(result))?
+    std.sys.Stdio.write_out("\n")?
+}
+
+pub fn main() fails { std.sys.IoError,std.Malformed,atelier.Issue } {
+    provide { std.sys.Host } {
+        run(std.os.args()) catch {
+            atelier.Issue.Invalid {reason} => {
+                std.sys.Stdio.eprintln(std.json.encode(atelier.Error{error:reason.clone()}))
+                std.sys.Process.exit(2)
+            }
+            _ => ?
+        }
+    }
+}

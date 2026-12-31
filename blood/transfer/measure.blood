@@ -1,0 +1,97 @@
+namespace transfer
+
+@derive(std.Json)
+pub struct Report {
+    name:str, size:u64, repeat_m:f64, texels_per_m:f64, mean_linear:atelier.V
+    max_abs_slope_u:f64, max_abs_slope_v:f64
+    min_roughness:f64, max_roughness:f64, transmission:f64, ior:f64
+}
+
+// Check the precise P6 variant emitted by Nook. A generic whitespace scanner
+// could silently discard the first texel if its red byte happens to be 10.
+priv fn verify(t:finish.Tile,size:u64,plane:str,path:str,file:[u8]) -> u64 fails { atelier.Issue } {
+    let bytes=std.bytes.Bytes.new()
+    bytes.push_str("P6\n$size $size\n255\n")
+    let header=bytes.into_vec()
+    let start=header.len()
+    atelier.need(file.len()==start+size*size*3,"$path expected $size x $size RGB24")?
+    for i in 0..start { atelier.need(file[i]==header[i],"$path expected Nook P6 header")? }
+    let expected=t.bake(plane,size)?
+    for i in 0..expected.len() {
+        let value=file[start+i]
+        if value!=expected[i] {
+            let x=(i/3)%size
+            let row=(i/3)/size
+            fail .Invalid("$path $plane texel $x row $row channel ${i%3} expected ${expected[i]} got $value")
+        }
+    }
+    start
+}
+
+// Read quantized bytes as a renderer would. Decode base color before
+// averaging. Tangent-normal slopes are ratios, independent of normalization.
+pub fn inspect(d:finish.Design,size:u64,paths:[str]) -> Report
+    needs { std.sys.Fs } fails { std.sys.IoError,atelier.Issue } {
+    atelier.need(paths.len()==3 && size>0 && size<=4096,"expected size 1..4096 and base, normal, ORM paths")?
+    let tile=d.tile()?
+    let result=Report{name:d.name.clone(),size,repeat_m:d.repeat_m,texels_per_m:size.to_f64()/d.repeat_m,
+        mean_linear:atelier.V{},max_abs_slope_u:0.0,max_abs_slope_v:0.0,min_roughness:1.0,
+        max_roughness:0.0,transmission:d.transmission,ior:d.ior}
+    let planes=["base","normal","orm"]
+    for i in 0..3 {
+        let file=std.sys.Fs.read(paths[i])?
+        let start=verify(tile,size,planes[i],paths[i],file)?
+        accumulate(mut result,planes[i],file[start..])
+    }
+    result
+}
+
+priv fn accumulate(mut report:Report,plane:str,data:[u8]) {
+    let count=data.len()/3
+    let sum=atelier.V{}
+    for i in 0..count {
+        let r=data[i*3].to_f64()
+        let g=data[i*3+1].to_f64()
+        let b=data[i*3+2].to_f64()
+        if plane=="base" {
+            sum=sum.add(atelier.v(surface.linear(r/255.0),surface.linear(g/255.0),surface.linear(b/255.0)))
+        } else if plane=="normal" {
+            let z=2.0*b-255.0
+            report.max_abs_slope_u=std.num.max(report.max_abs_slope_u,((2.0*r-255.0)/z).abs())
+            report.max_abs_slope_v=std.num.max(report.max_abs_slope_v,((2.0*g-255.0)/z).abs())
+        } else {
+            report.min_roughness=std.num.min(report.min_roughness,g/255.0)
+            report.max_roughness=std.num.max(report.max_roughness,g/255.0)
+        }
+    }
+    if plane=="base" { report.mean_linear=sum.scale(1.0/count.to_f64()) }
+}
+
+test "a paint multiplier uses the mean after decoding individual texels" {
+    let r=Report{name:"checker",size:2,repeat_m:2.0,texels_per_m:1.0,mean_linear:atelier.V{},
+        max_abs_slope_u:0.0,max_abs_slope_v:0.0,min_roughness:1.0,max_roughness:0.0,transmission:0.0,ior:1.5}
+    accumulate(mut r,"base",[0,128,0,255,128,0])
+    assert (r.mean_linear.x-0.5).abs()<1e-9 && (r.mean_linear.y-0.21586).abs()<0.00001
+    assert r.mean_linear.z==0.0
+    accumulate(mut r,"normal",[128,137,255])
+    assert (r.max_abs_slope_u-1.0/255.0).abs()<1e-9 && (r.max_abs_slope_v-19.0/255.0).abs()<1e-9
+    accumulate(mut r,"orm",[255,120,0,255,178,0])
+    assert r.min_roughness==120.0/255.0 && r.max_roughness==178.0/255.0
+}
+
+test "a stale plane reports the first differing byte in file coordinates" {
+    let d=finish.Design{version:1,name:"flat",base_srgb:atelier.V{},roughness:0.4,metallic:0.0,
+        transmission:0.0,ior:1.5,contrast:0.0,repeat_m:1.0,relief:0.0,pattern:"solid"}
+    let t=d.tile()?
+    let bytes=std.bytes.Bytes.new()
+    bytes.push_str("P6\n2 2\n255\n")
+    bytes.push_bytes(t.bake("orm",2)?)
+    let file=bytes.into_vec()
+    let start=verify(t,2,"orm","set",file)?
+    file[start+10]=0
+    let rejected=try {
+        verify(t,2,"orm","set",file)?
+        false
+    } catch { atelier.Issue.Invalid {reason} => reason.contains("texel 1 row 1 channel 1") }
+    assert rejected
+}

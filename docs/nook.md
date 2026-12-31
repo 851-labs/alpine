@@ -15,6 +15,37 @@ glass with a Fresnel reflection of the surroundings. Lighting, room
 layers, shadows and snow buildup are stylized approximations. There is
 no simulated pane thickness or interior light transport.
 
+## Check the files going into a renderer
+
+Run `make nook-transfer` to bake and verify the wood inputs. To check
+already exported maps without modifying them, use `make transfer-build`
+and point the tool at your files in base, normal, ORM order.
+
+```sh
+build/transfer/transfer examples/nook/parts/wood.part.json 512 \
+    build/nook/wood-base.ppm build/nook/wood-normal.ppm build/nook/wood-orm.ppm
+```
+
+The [Blood tool](../blood/transfer/measure.blood) checks the exact Nook P6
+format, rebakes each channel in memory and compares every byte. A mismatch
+reports the file and first differing texel, row and channel, all zero-based
+in file order. Run it before texture conversion, compression or mip generation.
+A different bake revision or rounding path can fail a byte comparison.
+
+The JSON measures level zero. For tinted paint, decode base RGB from sRGB
+into linear light and divide by `mean_linear` per channel before multiplying
+by the desired linear paint color. Use a factor of one for a channel whose
+mean is zero. This preserves the mean paint color before lighting and
+clipping. For the author's original color use the decoded base directly.
+
+Keep normal and ORM samples linear. Decode the normal as twice RGB minus
+one and normalize in the tangent frame. The slope fields give peak absolute
+X/Z and Y/Z. Take the arctangent to obtain a tilt angle. Even a flat normal
+has a small residual when encoded in unsigned bytes. Roughness spans the
+reported range in ORM green. The 512-pixel wood repeat has 256 texels per
+metre. Transmission and IOR come from the design. This check does not
+measure shader response, sampling at distance or support for transparency.
+
 ## Edit one finish
 
 ```sh

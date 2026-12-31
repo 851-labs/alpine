@@ -1,0 +1,5 @@
+Package {
+    name: "transfer"
+    entry: "transfer.main"
+    deps: [Dep { name: "finish" }, Dep { name: "surface" }, Dep { name: "atelier" }]
+}

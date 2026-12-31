@@ -42,3 +42,17 @@ nook-compare: $(nook_dir)/wood-panel.ppm $(nook_dir)/snow-panel.ppm
 
 nook-capture: $(nook)
 	bash -o pipefail -c '$(nook) film $(nook_parts) | ffmpeg -nostdin -v error -threads 1 -f rawvideo -video_size 1152x648 -pix_fmt rgb24 -framerate 24 -i - -an -c:v libx264 -crf 17 -threads 1 -preset fast -filter_threads 1 -pix_fmt yuv420p -movflags +faststart -y $(nook_dir)/nook.mp4'
+
+transfer_dir := $(OUT)/transfer
+transfer := $(transfer_dir)/transfer
+transfer_deps := blood/finish blood/surface blood/atelier
+$(transfer): $(foreach pkg,blood/transfer $(transfer_deps),$(wildcard $(pkg)/*.blood) $(pkg)) tools/blood.sh
+	bash tools/blood.sh blood/transfer $(transfer_dir) transfer exe $(transfer_deps)
+
+.PHONY: transfer-build transfer-test nook-transfer
+transfer-build: $(transfer)
+transfer-test:
+	bash tools/blood.sh blood/transfer $(transfer_dir) transfer test $(transfer_deps)
+
+nook-transfer: $(transfer) $(nook_dir)/wood-base.ppm $(nook_dir)/wood-normal.ppm $(nook_dir)/wood-orm.ppm
+	$(transfer) $(nook_parts)/wood.part.json 512 $(filter %.ppm,$^)
