@@ -41,7 +41,7 @@ for (const wait of [11, 14]) {
     })
 }
 
-const capacity = 20 + 10 * 256
+const capacity = 21 + 11 * 256
 const ptr = api.blood_alloc(8 * capacity, 16) >>> 0
 assert.ok(ptr, 'cannot allocate replay rows')
 let calls = 0
@@ -52,16 +52,23 @@ function choose(now, rows, where) {
         words.push(Number(j.start !== undefined), (j.start ?? j.arrival) * minute,
             j.priority, j.key, ...j.need)
     }
-    return compare(words, where)
+    const answer = compare(words, where)
+    const extended = [...words.slice(0, 20)]
+    for (let i = 20; i < words.length; i += 10) {
+        extended.push(...words.slice(i, i + 10), words[i + 3])
+    }
+    assert.equal(compare(extended, where + ' (ranges)', false, true), answer)
+    return answer
 }
 
-function compare(words, where, invalid = false) {
+function compare(words, where, invalid = false, ranges = false) {
     ++calls
-    assert.ok(words.length <= capacity)
-    const data = new DataView(api.memory.buffer, ptr, 8 * words.length)
-    words.forEach((word, i) => data.setBigInt64(i * 8, BigInt(word), true))
-    const index = api.crew_choose(ptr, words.length)
-    const native = spawnSync(admit, ['--choose', ...words.map(String)],
+    const input = ranges ? [-11, ...words] : words
+    assert.ok(input.length <= capacity)
+    const data = new DataView(api.memory.buffer, ptr, 8 * input.length)
+    input.forEach((word, i) => data.setBigInt64(i * 8, BigInt(word), true))
+    const index = api.crew_choose(ptr, input.length)
+    const native = spawnSync(admit, [ranges ? '--choose-ranges' : '--choose', ...words.map(String)],
         { encoding: 'utf8', timeout: 5000, maxBuffer: 16384 })
     if (native.error) throw native.error
     if (invalid) {
@@ -71,7 +78,7 @@ function compare(words, where, invalid = false) {
     }
     assert.equal(native.status, 0, where + ' ' + native.stderr)
     assert.equal(native.stdout.trim(), String(index), where + ' native/Wasm mismatch')
-    assert.ok(index >= 0 && index <= (words.length - 20) / 10, where + ' invalid choice ' + index)
+    assert.ok(index >= 0 && index <= (words.length - 20) / (ranges ? 11 : 10), where + ' invalid choice ' + index)
     return index
 }
 
@@ -181,6 +188,22 @@ function checkBoundaries() {
     check('no wrap on active usage', 0,
         [row(max, {state: 1}), row(1, {state: 1}), small], [max, ...zero.slice(1)])
     check('last eligible row', 256, [...Array(255).fill(row(1, {state: 4})), small])
+    const ranges = (label, rows, expected) => {
+        const words = [5 * minute, grace * minute, ...limits, ...zero, ...zero, ...rows.flat()]
+        const actual = compare(words, label, expected < 0, true)
+        if (expected >= 0) assert.equal(actual, expected, label)
+    }
+    const owner = [...held, 0]
+    const parent = [...row(1500, {since: 1, key: 1}), 3]
+    const child = [...row(100, {key: 2}), 2]
+    const peer = [...row(100, {key: 4}), 4]
+    ranges('protect subtree on drain', [owner, parent, child, peer], 4)
+    ranges('protect child against ancestor', [owner, [...parent.slice(0, 3), 2, ...parent.slice(4, 10), 2],
+        [...row(100, {key: 1}), 3], peer], 4)
+    ranges('active child blocks parent only', [[1, ...child.slice(1)], parent, peer], 3)
+    ranges('invalid output interval', [[...small, 1]], -1)
+    ranges('reversed output interval', [[...row(10, {key: 5}), 4]], -1)
+    ranges('full range queue', [...Array(255).fill([...row(1, {state: 4}), 0]), peer], 256)
     const header = [5 * minute, grace * minute, ...limits, ...zero, ...zero]
     compare([...header, ...small, 0], 'truncated final row', true)
     compare([...header, ...small, ...row(1, {since: 6})], 'future arrival', true)

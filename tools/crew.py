@@ -27,7 +27,9 @@ BRIDGE = Path(__file__).with_name("crew-policy.mjs").absolute()
 
 
 def emit(event, **data):
-    print(json.dumps(dict(event=event, **data)), file=sys.stderr, flush=True)
+    # A reader can disconnect after launch. Keep supervising its worker.
+    with contextlib.suppress(BrokenPipeError):
+        print(json.dumps(dict(event=event, **data)), file=sys.stderr, flush=True)
 
 
 def vector(text):
@@ -37,30 +39,51 @@ def vector(text):
     return values
 
 
-def policy(module, *rows):
-    args = [str(n) for row in rows for n in row]
+def invoke(module, args):
     if isinstance(module, Path):
         result = subprocess.run([str(module), *args], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, timeout=10, check=True)
     else:
         result = subprocess.run(["node", str(BRIDGE), *args], input=module,
                                 stdout=subprocess.PIPE, timeout=10, check=True)
-    mask = int(result.stdout)
+    return int(result.stdout)
+
+
+def policy(module, *rows):
+    mask = invoke(module, [str(n) for row in rows for n in row])
     if not 0 <= mask < 64:
         raise ValueError("invalid crew_blocked result")
     return [name for i, name in enumerate(FIELDS) if mask & (1 << i)]
 
 
+def check_private(fd):
+    info = os.fstat(fd)
+    if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise ValueError("pool must be private to its owner (0700)")
+
+
 @contextlib.contextmanager
-def gate(root, *, blocking=True):
+def gate(root, *, blocking=True, deadline=None):
     # Lock the directory itself. Never unlink a live mutex or use PID expiry.
     fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
-        fcntl.flock(fd, flags)
-        info = os.fstat(fd)
-        if info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise ValueError("pool must be private to its owner (0700)")
+        if deadline is None:
+            fcntl.flock(fd, flags)
+        else:
+            while True:
+                if cancelled or (deadline and time.monotonic_ns() >= deadline):
+                    yield None
+                    return
+                try:
+                    fcntl.flock(fd, flags | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if not deadline:
+                        yield None
+                        return
+                    time.sleep(.01)
+        check_private(fd)
         yield fd
     finally:
         os.close(fd)
@@ -78,6 +101,11 @@ def init(root, args):
     module = source.read_bytes()
     if policy(source if native else module, args.limit, args.reserve, ZERO, ZERO):
         raise ValueError("reserve exceeds limit")
+    if args.fair_ms is not None:
+        if not 0 <= args.fair_ms <= MAX:
+            raise ValueError("invalid promotion delay")
+        if invoke(source if native else module, ["--choose-ranges", *(["0"] * 20)]) != 0:
+            raise ValueError("policy must support crew_choose")
     retained = {}
     if args.retained is not None:
         path = args.retained.absolute()
@@ -95,8 +123,15 @@ def init(root, args):
                       native=native, policy=digest, **retained)
         if config["policy"] != hashlib.sha256(module).hexdigest():
             raise ValueError("policy changed during initialization")
-        with (root / "pool.json").open("x") as out:
+        if args.fair_ms is not None:
+            config["fair_ms"] = args.fair_ms
+            (root / "queue").mkdir(mode=0o700)
+            config["queue_id"] = identity(root / "queue")
+        # Immutable for the lifetime of this pool, including during admission.
+        draft = root / "pool.draft"
+        with draft.open("x") as out:
             json.dump(config, out)
+        draft.rename(root / "pool.json")
 
 
 def mount_id(path):
@@ -173,11 +208,97 @@ def measure(scratch, record):
                 raise
 
 
+def overlaps(left, right):
+    return left.is_relative_to(right) or right.is_relative_to(left)
+
+
+def output_for(root, path):
+    if path is None:
+        return None
+    path = path.absolute()
+    if path.resolve(strict=True) != path or overlaps(root, path):
+        raise ValueError("use an existing unlinked output directory outside the pool")
+    with artifacts.directory(path) as fd:
+        return dict(path=str(path), identity=identity(fd))
+
+
+def valid_output(output):
+    if output is None:
+        return True
+    try:
+        with artifacts.directory(Path(output["path"])) as fd:
+            return identity(fd) == output["identity"]
+    except (OSError, ValueError):
+        return False
+
+
+def conflicts(left, right):
+    return left and right and (left["identity"][:2] == right["identity"][:2] or
+                               overlaps(Path(left["path"]), Path(right["path"])))
+
+
+class Snapshot:
+    def __init__(self):
+        self.running = []
+        self.waiting = {}
+        self.handoffs = {}
+        self.used = ZERO.copy()
+        self.meter = dict(reserved_bytes=0, active_bytes=0, retained_bytes=0, incomplete=[])
+
+    def charge(self, record):
+        self.running.append(record)
+        self.meter["reserved_bytes"] += record["need"][5]
+        for i, amount in enumerate(record["need"]):
+            self.used[i] += amount
+
+    def occupied(self, output):
+        return any(conflicts(output, r.get("output")) for r in self.running)
+
+    def uncertain(self):
+        return bool(self.meter["incomplete"]) or self.used[5] > MAX
+
+
+def tickets(root, state):
+    """Under the pool gate. A grant is the same locked inode as the request."""
+    now = time.monotonic_ns()
+    for path in (root / "queue").iterdir():
+        match = re.fullmatch(r"([0-9a-f]{32})\.(wait|[0-9]+)", path.name)
+        if not match:
+            continue
+        token, stamp = match.groups()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd) as ticket:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("invalid queue ticket")
+            row = json.load(ticket)
+            if row["ticket"] != token:
+                raise ValueError("mismatched queue ticket")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if row["deadline"] and now >= row["deadline"]:
+                    path.unlink()
+                    continue
+                if stamp == "wait":
+                    state.waiting[token] = row
+                else:
+                    row["started_ms"] = int(stamp)
+                    state.handoffs[token] = row
+                    state.charge(row)
+            else:
+                # The launcher died. Only the queue metadata belongs to us.
+                path.unlink()
+
+
 def scan(root, config, success=None):
     """Under gate. Only the successful launcher's final scan can discard output."""
-    active = 0
-    used = ZERO.copy()
-    meter = dict(reserved_bytes=0, active_bytes=0, retained_bytes=0, incomplete=[])
+    state = Snapshot()
+    used, meter = state.used, state.meter
+    if "fair_ms" in config:
+        if identity(root / "queue") != config["queue_id"]:
+            raise ValueError("queue directory changed")
+        tickets(root, state)
     if "retained" in config:
         try:
             size, _ = inventory(Path(config["retained"]), config["retained_id"])
@@ -204,10 +325,7 @@ def scan(root, config, success=None):
                 live = False
             except BlockingIOError:
                 live = True
-                active += 1
-                meter["reserved_bytes"] += need[5]
-                for i, amount in enumerate(need):
-                    used[i] += amount
+                state.charge(record)
             except (OSError, ValueError) as exc:
                 meter["incomplete"].append(path.name)
                 emit("retained", lease=path.name, reason=str(exc))
@@ -231,10 +349,10 @@ def scan(root, config, success=None):
                 emit("unmeasured" if live else "retained", lease=path.name, reason=str(exc))
     if meter["incomplete"]:
         used[5] = max(used[5], config["limit"][5])
-    return active, used, meter
+    return state
 
 
-def claim(root, need):
+def claim(root, need, output):
     # Publish the record only after taking its lock. An interrupted setup
     # cannot create a partially readable lease or an unaccounted worker.
     token = secrets.token_hex(16)
@@ -248,7 +366,8 @@ def claim(root, need):
         # recreated under a recycled directory number.
         with (scratch / ".crew-owner").open("xb") as marker:
             owner = os.fstat(marker.fileno()).st_ino
-        record = dict(need=need, identity=identity(scratch), owner=owner)
+        record = dict(need=need, identity=identity(scratch), owner=owner,
+                      output=output, started_ms=time.monotonic_ns() // 1_000_000)
         json.dump(record, lease)
         lease.flush()
         draft.rename(root / ("lease-" + token))
@@ -305,8 +424,146 @@ def write_scratch(name, data):
     return scratch / name
 
 
+def choose(module, config, bounds, state):
+    """Encode one crew_choose snapshot. Blood owns priority, drain and fit."""
+    fixed = state.used.copy()
+    rows = []
+    # Sorting components (rather than strings) gives each declared
+    # directory and its descendants one contiguous, inclusive interval.
+    paths = sorted({Path(r["output"]["path"]).parts
+                    for r in [*state.running, *state.waiting.values()] if r["output"]})
+    spans = {None: (0, 0)}
+    for i, path in enumerate(paths):
+        end = i + 1
+        while end < len(paths) and paths[end][:len(path)] == path:
+            end += 1
+        spans[path] = (i + 1, end)
+
+    def span(output):
+        return spans[Path(output["path"]).parts if output else None]
+
+    for record in state.running:
+        for i, value in enumerate(record["need"]):
+            fixed[i] -= value
+        start, end = span(record["output"])
+        rows.append([1, record["started_ms"], 0, start, *record["need"], end])
+    ordered = sorted(state.waiting.values(), key=lambda r: (r["since"], r["ticket"]))
+    for row in ordered:
+        output = row["output"]
+        start, end = span(output)
+        # The same physical directory can also have a different spelling.
+        blocked = not valid_output(output) or state.occupied(output)
+        rows.append([4 if blocked else 0, row["since"] // 1_000_000, row["background"],
+                     start, *row["need"], end])
+    header = [time.monotonic_ns() // 1_000_000, config["fair_ms"], *bounds,
+              *config["reserve"], *fixed]
+    index = invoke(module, ["--choose-ranges", *(str(x) for row in [header, *rows] for x in row)])
+    if index == 0:
+        return None
+    if not 1 <= index <= len(rows) or rows[index - 1][0] != 0:
+        raise ValueError("invalid crew_choose result")
+    return ordered[index - 1 - len(state.running)]
+
+
+def dispatch(root, config, module, state, owner):
+    # The queue and all claims share one gate. A contender may grant another
+    # launcher's ticket, but never learns or executes the other command.
+    if state.uncertain() or not state.waiting:
+        return
+    bounds = limits(root, config)
+    row = choose(module, config, bounds, state)
+    if row is None:
+        return
+    token = row["ticket"]
+    current = scan(root, config)
+    if (token not in current.waiting or current.uncertain()
+            or current.used[5] > state.used[5] or limits(root, config)[5] < bounds[5]
+            or current.occupied(row["output"]) or not valid_output(row["output"])):
+        return
+    if token == owner:
+        return True
+    pending = root / "queue" / (token + ".wait")
+    pending.rename(pending.with_suffix(f".{time.monotonic_ns() // 1_000_000}"))
+
+
+def pickup(root, config, module, state, token):
+    # A stopped owner can wake up to more retained bytes or less free space.
+    # Its grant is already charged. Never count that request a second time.
+    bounds = limits(root, config)
+    if state.uncertain() or policy(module, bounds, config["reserve"], state.used, ZERO):
+        return False
+    fresh = scan(root, config)
+    return (token in fresh.handoffs and not fresh.uncertain()
+            and fresh.used[5] <= state.used[5] and limits(root, config)[5] >= bounds[5]
+            and valid_output(state.handoffs[token]["output"]))
+
+
+def fair_acquire(root, config, args, module):
+    token = secrets.token_hex(16)
+    pending = root / "queue" / (token + ".wait")
+    deadline = args.deadline
+    first = True
+    # A locked inode follows the owner from submission through handoff.
+    # The gate covers both the choice and publication of the reservation.
+    with contextlib.ExitStack() as stack:
+        while True:
+            with gate(root, deadline=deadline) as lock:
+                if lock is None:
+                    reason = "pool"
+                    break
+                state = scan(root, config)
+                if first:
+                    if len(state.running) + len(state.waiting) >= 256:
+                        reason = "queue-full"
+                        break
+                    row = dict(ticket=token, since=time.monotonic_ns(), deadline=deadline,
+                               need=args.need, output=args.output, background=int(args.background))
+                    ticket = stack.enter_context(pending.with_suffix(".draft").open("x"))
+                    fcntl.flock(ticket, fcntl.LOCK_EX)
+                    json.dump(row, ticket)
+                    ticket.flush()
+                    Path(ticket.name).rename(pending)
+                    state.waiting[token] = row
+                grant = state.handoffs.get(token)
+                if not grant and token not in state.waiting:
+                    return
+                current = pending.with_suffix(f".{grant['started_ms']}") if grant else pending
+                if cancelled or (deadline and time.monotonic_ns() >= deadline):
+                    current.unlink()
+                    return
+                if not valid_output(args.output):
+                    current.unlink()
+                    raise ValueError("output directory changed while queued")
+                if grant:
+                    ready = pickup(root, config, module, state, token)
+                else:
+                    ready = dispatch(root, config, module, state, token)
+                if ready or grant or not deadline:
+                    current.unlink(missing_ok=True)
+                    if cancelled or (deadline and time.monotonic_ns() >= deadline):
+                        return
+                    if ready:
+                        allocation = claim(root, args.need, args.output)
+            if first:
+                emit("queued", ticket=token)
+            if ready:
+                return allocation
+            if first or grant:
+                emit("blocked", reasons=["capacity-changed" if grant else "queue"])
+                first = False
+            if grant or not deadline:
+                return
+            time.sleep(min(.08, max(0, (deadline - time.monotonic_ns()) / 1e9)))
+    if not cancelled:
+        emit("blocked", reasons=[reason])
+
+
 def acquire(root, config, args):
     module = module_for(root, config)
+    if "fair_ms" in config:
+        return fair_acquire(root, config, args, module)
+    if args.background:
+        raise ValueError("--background requires a pool initialized with --fair-ms")
     deadline = time.monotonic() + args.wait
     previous = None
     cached = None
@@ -315,21 +572,26 @@ def acquire(root, config, args):
     while not cancelled:
         with gate(root / "objects"):
             with gate(root):
-                _, used, meter = scan(root, config)
-                snapshot = (limits(root, config), used, bool(meter["incomplete"]))
+                state = scan(root, config)
+                snapshot = (limits(root, config), state.used, state.uncertain(),
+                            state.occupied(args.output))
             if snapshot != cached:
-                bounds, used, incomplete = cached = snapshot
-                if incomplete or used[5] > MAX:
+                bounds, used, incomplete, occupied = cached = snapshot
+                if occupied:
+                    reasons = ["output"]
+                elif incomplete:
                     reasons = ["scratch"]
                 else:
                     reasons = policy(module, bounds, config["reserve"], used, args.need)
             if not reasons:
                 with gate(root):
                     # Retained and live bytes can change during policy evaluation.
-                    _, current, meter = scan(root, config)
-                    if (not meter["incomplete"] and current[5] <= used[5]
+                    current = scan(root, config)
+                    if not valid_output(args.output):
+                        raise ValueError("output directory changed while queued")
+                    if (not current.uncertain() and current.used[5] <= used[5]
                             and limits(root, config)[5] >= bounds[5]):
-                        return claim(root, args.need)
+                        return claim(root, args.need, args.output)
                 reasons = ["scratch"]
                 cached = None
         if reasons != previous:
@@ -392,10 +654,13 @@ def execute(root, config, args):
         args.command.pop(0)
     if not any(args.need):
         raise ValueError('at least one resource must be reserved')
-    if not args.command or not math.isfinite(args.wait) or args.wait < 0:
-        raise ValueError("run needs a command and a finite nonnegative wait")
+    if not args.command or not math.isfinite(args.wait) or not 0 <= args.wait <= MAX / 1e9:
+        raise ValueError("run needs a command and a nonnegative wait that fits signed nanoseconds")
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, cancel)
+    args.output = output_for(root, args.output)
+    submitted = time.monotonic_ns()
+    args.deadline = submitted + int(args.wait * 1e9) if args.wait else 0
     allocation = acquire(root, config, args)
     if not allocation:
         return 128 + cancelled if cancelled else 75
@@ -405,6 +670,9 @@ def execute(root, config, args):
         env = dict(os.environ, ALPINE_SCRATCH=str(scratch), TMPDIR=str(scratch),
                    ALPINE_SCRATCH_BYTES=str(args.need[5]),
                    TEMP=str(scratch), TMP=str(scratch), PWD=str(scratch))
+        env.pop("ALPINE_OUTPUT", None)
+        if args.output:
+            env["ALPINE_OUTPUT"] = args.output["path"]
         if args.read:
             env["ALPINE_ARTIFACT"] = str(artifacts.read_path(root / "objects", args.read))
         if cancelled:
@@ -412,7 +680,8 @@ def execute(root, config, args):
         # The worker keeps the lock even if this launcher is killed.
         child = subprocess.Popen(args.command, cwd=scratch, env=env,
                                  start_new_session=True, pass_fds=(lease.fileno(),))
-        emit("start", pid=child.pid, need=args.need)
+        emit("start", pid=child.pid, need=args.need,
+             wait_ms=(time.monotonic_ns() - submitted) // 1_000_000)
         result = supervise(child, scratch, record)
         if result == 0 and not cancelled:
             success = scratch
@@ -439,6 +708,7 @@ def main():
     create.add_argument("--limit", type=vector, required=True)
     create.add_argument("--reserve", type=vector, default=ZERO)
     create.add_argument("--min-free", type=int, default=0, help="scratch volume floor in bytes")
+    create.add_argument("--fair-ms", type=int, help="enable fair claims after this grace in ms")
     create.add_argument("--retained", type=Path, help="also charge this read-only scratch tree")
     subs.add_parser("status")
     put = subs.add_parser("put")
@@ -449,6 +719,8 @@ def main():
     worker = subs.add_parser("run")
     worker.add_argument("--need", type=vector, required=True)
     worker.add_argument("--wait", type=float, default=0, metavar="SECONDS")
+    worker.add_argument("--background", action="store_true", help="lower priority until promotion")
+    worker.add_argument("--output", type=Path, help="exclusive existing output directory")
     worker.add_argument("--read", metavar="DIGEST")
     worker.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -457,11 +729,14 @@ def main():
         raise ValueError("use a real local directory without linked parents")
     if args.action == "init":
         return init(root, args)
-    with gate(root):
+    with artifacts.directory(root) as fd:
+        check_private(fd)
         config = json.loads((root / "pool.json").read_text())
-        if args.action == "status":
-            active, used, meter = scan(root, config)
-            print(json.dumps(dict(active=active, used=used, scratch=meter, **config)))
+    if args.action == "status":
+        with gate(root):
+            state = scan(root, config)
+            print(json.dumps(dict(active=len(state.running), used=state.used, scratch=state.meter,
+                                  waiting=len(state.waiting), handoffs=len(state.handoffs), **config)))
             return
     if args.action == "put":
         print(artifacts.put(root / "objects", args.source))

@@ -2,16 +2,18 @@ namespace admit
 
 // Preserve the four-row admission ABI. Queue selection is explicit.
 priv fn decision(args:[str]) -> i32 {
-    let queue=args.len()>0 && args[0]=="--choose"
+    let ranges=args.len()>0 && args[0]=="--choose-ranges"
+    let queue=ranges || (args.len()>0 && args[0]=="--choose")
     let offset:u64=if queue { 1 } else { 0 }
     let count=args.len()-offset
-    if count>2580 || (!queue && count!=24) { return -1 }
+    if count>2836 || (!queue && count!=24) { return -1 }
     let words=Vec.filled<i64>(count,0)
     for i in 0..count {
         let n=std.num.parse_u64(args[offset+i]) catch { _ => return -1 }
         if n>9223372036854775807 { return -1 }
         words[i]=n.to_i64()
     }
+    if ranges { return crew.choose_ranges(words) }
     if queue { return crew.choose(words) }
     crew.blocked(words)
 }
@@ -20,7 +22,7 @@ pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let result=decision(std.os.args())
         if result<0 {
-            std.sys.Stdio.eprintln("expected 24 admission words or --choose and a valid queue snapshot")
+            std.sys.Stdio.eprintln("expected 24 admission words or --choose / --choose-ranges and a valid queue snapshot")
             std.sys.Process.exit(64)
         }
         std.sys.Stdio.write_out("$result\n")?

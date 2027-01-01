@@ -1,7 +1,9 @@
 // A one-shot Wasm ABI bridge. Keep quantities as signed 64-bit integers.
 import { readFileSync } from "node:fs"
-const queue = process.argv[2] === "--choose"
+const ranges = process.argv[2] === "--choose-ranges"
+const queue = ranges || process.argv[2] === "--choose"
 const words = process.argv.slice(queue ? 3 : 2).map(BigInt)
+if (ranges) words.unshift(-11n)
 if (words.some(n => n < -(1n << 63n) || n > (1n << 63n) - 1n))
     throw RangeError("expected signed 64-bit quantities")
 const { instance: { exports: api } } = await WebAssembly.instantiate(readFileSync(0), {})

@@ -154,7 +154,9 @@ using Simulation = alpine::World<Command, Distance>;
 Run `make crew-demo` to compare four edits to one film using two worker
 slots and one compiled input. [Crew](docs/crew.md) lets local agents
 reserve resources, see why a job is waiting and edit a private copy of
-just the file they need.
+just the file they need. Try `make crew-mixed` to compare classic retries
+with [fair claims](docs/crew.md#claim-a-turn-with-competing-processes)
+for one- and two-slot workers on Linux.
 
 Own a rule and its tests together in one Blood file. Orbit separates [steering](examples/orbit/rules/pilot.blood), [pulse timing and contacts](examples/orbit/rules/pulse.blood) and [scoring](examples/orbit/rules/score.blood). New files in the package are discovered automatically. Agree on exported signatures before splitting work. Keep host wiring in the composition unit and presentation in the window client. Run `make rules` during edits and `make test` before merging.
 

@@ -53,11 +53,68 @@ original 17 checks also passed with Node absent from the command search path.
 `make crew-native-demo` admits the four film checks using native Blood.
 The checks themselves still use Node to load Seedlight.
 
+## Claim a turn with competing processes
+
+Opt in once when creating a fresh private pool. The launcher keeps classic
+first-fit retries when you omit `--fair-ms`. Use the same version of the
+launcher and its policy in every process that shares a pool.
+
+```sh
+make crew-native
+pool=$(mktemp -d "${TMPDIR:-/tmp}/crew.XXXXXXXX")
+results=$(mktemp -d "${TMPDIR:-/tmp}/outputs.XXXXXXXX")
+mkdir "$results/blue" "$results/green"
+alpine_crew() { python3 -B tools/crew.py --root "$pool" "$@"; }
+alpine_crew init --native-policy build/crew/admit --fair-ms 500 \
+    --limit 2000,256000000,0,0,0,65536 --retained "$results"
+alpine_crew run --need 2000,128000000,0,0,0,1024 --background --wait 10 \
+    --output "$results/blue" -- python3 -B -c 'import os; print(os.environ["ALPINE_OUTPUT"])'
+alpine_crew status
+```
+
+A second caller can target `green` in the same pool. Declare an existing
+real output directory outside the pool with `--output` in either mode. The
+worker gets its absolute path as `ALPINE_OUTPUT`. Equal paths, parents and
+descendants exclude each other. Siblings remain independent. Crew does
+not create or discard these folders. Include them under `--retained` to
+charge their logical bytes. Keep the paths stable and avoid links, bind
+aliases and other pools writing the same files. These are cooperative
+claims on declared paths. Workers can still write elsewhere.
+
+In a fair pool, `--fair-ms 0` protects eligible requests immediately.
+`--background` gives way to foreground work until the grace period ends.
+Use a positive `--wait` to keep a place. A zero wait tries once and can
+grant a different caller its turn before returning 75. Waiting plus
+active rows are bounded at 256. Workers run outside the lock.
+
+1. The launcher locks a unique ticket. It stores time, output identity
+   and requested resources. Commands and environment stay in the launcher.
+2. Under one pool lock, a contender asks Blood which ticket to serve,
+   checks live bytes and free space again and publishes a worker lease
+   or renames another launcher's ticket into a charged grant. The inode
+   lock survives that rename. No contender can spend the same opening.
+3. Only the original launcher can pick up its grant. It rechecks the
+   charged snapshot, deadline and output identity before exchanging the
+   ticket for an inherited worker lease under the same lock. Extra
+   retained data can revoke the grant with exit 75.
+4. Expiry or cancellation releases priority. A dead launcher's unlocked
+   ticket is recoverable on the next scan. A surviving worker keeps its
+   lease. A paused launcher can hold a grant until its wait deadline.
+
+`status` counts unclaimed tickets in `waiting` and includes `handoffs` in
+`active` and `used` exactly once. `queued` identifies the ticket and
+`start.wait_ms` measures local admission through worker launch. A fair
+`blocked` event reports `queue`, `pool`, `queue-full` or `capacity-changed`.
+The wait deadline includes polling for the pool lock. Filesystem calls
+and a policy invocation already in flight can still delay return.
+No background scheduler runs. Another caller or a polling waiter must
+request the next decision.
+
 ## Choose work at a job boundary
 
 The [Blood selector](../examples/crew/queue.blood) is opt-in. It makes a
 decision about a queue snapshot without starting jobs, acquiring locks or
-changing the launcher's existing retry order. Run the native and Wasm
+executing a command. Run the native and Wasm
 [replays](../tests/crew-fair.mjs) together with `make crew-fair-test`.
 The tests advance a fake clock without sleeping.
 
@@ -112,6 +169,16 @@ selecting again. Keep cancelled running work charged until its owner
 actually releases it. The host owns canonical paths, private directories,
 live usage checks and enforcement.
 
+For directory trees, use native `--choose-ranges` or prefix the Wasm
+`crew_choose` input with **−11** before the header. In Blood call
+`crew.choose_ranges` directly without the prefix. Each row gains a final
+word. The old output key and this word now give the inclusive first and
+last directory indices. Use 0 and 0 for no output. Sort unique paths by
+component and assign indices from 1. The last index of a parent includes
+all declared descendants. Overlap checks apply both to active owners
+and to an aged request while CPU drains. The original ten-word form
+still accepts exact 64-bit keys.
+
 ### Compare scheduling rules
 
 These are synthetic minutes with a two-minute grace period. The control
@@ -133,6 +200,42 @@ run seven worth 17. Including work still in progress, they have used
 20 and 19 core-minutes respectively. In the output traces one core stays
 free. A new foreground request wins at minute 2 and the waiting background
 request wins at minute 3 despite another arrival.
+
+## Measure real processes
+
+Run `make crew-mixed` with two available CPU slots on Linux. For the RAM
+control use `python3 -B tests/crew-mixed.py "$PWD/build/crew/admit" --ram-blocker`.
+Adjust the binary path for a custom `OUT`.
+
+[The comparison](../tests/crew-mixed.py) starts one reader, a two-slot
+request and three later one-slot readers. Five real workers per policy
+hash six 128 KiB shards from one pinned input in each pool. The two-slot
+worker uses two threads. The producer controls submission times and when
+each worker gets its shard numbers on stdin. The fair pool uses zero
+grace. Both modes request 64 MB of RAM per slot. CPU slots and memory
+are declared reservations, separate from measured utilization.
+
+One bounded native Linux run per condition on a shared machine gave these
+**wall times in milliseconds**. Wait runs from submission through the
+worker's first timestamp, including startup. Elapsed time runs from first
+submission through all launcher exits. The last three waits are in
+submission order.
+
+| Pool RAM | Rule | Two-slot wait | Three later waits | Elapsed | Matching jobs | Retained bytes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 256 MB | Classic | 2991 | 257 / 302 / 448 | 3562 | 5/5 | 192 |
+| 256 MB | Fair | 2197 | 2119 / 1570 / 1241 | 3152 | 5/5 | 192 |
+| 160 MB | Classic | 2989 | 262 / 313 / 479 | 3526 | 5/5 | 192 |
+| 160 MB | Fair | 2881 | 269 / 336 / 440 | 3345 | 5/5 | 192 |
+
+At 256 MB the older job took the next opening ahead of all three later
+arrivals. They waited longer. At 160 MB the first reader left only 96 MB
+available. The older job needed 128 MB, so other readers could proceed.
+All pools ended with zero active and waiting jobs. Retained bytes are
+the six checked digests at final inspection, before the fixture exits.
+Timing varies with host load, startup and the controlled release schedule.
+These observations establish the ordering and its costs for this trace.
+They do not establish a general speed advantage.
 
 ## Use the launcher
 
@@ -166,10 +269,10 @@ charged against current free space even if partially written.
 
 - `run` normally returns the worker exit code. Invalid requests return 64. Busy
   requests return 75 immediately by default. `--wait` enables bounded
-  backoff in seconds. The wait budget applies to retries, excluding time
-  inside a contended lock or in-flight policy call. No strict FIFO order.
-- The launcher writes JSON events to stderr, including every blocking
-  dimension in `reasons`. A child inherits its own stdout and stderr.
+  backoff in seconds. Classic mode budgets retries, excluding time
+  inside a contended lock or in-flight policy call. It has no FIFO guarantee.
+- The launcher writes JSON events to stderr. Classic mode lists blocking
+  dimensions or an occupied output in `reasons`. A child inherits its own stdout and stderr.
   Use `status` to read active counts and charged totals, including retained
   scratch. A retained event calls for owner inspection.
 - `put` publishes a read-only SHA-256 snapshot. `--read` verifies it and
@@ -252,8 +355,9 @@ The portable Blood function accepts 24 signed 64-bit words in four rows
 of six. Pass limits, headroom, active charges and the request. A bit per
 column identifies all shortages. A negative result rejects malformed data.
 For Wasm the [Node bridge](../tools/crew-policy.mjs) uses BigInt to preserve byte
-counts. The host serializes pool admissions separately from the lock for
-publishing reservations and inspecting leases. Cooperating writers can
+counts. Classic admission serializes policy calls separately from lease
+inspection. Fair admission holds the pool lock through a decision and
+its publication. Slow policy startup can delay other contenders. Cooperating writers can
 also invoke the policy independently under their own directory locks.
 No broker or network service is required.
 

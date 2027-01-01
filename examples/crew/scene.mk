@@ -26,3 +26,7 @@ crew-native-demo: $(crew_native) seedlight-wasm
 .PHONY: crew-fair-test
 crew-fair-test: $(crew_native) $(crew_policy)
 	node tests/crew-fair.mjs "$(abspath $(crew_native))" "$(abspath $(crew_policy))"
+
+.PHONY: crew-mixed
+crew-mixed: $(crew_native)
+	python3 -B tests/crew-mixed.py "$(abspath $(crew_native))"

@@ -37,9 +37,10 @@ copying the project or silently changing another agent's inputs.
 
 | Owner | Verified first step | Next gate |
 | --- | --- | --- |
-| Echo and engine lead | [Crew](crew.md) checks six resource dimensions with the same native and Wasm Blood policy. Linux process tests passed without Node for native admission. The opt-in [queue selector](crew.md#choose-work-at-a-job-boundary) passed native and Wasm fake-time checks with staggered releases and exclusive outputs | Verify atomic handoff from selection to claim, live host pressure and starvation under mixed workloads. Keep the running host policy independent until verified |
+| Echo and engine lead | [Crew](crew.md#claim-a-turn-with-competing-processes) turns a Blood decision into an atomic Linux reservation. Native and Wasm policies agreed on 230 deterministic decisions. Competing launchers protected nested outputs and recovered abandoned grants | Exercise long queues under changing external load, measure time in policy and under lock, and test durable cancellation across host restarts. Keep system scheduling independent |
 | Reed | Concurrent publishers converge on one immutable snapshot. Private edits have independent inodes | Bind build keys to toolchain, flags and dependency digests. Verify interruption recovery and reader-safe retention across machines |
-| Quinn | Real contention, cancellation, crash recovery and disk-pressure regressions on Linux | Exercise large queues and late cancellations on each native host, including child programs that close inherited descriptors |
+| Quinn and Reed | Linux process tests cover one- and two-core waits, cancellation under a contended lock, writer overlap, crash recovery and scratch growth during handoff | Exercise large queues and late cancellations on each native host, including child programs that close inherited descriptors |
+| Iris | [Local mixed workload](crew.md#measure-real-processes) compares waiting, completed outputs and retained bytes in classic and fair pools | Measure output contention across workloads and queue sizes under repeated trials |
 | Engine lead | Four concurrent Seedlight edit requests on two slots matched all serial packet hashes using one Wasm file | Measure queue and startup costs separately, including losses. Move the Python POSIX adapter into Blood, verify native Windows and Apple locking and test a browser worker backend |
 
 A [scratch stress test](../tests/test_crew_pressure.py) runs two workers

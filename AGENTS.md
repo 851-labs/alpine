@@ -27,7 +27,9 @@ work on the same scene.
   and read-only, content-addressed inputs. Run `make crew-test` for changes
   to admission or storage and `make crew-demo` for serial vs concurrent
   film edits. Use `make crew-native-test` for changes to the native policy
-  or its Wasm boundary. Compare outputs before timings. Never run filler work or
+  or its Wasm boundary. Check fair claims with `make crew-mixed` on two
+  approved CPU slots. Separate fake time from real wait and report the cost
+  to other jobs. Compare outputs before timings. Never run filler work or
   disguise contention as a performance result.
 - Count retained data alongside new work. Test private job limits even when
   the pool fits. Report reservations, measured peaks and enforced limits
