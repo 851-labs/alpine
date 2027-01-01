@@ -76,14 +76,21 @@ def require(ok, reason):
         raise RuntimeError(reason)
 
 
-def timing(stderr, role, mode):
+def timing(stderr, role, mode, compare_startup):
     events = [json.loads(line) for line in stderr.splitlines() if line.strip()]
     rows = [e for e in events if e.get("event") == "timing"]
     require(len(rows) == 1 and rows[0] == events[-1], f"{role}: missing unique final timing")
     row = rows[0]
     fields = FIELDS + tuple(k for k in ("serial_wait_ns", "serial_hold_ns") if k in row)
+    if compare_startup:
+        fields += ("bridge_starts", "bridge_start_ns", "bridge_stop_ns")
     for field in fields:
         require(type(row.get(field)) is int and row[field] >= 0, f"{role}: invalid {field}")
+    if compare_startup:
+        require(row["wait_reuses"] == 0, f"{mode}/{role}: reused a wait decision")
+        expected = 1 if mode == "warm" else row["policy_calls"]
+        require(row["bridge_starts"] == expected,
+                f"{mode}/{role}: expected {expected} bridge starts, got {row['bridge_starts']}")
     hold = row["lock_hold_ns"]
     require(row["admission_ns"] >= row["lock_wait_ns"] + hold,
             f"{mode}/{role}: lock time exceeds admission")
@@ -94,7 +101,7 @@ def timing(stderr, role, mode):
     return {k: row[k] for k in fields}
 
 
-def trace(base, mode, policy, source, film, reference):
+def trace(base, mode, policy, source, film, reference, compare_startup):
     pool = base / "pool"
     kept = base / "charged"
     for folder, _, _ in JOBS.values():
@@ -134,6 +141,8 @@ def trace(base, mode, policy, source, film, reference):
         slots = len(cuts)
         args = [*prefix, "run", "--timing", "--wait", "10", "--read", key,
                 "--output", kept / folder, "--need", f"{slots*1000},{slots*180000000},0,0,0,{scratch}"]
+        if mode == "warm":
+            args.append("--warm-wasm")
         if fair and role == "wide":
             args.append("--background")
         args.extend(["--", *PY, "-c", WORKER, role, kept / folder,
@@ -172,7 +181,7 @@ def trace(base, mode, policy, source, film, reference):
         for role, p in jobs.items():
             out, err = p.communicate(timeout=left())
             require(p.returncode == 0, f"{role} exit {p.returncode}: {err.decode()}")
-            row = timing(err, role, mode)
+            row = timing(err, role, mode, compare_startup)
             lines = ((first if role == "owner" else b"") + out).splitlines()
             start, data = int(lines[0]), json.loads(lines[1])
             require(data["inode"] == inode, f"{role}: changed input")
@@ -235,8 +244,18 @@ def main():
     group.add_argument("--native", type=Path)
     group.add_argument("--wasm", type=Path)
     parser.add_argument("--seedlight", type=Path)
-    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--rounds", type=int)
+    parser.add_argument("--compare-startup", action="store_true",
+                        help="alternate fair and warm Wasm admission for four rounds")
     args = parser.parse_args()
+    order_modes = MODES
+    if args.compare_startup:
+        if not args.wasm or args.rounds not in (None, 4):
+            parser.error("--compare-startup requires --wasm and four rounds")
+        order_modes = ("fair", "warm")
+        args.rounds = 4
+    elif args.rounds is None:
+        args.rounds = 3
     require(1 <= args.rounds <= 5, "expected 1 to 5 rounds")
     policy = ("--native-policy", args.native) if args.native else ("--policy", args.wasm)
     require(policy[1].is_absolute(), "expected absolute policy path")
@@ -255,17 +274,23 @@ def main():
             reference = {cut: hashlib.sha256(bytes([cut]) + data).hexdigest()
                          for _, cuts, _ in JOBS.values() for cut in cuts}
         for i in range(args.rounds):
-            offset = i % len(MODES)
-            order = MODES[offset:] + MODES[:offset]
+            offset = i % len(order_modes)
+            order = order_modes[offset:] + order_modes[:offset]
             for mode in order:
                 with tempfile.TemporaryDirectory(dir=root) as base:
-                    result = trace(Path(base), mode, policy, source, bool(args.seedlight), reference)
+                    result = trace(Path(base), mode, policy, source, bool(args.seedlight),
+                                   reference, args.compare_startup)
                     runs.append(dict(round=i+1, **result))
-    modes = {m: summary([r for r in runs if r["mode"] == m]) for m in MODES}
+    modes = {m: summary([r for r in runs if r["mode"] == m]) for m in order_modes}
     # Digest raw 32-byte results in ascending cut order, once across all traces.
     aggregate = hashlib.sha256(b"".join(bytes.fromhex(reference[k]) for k in sorted(reference)))
     for r in runs:
+        if args.compare_startup:
+            r["late"] = r["roles"]["late"]
         del r["roles"]
+    bridge_note = (" Fair policy_ns includes startup. Warm policy_ns measures request/reply. "
+                   "Bridge startup and teardown are outside the warm lock."
+                   if args.compare_startup else "")
     print(json.dumps(dict(policy="native" if args.native else "wasm", rounds=args.rounds,
                           aggregate_sha256=aggregate.hexdigest(),
                           workload="shot" if args.seedlight else "hash", limit=LIMIT,
@@ -275,7 +300,7 @@ def main():
                           notes="ns monotonic. Wall from owner submit to launcher exits. "
                           "Role wait from submit to worker entry. Work after input, including output. "
                           "Sums across launchers overlap. Free and release offsets from owner ready. "
-                          "Digest reference is first checked shot trace or independent tile hashes."),
+                          "Digest reference is first checked shot trace or independent tile hashes." + bridge_note),
                      separators=(",", ":")))
 
 

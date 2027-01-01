@@ -83,6 +83,76 @@ sys.exit(crew.main())
 """
 
 
+WARM = (os.getenv("CREW_TEST_WARM") == "1" and bool(os.getenv("CREW_POLICY"))
+        and not os.getenv("CREW_NATIVE"))
+RUN = ("run", "--warm-wasm") if WARM else ("run",)
+
+
+def check_orphan(root):
+    """Run only in a dedicated subprocess so adoption cannot affect unittest."""
+    import ctypes
+    import signal
+    import time
+
+    def children(pid):
+        path = Path(f"/proc/{pid}/task/{pid}/children")
+        return list(map(int, path.read_text().split()))
+
+    def reap(pid, seconds):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                return True
+            time.sleep(.02)
+        return False
+
+    check = unittest.TestCase()
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(36, 1, 0, 0, 0):  # PR_SET_CHILD_SUBREAPER
+        raise OSError(ctypes.get_errno(), "cannot adopt test bridge")
+    # Park outside the gate on the first blocked event, with a live ticket.
+    args = [*PYTHON, "-c", SHIM, CLI.parent, "pickup", "--root", root, *RUN,
+            "--need", FULL, "--wait", "15", "--", *PYTHON, "-c", "print('unexpected')"]
+    proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, bufsize=0)
+    try:
+        check.assertTrue(select.select([proc.stdout], [], [], 5)[0], "no blocked event")
+        check.assertEqual(proc.stdout.read(1), b"B")
+        node, = children(proc.pid)
+        bridge = Path(f"/proc/{node}")
+        check.assertIn((bridge / "exe").resolve(strict=True).name, ("node", "nodejs"))
+        ticket, = (root / "queue").glob("*.wait")
+        protected = [root.stat(), ticket.stat()]
+        for fd in (bridge / "fd").iterdir():
+            try:
+                info = fd.stat()
+            except FileNotFoundError:
+                continue  # A transient Node descriptor closed during inspection.
+            check.assertFalse(any(os.path.samestat(info, s) for s in protected), str(fd))
+
+        proc.kill()
+        check.assertEqual(proc.wait(timeout=2), -signal.SIGKILL)
+        check.assertTrue(reap(node, 3), "warm bridge survived launcher death")
+        check.assertEqual(children(os.getpid()), [])
+        out, err = proc.communicate(timeout=1)
+        check.assertEqual(out, b"")
+        events = [json.loads(line)["event"] for line in err.splitlines()]
+        check.assertIn("queued", events)
+        check.assertNotIn("start", events)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=2)
+        # Only this private harness's unreaped children can appear here.
+        for pid in children(os.getpid()):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            check.assertTrue(reap(pid, 2), "test bridge cleanup timed out")
+        proc.communicate(timeout=1)
+
+
 def cleanup(proc):
     if proc.poll() is None:
         proc.kill()
@@ -101,9 +171,10 @@ class CrewLate(unittest.TestCase):
         self.retained = self.base / "retained"
         self.retained.mkdir()
         native = os.getenv("CREW_NATIVE")
+        reuse = () if WARM else ("--reuse-waits",)
         self.call("init", "--native-policy" if native else "--policy",
                   native or os.environ["CREW_POLICY"], "--limit", FULL,
-                  "--fair-ms", "0", "--reuse-waits", "--retained", self.retained)
+                  "--fair-ms", "0", *reuse, "--retained", self.retained)
 
     def call(self, *args, code=0):
         result = subprocess.run([*PYTHON, CLI, "--root", self.root, *args],
@@ -115,7 +186,7 @@ class CrewLate(unittest.TestCase):
     def launch(self, need=FULL, phase=None, wait=0, worker=False):
         entry = ["-c", SHIM, CLI.parent, phase] if phase else [CLI]
         script = "print('unexpected worker')" if phase and not worker else HOLD
-        proc = subprocess.Popen([*PYTHON, *entry, "--root", self.root, "run",
+        proc = subprocess.Popen([*PYTHON, *entry, "--root", self.root, *RUN,
                                  "--need", need, "--wait", str(wait), "--",
                                  *PYTHON, "-c", script], cwd=self.base, bufsize=0,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -144,7 +215,7 @@ class CrewLate(unittest.TestCase):
                                          charge if active else retained])
 
     def probe(self):
-        out = self.call("run", "--need", FULL, "--", *PYTHON, "-c",
+        out = self.call(*RUN, "--need", FULL, "--", *PYTHON, "-c",
                         "print('duplicate')", code=75)
         self.assertEqual(out, b"")
 
@@ -203,6 +274,22 @@ class CrewLate(unittest.TestCase):
         if retained:
             self.assertEqual((self.retained / "sample").read_bytes(), b"x")
 
+    @unittest.skipUnless(WARM, "requires CREW_TEST_WARM=1 and Wasm only")
+    def test_warm_bridge_exits_when_waiter_dies(self):
+        holder = self.launch()
+        self.expect(holder, b"H")
+        result = subprocess.run([*PYTHON, Path(__file__).resolve(), "--check-orphan", self.root],
+                                cwd=self.base, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=17)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.pool(1, 0, 0)
+        self.finish(holder, 0)
+        successor = self.launch()
+        self.expect(successor, b"H")
+        self.pool(1, 0, 0)
+        self.finish(successor, 0)
+        self.pool(0, 0, 0)
+
     def test_expire_after_claim_before_spawn(self):
         wait = 2
         target = self.launch(phase="lease", wait=wait)
@@ -251,4 +338,7 @@ class CrewLate(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--check-orphan" and WARM:
+        check_orphan(Path(sys.argv[2]))
+    else:
+        unittest.main()

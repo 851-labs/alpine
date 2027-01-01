@@ -38,3 +38,10 @@ crew-depth: $(crew_native) $(crew_policy)
 crew-contention: $(crew_native) $(crew_policy) seedlight-wasm
 	python3 -B tests/crew-contention.py --native "$(abspath $(crew_native))" --seedlight "$(abspath $(seedlight_dir)/seedlight.wasm)"
 	python3 -B tests/crew-contention.py --wasm "$(abspath $(crew_policy))" --seedlight "$(abspath $(seedlight_dir)/seedlight.wasm)"
+
+.PHONY: crew-session-test crew-startup
+crew-session-test: $(crew_policy)
+	CREW_TEST_WARM=1 CREW_NATIVE= CREW_POLICY="$(abspath $(crew_policy))" PYTHONPATH="$(abspath tests)" python3 -B -m unittest -v test_crew_session test_crew_late
+
+crew-startup: $(crew_policy) seedlight-wasm
+	python3 -B tests/crew-contention.py --wasm "$(abspath $(crew_policy))" --seedlight "$(abspath $(seedlight_dir)/seedlight.wasm)" --compare-startup

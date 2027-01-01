@@ -64,12 +64,26 @@ def timed(field, calls=None):
 
 @timed("policy_ns", "policy_calls")
 def invoke(module, args):
+    if callable(module):
+        return module(args)
     if isinstance(module, Path):
         result = subprocess.run([str(module), *args], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, timeout=10, check=True)
     else:
+        # Linux Node hrtime and Python monotonic use CLOCK_MONOTONIC.
+        clock = metrics is not None and sys.platform == "linux"
+        if clock:
+            args = ["--clock", *args]
+            before = time.monotonic_ns()
         result = subprocess.run(["node", str(BRIDGE), *args], input=module,
                                 stdout=subprocess.PIPE, timeout=10, check=True)
+        if clock:
+            answer, ready = map(int, result.stdout.split())
+            if not before <= ready <= time.monotonic_ns():
+                raise ValueError("inconsistent policy startup clock")
+            metrics["bridge_starts"] += 1
+            metrics["bridge_start_ns"] += ready - before
+            return answer
     return int(result.stdout)
 
 
@@ -610,10 +624,15 @@ def fair_acquire(root, config, args, module):
                 if not valid_output(args.output):
                     current.unlink()
                     raise ValueError("output directory changed while queued")
-                if grant:
-                    ready = pickup(root, config, module, state, token)
-                else:
-                    ready = dispatch(root, config, module, state, token, reuse)
+                try:
+                    if grant:
+                        ready = pickup(root, config, module, state, token)
+                    else:
+                        ready = dispatch(root, config, module, state, token, reuse)
+                except Exception:
+                    # Release only our own ticket, still under the gate.
+                    current.unlink(missing_ok=True)
+                    raise
                 if ready or grant or not deadline:
                     current.unlink(missing_ok=True)
                     if cancelled or (deadline and time.monotonic_ns() >= deadline):
@@ -634,9 +653,50 @@ def fair_acquire(root, config, args, module):
         emit("blocked", reasons=[reason])
 
 
+def warm_acquire(root, config, args, module):
+    from crew_session import Session, Stopped
+
+    def stopped():
+        return cancelled or (args.deadline and time.monotonic_ns() >= args.deadline)
+
+    # No pool, ticket or worker lock exists at fork. The policy process
+    # cannot keep a claim alive, even if the launcher dies.
+    before = time.perf_counter_ns()
+    session = Session(BRIDGE, stopped)
+    allocation = None
+    try:
+        session.load(module)
+        if metrics is not None:
+            metrics["bridge_starts"] = 1
+            metrics["bridge_start_ns"] = time.perf_counter_ns() - before
+        allocation = fair_acquire(root, config, args, session)
+    except Stopped:
+        return None
+    finally:
+        end = time.perf_counter_ns()
+        clean = False
+        try:
+            clean = session.close()
+        finally:
+            if metrics is not None:
+                metrics["bridge_stop_ns"] = time.perf_counter_ns() - end
+            if allocation and not clean:
+                # The lease is ours but no worker inherited it yet.
+                with gate(root):
+                    allocation[1].close()
+                    scan(root, config)
+    if allocation and not clean:
+        raise ValueError("Wasm policy did not close cleanly")
+    return allocation
+
+
 @timed("admission_ns")
 def acquire(root, config, args):
     module = module_for(root, config)
+    if args.warm_wasm:
+        if config.get("native") or "fair_ms" not in config or config.get("reuse_waits"):
+            raise ValueError("--warm-wasm needs a fair Wasm pool without --reuse-waits")
+        return warm_acquire(root, config, args, module)
     if "fair_ms" in config:
         return fair_acquire(root, config, args, module)
     if args.background:
@@ -742,6 +802,7 @@ def execute(root, config, args):
     if args.timing:
         metrics = dict(lock_wait_ns=0, lock_hold_ns=0, serial_wait_ns=0, serial_hold_ns=0,
                        scan_ns=0, scans=0, policy_ns=0, policy_calls=0, wait_reuses=0,
+                       bridge_starts=0, bridge_start_ns=0, bridge_stop_ns=0,
                        admission_ns=0, worker_ns=0)
     try:
         allocation = acquire(root, config, args)
@@ -814,6 +875,8 @@ def main():
     worker = subs.add_parser("run")
     worker.add_argument("--need", type=vector, required=True)
     worker.add_argument("--wait", type=float, default=0, metavar="SECONDS")
+    worker.add_argument("--warm-wasm", action="store_true",
+                        help="load the fair Wasm policy once for this admission")
     worker.add_argument("--timing", action="store_true", help="report admission and worker wall times")
     worker.add_argument("--background", action="store_true", help="lower priority until promotion")
     worker.add_argument("--output", type=Path, help="exclusive existing output directory")

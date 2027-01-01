@@ -37,10 +37,11 @@ copying the project or silently changing another agent's inputs.
 
 | Owner | Verified first step | Next gate |
 | --- | --- | --- |
-| Echo and engine lead | [Crew](crew.md#inspect-admission-contention) measures lock, scan, policy and worker time. Opt-in wait reuse lowered median lock hold in the measured Linux trace. Native and Wasm decisions matched through 256 synthetic rows | Reduce uncached policy startup without weakening atomic publication. Test durable cancellation across host restarts. Keep system scheduling independent |
+| Echo and engine lead | [Crew](crew.md#inspect-admission-contention) measures lock, scan, policy and worker time. Opt-in wait reuse lowered median lock hold in the measured Linux trace. Native and Wasm decisions matched through 256 synthetic rows | Test durable cancellation across host restarts. Keep system scheduling independent |
+| Echo, Quinn and Reed | [Opt-in Wasm reuse](crew.md#load-the-wasm-policy-once-per-launcher) loads one policy per fair launcher. Linux tests cover changed input, late and malformed replies, child loss and launcher death | Measure memory per waiting launcher and verify pipe lifetimes on other native hosts |
 | Reed | Concurrent publishers converge on one immutable snapshot. Private edits have independent inodes | Bind build keys to toolchain, flags and dependency digests. Verify interruption recovery and reader-safe retention across machines |
 | Quinn and Reed | [Late results](../tests/test_crew_late.py) exercise changed charges, cancellation and real deadlines at selection, pickup and before launch. [Depth tests](crew.md#check-synthetic-queue-depth) reject 257 rows | Measure larger live queues and programs that close inherited descriptors on each native host |
-| Iris | [18 Seedlight traces](crew.md#reproduce-the-measurements) matched all cuts through nested writer contention and changing retained bytes. Ordinary fair admission had lower median batch times than reuse | Compare more independent edit workloads and measure long waits with larger samples |
+| Iris | [18 Seedlight traces](crew.md#reproduce-the-measurements) matched all cuts through nested writer contention and changing retained bytes. [Four further pairs](crew.md#launcher-startup-measurements) matched all cuts with fresh decisions and five warm policy starts per batch | Compare other workloads and longer waits |
 | Engine lead | Four concurrent Seedlight edit requests on two slots matched all serial packet hashes using one Wasm file | Move the Python POSIX adapter into Blood, verify native Windows and Apple locking and test a browser worker backend |
 
 A [scratch stress test](../tests/test_crew_pressure.py) runs two workers

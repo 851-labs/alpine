@@ -125,14 +125,135 @@ Times are cumulative wall nanoseconds for this launcher. They overlap.
 | `lock_wait_ns`, `lock_hold_ns` | Waiting for and holding the pool lock during admission |
 | `serial_wait_ns`, `serial_hold_ns` | Classic mode's separate admission lock, including nested pool operations |
 | `scan_ns`, `scans` | Time and count of queue, lease and scratch scans during admission |
-| `policy_ns`, `policy_calls` | Native executable or Node invocation through result, including startup |
+| `policy_ns`, `policy_calls` | Native or one-shot invocation through result, including startup. Warm mode counts requests through replies |
+| `bridge_starts`, `bridge_start_ns`, `bridge_stop_ns` | Linux Wasm policy starts, time to ready and separate warm shutdown time |
 | `wait_reuses` | Repeated polls answered by an unchanged Blood wait |
 | `worker_ns` | Spawning and supervising the child through exit, including any input delay |
 
 The scan and policy times in fair mode are **inside** the pool hold.
+Warm startup and shutdown are outside that lock.
 Classic policy calls are inside the separate admission lock. Final cleanup
 is outside the timed sections. The workload below also times useful work
 inside the child, after any input delay.
+
+### Load the Wasm policy once per launcher
+
+On Linux, use `run --warm-wasm` in a fair pool initialized with `--policy`.
+Use the same pool for ordinary and warm launchers. The flag belongs to
+one command. It requires a pool without `--reuse-waits`. Classic and
+native pools reject the flag. Ordinary launchers still start Node per call.
+
+```sh
+make crew
+pool=$(mktemp -d "${TMPDIR:-/tmp}/crew.XXXXXXXX")
+alpine_crew() { python3 -B tools/crew.py --root "$pool" "$@"; }
+alpine_crew init --policy build/crew/crew.wasm --fair-ms 500 \
+    --limit 2000,400000000,0,0,0,65536
+alpine_crew run --warm-wasm --timing --wait 10 --need 1000,180000000,0,0,0,8192 \
+    -- python3 -B -c 'print("admitted")'
+```
+
+The [launcher](../tools/crew_session.py) starts one private Node child
+before taking the pool lock. Startup counts toward a positive wait
+deadline. Submission order begins when a ticket enters the pool.
+Budget for a Node process per waiting launcher. A single decision
+can still pay startup and shutdown costs.
+
+The [bridge](../tools/crew-policy.mjs) instantiates the pinned Blood
+module once. It overwrites the input for each new request. Each policy
+call sends the current snapshot to Blood for selection or pickup.
+Decision, validation and publication still use the pool lock. There is
+no shared service. Use the trusted, stateless Crew policy. A different
+module could retain mutable state between calls.
+
+Each reply echoes a fresh request ID. Missing, out-of-order or malformed
+replies fail closed. The launcher closes the pipe, checks child exit
+and reaps the process before starting any worker. An abnormal exit
+or trailing data prevents launch and releases the unused lease. A
+dead launcher closes its pipe, so an idle bridge sees EOF. The bridge
+never inherits a ticket, lease or pool lock. Protocol failures return
+64, deadline expiry 75 and TERM cancellation 143. Each exchange also
+has a ten-second safety timeout.
+
+Run `make crew-session-test` for Linux lifecycle and changing-input tests.
+Run `make crew-startup` to compare the two adapters on the same
+[Seedlight trace](#reproduce-the-measurements). To reuse existing builds
+instead, run these commands with absolute paths.
+
+```sh
+out="$PWD/build"
+CREW_TEST_WARM=1 CREW_NATIVE= CREW_POLICY="$out/crew/crew.wasm" PYTHONPATH="$PWD/tests" \
+    python3 -B -m unittest -v test_crew_session test_crew_late
+python3 -B tests/crew-contention.py --wasm "$out/crew/crew.wasm" \
+    --seedlight "$out/seedlight/seedlight.wasm" --compare-startup
+```
+
+#### Launcher startup measurements
+
+Both modes call the same Blood code. The comparison changes
+how long Node keeps the instance loaded. Both modes use zero grace and
+make fresh decisions on every poll. Neither reuses wait answers.
+
+On Linux, `bridge_starts` counts policy processes.
+`bridge_start_ns` measures launch through instance readiness. The
+one-shot bridge reports readiness after argument parsing and allocation
+using the host monotonic clock. The warm launcher waits for a ready
+reply before acquiring the lock. `bridge_stop_ns` measures separate
+warm shutdown. One-shot `policy_ns` includes startup and process exit.
+Warm `policy_ns` measures requests through replies. Both policy timers run
+inside the lock. Compare batch times to account for all these costs.
+
+Here are four alternating pairs on a shared Linux machine with the
+final exit and reply checks. Each pair of values is **median / observed
+maximum** in milliseconds except counts. Batch time runs from the
+owner's submission through every launcher exit. Individual job waits
+include launcher startup. Remaining times and counts sum the five
+launchers in each batch before summarizing. The times overlap.
+
+| Metric | Node per call | Warm launcher |
+| --- | ---: | ---: |
+| Whole batch | 3343.7 / 3370.8 | 2993.4 / 3074.9 |
+| Late arrival wait | 780.1 / 1010 | 436.7 / 469.5 |
+| Two-slot edit wait | 2465.4 / 2547.1 | 2118.3 / 2154.9 |
+| Nested writer wait | 1928.7 / 1999 | 1872.5 / 1891.3 |
+| Sibling wait | 717.5 / 830.1 | 620.1 / 647.8 |
+| Owner wait | 336.1 / 465.4 | 369.1 / 416.7 |
+| Pool lock wait | 1057.4 / 1299.8 | 15.5 / 31.2 |
+| Pool lock hold | 1917.8 / 1979.8 | 295.9 / 302.2 |
+| Scan time | 84.2 / 90.7 | 144.5 / 152.7 |
+| Bridge startup | 1447.8 / 1500.4 | 271.3 / 292.6 |
+| Policy calls including one-shot startup | 1770.9 / 1832 | 43.4 / 51.6 |
+| Separate shutdown | 0 / 0 | 37.7 / 45 |
+| Cut checks and result writes | 843.4 / 878 | 812.7 / 825.1 |
+| Fresh decisions (count) | 23.5 / 25 | 42.5 / 43 |
+| Node policy starts (count) | 23.5 / 25 | 5 / 5 |
+
+| Round | Order as run | Batch ms | Late wait ms | Policy starts | Decisions |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Per call | 3360 | 1010 | 25 | 25 |
+| 1 | Warm | 2926 | 439 | 5 | 43 |
+| 2 | Warm | 3051 | 413 | 5 | 39 |
+| 2 | Per call | 3371 | 629 | 20 | 20 |
+| 3 | Per call | 3277 | 625 | 23 | 23 |
+| 3 | Warm | 3075 | 470 | 5 | 42 |
+| 4 | Warm | 2935 | 434 | 5 | 43 |
+| 4 | Per call | 3327 | 931 | 24 | 24 |
+
+
+Each batch completed five jobs on two slots. All 48 results for cuts
+80, 88, 96, 108, 112 and 120 matched by cut, with 192 bytes of digests
+retained per pool. The aggregate SHA-256 was
+`900a1737cd093011e397b35e5de7b9d99d47ed5e636f70e0099b5a5f6389290d`.
+The sibling started before the owner finished in every batch. The
+nested writer waited. These are packet checks without rendering.
+
+The warm batches and late waits were shorter in all four pairs.
+The first job's median wait **rose** from 336 to 369 ms. Launchers
+had time to poll more often, with 47.5 versus 30 median scans per
+batch and more total scan time. The owner also waits for a scripted
+input, and worker times vary. Four pairs on one shared host cannot
+predict a speedup for other workloads. Keep this option for repeated
+admission calls when there is memory for the waiting Node processes.
 
 ### Reuse unchanged waits
 
@@ -246,7 +367,7 @@ The loaded export uses prefilled memory after a warmup call.
 | 255 | 5279 / 11262 | 76788 / 92652 | 141 / 305 |
 | 256 | 5552 / 5687 | 76882 / 79733 | 197 / 279 |
 
-These timings exclude locks, scans and workers. The live launcher still
+These timings exclude locks, scans and workers. The default launcher
 starts the bridge on each uncached Wasm call. No 256-process pool was run.
 
 ## Choose work at a job boundary
@@ -496,8 +617,9 @@ column identifies all shortages. A negative result rejects malformed data.
 For Wasm the [Node bridge](../tools/crew-policy.mjs) uses BigInt to preserve byte
 counts. Classic admission serializes policy calls separately from lease
 inspection. Fair admission holds the pool lock through a decision and
-its publication. Slow policy startup can delay other contenders. Cooperating writers can
-also invoke the policy independently under their own directory locks.
+its publication. Slow one-shot startup can delay other contenders.
+Cooperating writers can also invoke the policy independently under
+their own directory locks.
 No broker or network service is required.
 
 The worker inherits a locked descriptor. If the launcher dies, a live worker
