@@ -84,7 +84,10 @@ claims on declared paths. Workers can still write elsewhere.
 In a fair pool, `--fair-ms 0` protects eligible requests immediately.
 `--background` gives way to foreground work until the grace period ends.
 Use a positive `--wait` to keep a place. A zero wait tries once and can
-grant a different caller its turn before returning 75. Waiting plus
+grant a different caller its turn before returning 75. If available space
+worsens during initial selection, Crew discards the stale choice. A caller
+with time left can poll again. A zero-wait caller can therefore get 75
+even when a fresh check would still fit. Waiting plus
 active rows are bounded at 256. Workers run outside the lock.
 
 1. The launcher locks a unique ticket. It stores time, output identity
@@ -104,11 +107,147 @@ active rows are bounded at 256. Workers run outside the lock.
 `status` counts unclaimed tickets in `waiting` and includes `handoffs` in
 `active` and `used` exactly once. `queued` identifies the ticket and
 `start.wait_ms` measures local admission through worker launch. A fair
-`blocked` event reports `queue`, `pool`, `queue-full` or `capacity-changed`.
+`blocked` event can report `queue`, `pool`, `queue-full`, `capacity-changed`
+or `deadline`.
 The wait deadline includes polling for the pool lock. Filesystem calls
 and a policy invocation already in flight can still delay return.
 No background scheduler runs. Another caller or a polling waiter must
 request the next decision.
+
+## Inspect admission contention
+
+Add `--timing` to `run` to receive a final JSON `timing` event on stderr.
+Times are cumulative wall nanoseconds for this launcher. They overlap.
+
+| Field | Scope |
+| --- | --- |
+| `admission_ns` | From policy lookup through returning a lease or refusal, including retries and sleeps |
+| `lock_wait_ns`, `lock_hold_ns` | Waiting for and holding the pool lock during admission |
+| `serial_wait_ns`, `serial_hold_ns` | Classic mode's separate admission lock, including nested pool operations |
+| `scan_ns`, `scans` | Time and count of queue, lease and scratch scans during admission |
+| `policy_ns`, `policy_calls` | Native executable or Node invocation through result, including startup |
+| `wait_reuses` | Repeated polls answered by an unchanged Blood wait |
+| `worker_ns` | Spawning and supervising the child through exit, including any input delay |
+
+The scan and policy times in fair mode are **inside** the pool hold.
+Classic policy calls are inside the separate admission lock. Final cleanup
+is outside the timed sections. The workload below also times useful work
+inside the child, after any input delay.
+
+### Reuse unchanged waits
+
+In a new private pool, add `--reuse-waits` alongside `init --fair-ms 0`
+or any other promotion delay. Both classic retries and ordinary fair
+pools retain their existing decision frequency.
+
+Each launcher can remember **one wait**, exclusively for its pinned
+policy. Every poll still scans. Reuse requires identical effective limits,
+reserves, fixed charges, ordered rows, ticket identities and output
+eligibility. A promotion of any waiting row, including a foreground job,
+invalidates the answer. So do a clock regression, an incomplete scan
+or a changed snapshot. This relies on [Crew's Blood selector](../examples/crew/queue.blood)
+reading time only at promotion boundaries. Leave reuse off for a policy
+with other time dependencies.
+
+Grants are never reused. A fresh decision still runs under the lock
+and a positive selection still requires a second scan. If retained usage
+rises or free space falls during pickup, the launcher asks Blood once
+more about the updated charges. An unsafe or repeatedly worsening result
+returns 75. An expired fair request also returns 75 if its lease or
+artifact lookup took it past the deadline before spawning. This guards
+the decision to spawn. The OS controls when the child gets CPU time.
+
+### Reproduce the measurements
+
+Run `make crew-contention` on two available CPU slots. To use existing
+binaries, run these from the source root with an absolute build directory.
+
+```sh
+out="$PWD/build"
+python3 -B tests/crew-contention.py --native "$out/crew/admit" --seedlight "$out/seedlight/seedlight.wasm"
+python3 -B tests/crew-contention.py --wasm "$out/crew/crew.wasm" --seedlight "$out/seedlight/seedlight.wasm"
+node tests/crew-depth.mjs "$out/crew/admit" "$out/crew/crew.wasm"
+```
+
+[The Linux trace](../tests/crew-contention.py) rotates classic, fair and
+fair with reuse over three rounds per adapter. Both fair modes use zero
+grace. The Wasm adapter starts Node per policy call. Both adapters use the
+same Seedlight Wasm film module for work. Omitting `--seedlight` selects
+a smaller hash fixture, outside the measurements below.
+
+After an owner starts, submit a writer in its subtree, a two-slot edit
+at 150 ms and a sibling at 400 ms. Release 32,768 bytes of external
+scratch at 950 ms, submit a late arrival at 1,100 ms and deliver the
+owner's input at 1,600 ms. Only the owner waits on an input pipe. The
+two-slot job checks two cuts concurrently. Its RAM request plus the
+owner's exceeds the pool limit. The sibling can proceed when disk
+pressure clears. This exercises more than pure CPU contention.
+
+All **18 traces** on a shared Linux machine completed five jobs and six
+distinct cuts apiece. All 108 cut results matched the first checked trace
+by cut. Each [edit check](../tests/seedlight-shot.mjs) compares 240
+packets against cut 96, verifying the expected camera changes and
+unchanged scene data. The six digests retained **192 bytes** per pool.
+Each trace shared one immutable input inode across workers. The sibling
+started before the owner finished in all 18 traces. The nested writer
+never overlapped the owner's work. These are packet checks without
+rendering.
+
+Each pair is the **median / observed maximum** of three runs, in ms
+except counts. Aggregate metrics sum over the five launchers in a run
+before summarizing. Concurrent work overlaps. Wall time runs from
+first submission through launcher exits, excluding pool setup.
+
+| Mode | Wall | Pool lock wait | Pool lock hold | Scan time | Policy incl. startup | Work inside workers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native classic | 3217 / 3276 | 0.1 / 0.1 | 81 / 87 | 69 / 74 | 34 / 48 | 786 / 817 |
+| Native fair | 2957 / 2979 | 10.5 / 61.3 | 404 / 420 | 156 / 157 | 143 / 154 | 815 / 869 |
+| Native reuse | 3033 / 3126 | 40.9 / 76.3 | 314 / 330 | 161 / 161 | 58 / 59 | 807 / 811 |
+| Node classic | 3591 / 3596 | 0.1 / 0.2 | 85 / 86 | 69 / 72 | 828 / 839 | 750 / 783 |
+| Node fair | 3258 / 3319 | 945.7 / 974.6 | 1858 / 1944 | 77 / 79 | 1727 / 1798 | 864 / 920 |
+| Node reuse | 3334 / 3416 | 750.7 / 1107.8 | 1617 / 1837 | 102 / 103 | 1450 / 1678 | 853 / 859 |
+
+| Mode | Policy calls | Reused waits | Nested wait | Two-slot wait | Sibling wait | Late wait |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native classic | 11 / 12 | 0 / 0 | 2031 / 2155 | 2361 / 2390 | 625 / 683 | 390 / 441 |
+| Native fair | 46 / 47 | 0 / 0 | 1907 / 1924 | 2147 / 2189 | 631 / 644 | 391 / 472 |
+| Native reuse | 19 / 20 | 22 / 25 | 1880 / 1895 | 2155 / 2174 | 587 / 641 | 404 / 435 |
+| Node classic | 12 / 12 | 0 / 0 | 2152 / 2683 | 2766 / 2788 | 745 / 751 | 635 / 640 |
+| Node fair | 21 / 22 | 0 / 0 | 1956 / 2050 | 2401 / 2503 | 687 / 696 | 619 / 668 |
+| Node reuse | 19 / 22 | 7 / 10 | 2003 / 2008 | 2447 / 2514 | 650 / 835 | 567 / 1030 |
+
+Job waits include launcher startup through entry into the child.
+In classic mode the additional serial lock contributed 1.3 / 4.1 ms of wait
+and 115.7 / 137.5 ms of hold with native admission. With Node it contributed
+194.4 / 304.8 ms of wait and 924.6 / 929.7 ms of hold.
+
+Reuse reduced median fair lock hold for both adapters. **Ordinary fair
+finished sooner at the median** by about 76 ms in both comparisons.
+The worst observed late wait with Node increased from 668 to 1,030 ms
+with reuse. Reuse saves process invocations on stable waits. It still
+pays for scans and may poll more often. These are small samples with
+controlled timing, insufficient to predict throughput or tail latency.
+
+### Check synthetic queue depth
+
+`make crew-depth` runs [synthetic snapshots](../tests/crew-depth.mjs),
+including cancellation, nested outputs, safe backfill and changes in
+RAM and retained bytes. The native process, Node bridge and loaded Wasm
+export agreed through 256 rows and rejected 257. Only the backfill
+case is timed below. Values are **median / maximum microseconds** for
+five calls per depth. Process times include startup and standard I/O.
+The loaded export uses prefilled memory after a warmup call.
+
+| Rows | Native process | Node process | Loaded Wasm call |
+| ---: | ---: | ---: | ---: |
+| 16 | 5199 / 8256 | 69547 / 75318 | 36 / 3247 |
+| 64 | 3407 / 3832 | 55820 / 61375 | 58 / 59 |
+| 128 | 4395 / 4992 | 76107 / 77187 | 111 / 1209 |
+| 255 | 5279 / 11262 | 76788 / 92652 | 141 / 305 |
+| 256 | 5552 / 5687 | 76882 / 79733 | 197 / 279 |
+
+These timings exclude locks, scans and workers. The live launcher still
+starts the bridge on each uncached Wasm call. No 256-process pool was run.
 
 ## Choose work at a job boundary
 

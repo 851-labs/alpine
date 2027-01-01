@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import fcntl
+import functools
 import hashlib
 import json
 import math
@@ -39,6 +40,29 @@ def vector(text):
     return values
 
 
+# One command per launcher. Instrument only admission and child lifetime,
+# never worker scratch locks or the final cleanup scan.
+metrics = None
+
+
+def timed(field, calls=None):
+    def decorate(fn):
+        @functools.wraps(fn)
+        def measure(*args, **kwargs):
+            if metrics is None:
+                return fn(*args, **kwargs)
+            start = time.perf_counter_ns()
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                metrics[field] += time.perf_counter_ns() - start
+                if calls:
+                    metrics[calls] += 1
+        return measure
+    return decorate
+
+
+@timed("policy_ns", "policy_calls")
 def invoke(module, args):
     if isinstance(module, Path):
         result = subprocess.run([str(module), *args], stdin=subprocess.DEVNULL,
@@ -63,10 +87,13 @@ def check_private(fd):
 
 
 @contextlib.contextmanager
-def gate(root, *, blocking=True, deadline=None):
+def gate(root, *, blocking=True, deadline=None, track=None):
     # Lock the directory itself. Never unlink a live mutex or use PID expiry.
     fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
+        if track and metrics is not None:
+            before = time.perf_counter_ns()
+            acquired = None
         flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
         if deadline is None:
             fcntl.flock(fd, flags)
@@ -83,13 +110,22 @@ def gate(root, *, blocking=True, deadline=None):
                         yield None
                         return
                     time.sleep(.01)
+        if track and metrics is not None:
+            acquired = time.perf_counter_ns()
         check_private(fd)
         yield fd
     finally:
         os.close(fd)
+        if track and metrics is not None:
+            end = time.perf_counter_ns()
+            metrics[track + "_wait_ns"] += (acquired or end) - before
+            if acquired is not None:
+                metrics[track + "_hold_ns"] += end - acquired
 
 
 def init(root, args):
+    if args.reuse_waits and args.fair_ms is None:
+        raise ValueError("--reuse-waits requires --fair-ms")
     if args.min_free < 0 or args.min_free > MAX:
         raise ValueError("invalid scratch free-space floor")
     native = args.native_policy is not None
@@ -125,6 +161,8 @@ def init(root, args):
             raise ValueError("policy changed during initialization")
         if args.fair_ms is not None:
             config["fair_ms"] = args.fair_ms
+            if args.reuse_waits:
+                config["reuse_waits"] = True
             (root / "queue").mkdir(mode=0o700)
             config["queue_id"] = identity(root / "queue")
         # Immutable for the lifetime of this pool, including during admission.
@@ -291,6 +329,7 @@ def tickets(root, state):
                 path.unlink()
 
 
+@timed("scan_ns", "scans")
 def scan(root, config, success=None):
     """Under gate. Only the successful launcher's final scan can discard output."""
     state = Snapshot()
@@ -424,7 +463,23 @@ def write_scratch(name, data):
     return scratch / name
 
 
-def choose(module, config, bounds, state):
+class WaitResult:
+    """At most one negative answer, local to this launcher and pinned policy."""
+    previous = None
+    last_ms = 0
+
+    @staticmethod
+    def key(header, rows, state, ordered):
+        # crew_choose_ranges reads the clock only at since + grace. Include
+        # foreground rows too: their eligibility for CPU drain also changes.
+        now, grace = header[:2]
+        ages = tuple(now >= row[1] + grace for row in rows if row[0] == 0)
+        live = tuple((r.get("ticket"), r.get("owner")) for r in state.running)
+        waiting = tuple(r["ticket"] for r in ordered)
+        return header[1:], rows, ages, live, waiting
+
+
+def choose(module, config, bounds, state, reuse):
     """Encode one crew_choose snapshot. Blood owns priority, drain and fit."""
     fixed = state.used.copy()
     rows = []
@@ -457,21 +512,34 @@ def choose(module, config, bounds, state):
                      start, *row["need"], end])
     header = [time.monotonic_ns() // 1_000_000, config["fair_ms"], *bounds,
               *config["reserve"], *fixed]
+    if reuse is not None:
+        key = reuse.key(header, rows, state, ordered)
+        forward = header[0] >= reuse.last_ms
+        reuse.last_ms = header[0]
+        if forward and key == reuse.previous:
+            if metrics is not None:
+                metrics["wait_reuses"] += 1
+            return None
+        reuse.previous = None
     index = invoke(module, ["--choose-ranges", *(str(x) for row in [header, *rows] for x in row)])
     if index == 0:
+        if reuse is not None:
+            reuse.previous = key
         return None
     if not 1 <= index <= len(rows) or rows[index - 1][0] != 0:
         raise ValueError("invalid crew_choose result")
     return ordered[index - 1 - len(state.running)]
 
 
-def dispatch(root, config, module, state, owner):
+def dispatch(root, config, module, state, owner, reuse):
     # The queue and all claims share one gate. A contender may grant another
     # launcher's ticket, but never learns or executes the other command.
     if state.uncertain() or not state.waiting:
+        if reuse is not None:
+            reuse.previous = None
         return
     bounds = limits(root, config)
-    row = choose(module, config, bounds, state)
+    row = choose(module, config, bounds, state, reuse)
     if row is None:
         return
     token = row["ticket"]
@@ -487,27 +555,35 @@ def dispatch(root, config, module, state, owner):
 
 
 def pickup(root, config, module, state, token):
-    # A stopped owner can wake up to more retained bytes or less free space.
-    # Its grant is already charged. Never count that request a second time.
-    bounds = limits(root, config)
-    if state.uncertain() or policy(module, bounds, config["reserve"], state.used, ZERO):
-        return False
-    fresh = scan(root, config)
-    return (token in fresh.handoffs and not fresh.uncertain()
-            and fresh.used[5] <= state.used[5] and limits(root, config)[5] >= bounds[5]
-            and valid_output(state.handoffs[token]["output"]))
+    # The grant is charged already. Another worker can finish an output
+    # during policy startup. Give Blood one fresh decision if that changed
+    # the charge or free space, then fail closed on continued churn.
+    for _ in range(2):
+        bounds = limits(root, config)
+        if cancelled or state.uncertain() or policy(module, bounds, config["reserve"],
+                                                    state.used, ZERO):
+            return False
+        fresh = scan(root, config)
+        if (token not in fresh.handoffs or fresh.uncertain()
+                or not valid_output(fresh.handoffs[token]["output"])):
+            return False
+        if fresh.used[5] <= state.used[5] and limits(root, config)[5] >= bounds[5]:
+            return True
+        state = fresh
+    return False
 
 
 def fair_acquire(root, config, args, module):
     token = secrets.token_hex(16)
     pending = root / "queue" / (token + ".wait")
     deadline = args.deadline
+    reuse = WaitResult() if config.get("reuse_waits") else None
     first = True
     # A locked inode follows the owner from submission through handoff.
     # The gate covers both the choice and publication of the reservation.
     with contextlib.ExitStack() as stack:
         while True:
-            with gate(root, deadline=deadline) as lock:
+            with gate(root, deadline=deadline, track="lock") as lock:
                 if lock is None:
                     reason = "pool"
                     break
@@ -537,7 +613,7 @@ def fair_acquire(root, config, args, module):
                 if grant:
                     ready = pickup(root, config, module, state, token)
                 else:
-                    ready = dispatch(root, config, module, state, token)
+                    ready = dispatch(root, config, module, state, token, reuse)
                 if ready or grant or not deadline:
                     current.unlink(missing_ok=True)
                     if cancelled or (deadline and time.monotonic_ns() >= deadline):
@@ -558,6 +634,7 @@ def fair_acquire(root, config, args, module):
         emit("blocked", reasons=[reason])
 
 
+@timed("admission_ns")
 def acquire(root, config, args):
     module = module_for(root, config)
     if "fair_ms" in config:
@@ -570,8 +647,8 @@ def acquire(root, config, args):
     reasons = None
     delay = .02
     while not cancelled:
-        with gate(root / "objects"):
-            with gate(root):
+        with gate(root / "objects", track="serial"):
+            with gate(root, track="lock"):
                 state = scan(root, config)
                 snapshot = (limits(root, config), state.used, state.uncertain(),
                             state.occupied(args.output))
@@ -584,7 +661,7 @@ def acquire(root, config, args):
                 else:
                     reasons = policy(module, bounds, config["reserve"], used, args.need)
             if not reasons:
-                with gate(root):
+                with gate(root, track="lock"):
                     # Retained and live bytes can change during policy evaluation.
                     current = scan(root, config)
                     if not valid_output(args.output):
@@ -661,7 +738,15 @@ def execute(root, config, args):
     args.output = output_for(root, args.output)
     submitted = time.monotonic_ns()
     args.deadline = submitted + int(args.wait * 1e9) if args.wait else 0
-    allocation = acquire(root, config, args)
+    global metrics
+    if args.timing:
+        metrics = dict(lock_wait_ns=0, lock_hold_ns=0, serial_wait_ns=0, serial_hold_ns=0,
+                       scan_ns=0, scans=0, policy_ns=0, policy_calls=0, wait_reuses=0,
+                       admission_ns=0, worker_ns=0)
+    try:
+        allocation = acquire(root, config, args)
+    finally:
+        args.measurements, metrics = metrics, None
     if not allocation:
         return 128 + cancelled if cancelled else 75
     scratch, lease, record = allocation
@@ -677,12 +762,20 @@ def execute(root, config, args):
             env["ALPINE_ARTIFACT"] = str(artifacts.read_path(root / "objects", args.read))
         if cancelled:
             return 128 + cancelled
+        # The lease and artifact lookup can outlast an admission deadline.
+        if "fair_ms" in config and args.deadline and time.monotonic_ns() >= args.deadline:
+            emit("blocked", reasons=["deadline"])
+            return 75
         # The worker keeps the lock even if this launcher is killed.
+        if args.timing:
+            launch = time.perf_counter_ns()
         child = subprocess.Popen(args.command, cwd=scratch, env=env,
                                  start_new_session=True, pass_fds=(lease.fileno(),))
         emit("start", pid=child.pid, need=args.need,
              wait_ms=(time.monotonic_ns() - submitted) // 1_000_000)
         result = supervise(child, scratch, record)
+        if args.timing:
+            args.measurements["worker_ns"] = time.perf_counter_ns() - launch
         if result == 0 and not cancelled:
             success = scratch
         return result
@@ -709,6 +802,8 @@ def main():
     create.add_argument("--reserve", type=vector, default=ZERO)
     create.add_argument("--min-free", type=int, default=0, help="scratch volume floor in bytes")
     create.add_argument("--fair-ms", type=int, help="enable fair claims after this grace in ms")
+    create.add_argument("--reuse-waits", action="store_true",
+                        help="reuse an unchanged fair wait until the next promotion")
     create.add_argument("--retained", type=Path, help="also charge this read-only scratch tree")
     subs.add_parser("status")
     put = subs.add_parser("put")
@@ -719,6 +814,7 @@ def main():
     worker = subs.add_parser("run")
     worker.add_argument("--need", type=vector, required=True)
     worker.add_argument("--wait", type=float, default=0, metavar="SECONDS")
+    worker.add_argument("--timing", action="store_true", help="report admission and worker wall times")
     worker.add_argument("--background", action="store_true", help="lower priority until promotion")
     worker.add_argument("--output", type=Path, help="exclusive existing output directory")
     worker.add_argument("--read", metavar="DIGEST")
@@ -743,7 +839,11 @@ def main():
     elif args.action == "edit":
         print(artifacts.edit(root / "objects", args.digest, args.dest))
     else:
-        return execute(root, config, args)
+        try:
+            return execute(root, config, args)
+        finally:
+            if getattr(args, "measurements", None) is not None:
+                emit("timing", **args.measurements)
 
 
 if __name__ == "__main__":

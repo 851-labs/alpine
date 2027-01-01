@@ -30,3 +30,11 @@ crew-fair-test: $(crew_native) $(crew_policy)
 .PHONY: crew-mixed
 crew-mixed: $(crew_native)
 	python3 -B tests/crew-mixed.py "$(abspath $(crew_native))"
+
+.PHONY: crew-depth crew-contention
+crew-depth: $(crew_native) $(crew_policy)
+	node tests/crew-depth.mjs "$(abspath $(crew_native))" "$(abspath $(crew_policy))"
+
+crew-contention: $(crew_native) $(crew_policy) seedlight-wasm
+	python3 -B tests/crew-contention.py --native "$(abspath $(crew_native))" --seedlight "$(abspath $(seedlight_dir)/seedlight.wasm)"
+	python3 -B tests/crew-contention.py --wasm "$(abspath $(crew_policy))" --seedlight "$(abspath $(seedlight_dir)/seedlight.wasm)"

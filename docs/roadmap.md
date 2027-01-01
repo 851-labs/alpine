@@ -37,11 +37,11 @@ copying the project or silently changing another agent's inputs.
 
 | Owner | Verified first step | Next gate |
 | --- | --- | --- |
-| Echo and engine lead | [Crew](crew.md#claim-a-turn-with-competing-processes) turns a Blood decision into an atomic Linux reservation. Native and Wasm policies agreed on 230 deterministic decisions. Competing launchers protected nested outputs and recovered abandoned grants | Exercise long queues under changing external load, measure time in policy and under lock, and test durable cancellation across host restarts. Keep system scheduling independent |
+| Echo and engine lead | [Crew](crew.md#inspect-admission-contention) measures lock, scan, policy and worker time. Opt-in wait reuse lowered median lock hold in the measured Linux trace. Native and Wasm decisions matched through 256 synthetic rows | Reduce uncached policy startup without weakening atomic publication. Test durable cancellation across host restarts. Keep system scheduling independent |
 | Reed | Concurrent publishers converge on one immutable snapshot. Private edits have independent inodes | Bind build keys to toolchain, flags and dependency digests. Verify interruption recovery and reader-safe retention across machines |
-| Quinn and Reed | Linux process tests cover one- and two-core waits, cancellation under a contended lock, writer overlap, crash recovery and scratch growth during handoff | Exercise large queues and late cancellations on each native host, including child programs that close inherited descriptors |
-| Iris | [Local mixed workload](crew.md#measure-real-processes) compares waiting, completed outputs and retained bytes in classic and fair pools | Measure output contention across workloads and queue sizes under repeated trials |
-| Engine lead | Four concurrent Seedlight edit requests on two slots matched all serial packet hashes using one Wasm file | Measure queue and startup costs separately, including losses. Move the Python POSIX adapter into Blood, verify native Windows and Apple locking and test a browser worker backend |
+| Quinn and Reed | [Late results](../tests/test_crew_late.py) exercise changed charges, cancellation and real deadlines at selection, pickup and before launch. [Depth tests](crew.md#check-synthetic-queue-depth) reject 257 rows | Measure larger live queues and programs that close inherited descriptors on each native host |
+| Iris | [18 Seedlight traces](crew.md#reproduce-the-measurements) matched all cuts through nested writer contention and changing retained bytes. Ordinary fair admission had lower median batch times than reuse | Compare more independent edit workloads and measure long waits with larger samples |
+| Engine lead | Four concurrent Seedlight edit requests on two slots matched all serial packet hashes using one Wasm file | Move the Python POSIX adapter into Blood, verify native Windows and Apple locking and test a browser worker backend |
 
 A [scratch stress test](../tests/test_crew_pressure.py) runs two workers
 with separate 600-byte limits and 3000 bytes in the pool. At 809 bytes
