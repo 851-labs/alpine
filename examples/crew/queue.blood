@@ -1,0 +1,147 @@
+namespace crew
+
+// A decision sees one immutable boundary snapshot. No clocks or leases here.
+// Header: now_ms, grace_ms, six limits, six reserves, six fixed charges.
+// Row: state, since_ms, background, exclusive output key, six quantities.
+// States: 0 waiting, 1 running, 2 cancelled, 3 refused, 4 externally blocked.
+@export("crew_choose")
+pub fn export_choose(q:[i64]) -> i32 { choose(q) }
+
+priv fn held(q:[i64],key:i64) -> bool {
+    if key==0 { return false }
+    for i in 0..(q.len()-20)/10 {
+        let at=20+i*10
+        if q[at]==1 && q[at+3]==key { return true }
+    }
+    false
+}
+
+priv fn earlier(q:[i64],a:u64,b:u64) -> bool {
+    if b==0 { return true }
+    // Once promoted, submission time wins even against new foreground work.
+    let low_a=q[a+2]==1 && q[0]-q[a+1]<q[1]
+    let low_b=q[b+2]==1 && q[0]-q[b+1]<q[1]
+    if low_a!=low_b { return low_b }
+    q[a+1]<q[b+1] // Stable input order breaks exact ties.
+}
+
+priv fn candidate(q:[i64],free:[i64],cpu_after_drain:i64,protected_key:i64) -> u64 {
+    let best:u64=0
+    for i in 0..(q.len()-20)/10 {
+        let at=20+i*10
+        if q[at]!=0 || !earlier(q,at,best) { continue }
+        let key=q[at+3]
+        if (key!=0 && key==protected_key) || held(q,key) { continue }
+        let aged=q[0]-q[at+1]>=q[1]
+        let fits=true
+        for j in 0..6 {
+            let available=if j==0 && aged { cpu_after_drain } else { free[j] }
+            if q[at+4+j]>available { fits=false }
+        }
+        if fits { best=at }
+    }
+    best
+}
+
+// Return a one-based row to claim, 0 to wait, or -1 for an invalid snapshot.
+// The caller must revalidate the claim and refresh the rows at every boundary.
+pub fn choose(q:[i64]) -> i32 {
+    if q.len()<20 || q.len()>2580 || (q.len()-20)%10!=0 { return -1 }
+    for v in q {
+        if v<0 { return -1 }
+    }
+    let rows=(q.len()-20)/10
+    for i in 0..rows {
+        let at=20+i*10
+        if q[at]>4 || q[at+1]>q[0] || q[at+2]>1 { return -1 }
+        if q[at]==0 {
+            let work=false
+            for j in 0..6 {
+                if q[at+4+j]>0 { work=true }
+            }
+            if !work { return -1 }
+        }
+    }
+
+    // Never count headroom, another team's reservations or retained files
+    // as recoverable capacity. Subtract in order to avoid overflow.
+    let free=Vec.filled<i64>(6,0)
+    for j in 0..6 {
+        let room=q[2+j]-q[8+j]
+        if q[14+j]>room { return 0 }
+        free[j]=room-q[14+j]
+    }
+    let pool_cpu=free[0]
+    for i in 0..rows {
+        let at=20+i*10
+        if q[at]!=1 { continue }
+        for j in 0..6 {
+            if q[at+4+j]>free[j] { return 0 }
+            free[j]-=q[at+4+j]
+        }
+    }
+    let first=candidate(q,free,pool_cpu,0)
+    if first==0 { return 0 }
+    if q[first+4]<=free[0] { return ((first-20)/10+1).to_i32() }
+
+    // Only local CPU is missing. Hold enough openings for this aged job.
+    // All still-running starts since promotion share ONE spare allowance.
+    // An earlier external blocker may have let more through. Stop refilling
+    // until those jobs finish. Never preempt an owner or guess its duration.
+    let promoted=q[first+1]+q[1]
+    let spare=pool_cpu-q[first+4]
+    for i in 0..rows {
+        let at=20+i*10
+        if q[at]==1 && q[at+1]>=promoted {
+            spare=std.num.max(0,spare-q[at+4])
+        }
+    }
+    free[0]=std.num.min(free[0],spare)
+    for j in 1..6 { free[j]-=q[first+4+j] }
+    let next=candidate(q,free,free[0],q[first+3])
+    if next==0 { return 0 }
+    ((next-20)/10+1).to_i32()
+}
+
+test "promotion uses elapsed time and stable order without wrapping" {
+    let q=Vec.filled<i64>(40,0)
+    let high:i64=9223372036854775807
+    q[0]=high-1
+    q[1]=10
+    q[2]=1000
+    q[21]=high-10
+    q[22]=1
+    q[24]=1000
+    q[31]=high-1
+    q[34]=1000
+    assert choose(q)==2
+    q[0]=high
+    assert choose(q)==1
+    q[31]=q[21]
+    assert choose(q)==1
+    q[20]=2
+    assert choose(q)==2
+    q[20]=3
+    assert choose(q)==2
+}
+
+test "reject bad rows before granting any work" {
+    let q=Vec.filled<i64>(40,0)
+    q[2]=1000
+    q[24]=1000
+    assert choose(q)== -1
+    q[34]=1
+    assert choose(q)==1
+    q[30]=5
+    assert choose(q)== -1
+    q[30]=0
+    q[31]=1
+    assert choose(q)== -1
+    q[31]=0
+    q[33]= -1
+    assert choose(q)== -1
+    let short_row=Vec.filled<i64>(29,0)
+    assert choose(short_row)== -1
+    let too_long=Vec.filled<i64>(2590,0)
+    assert choose(too_long)== -1
+}

@@ -47,10 +47,92 @@ for OS locks, process groups, live measurements and file handling.
 
 `make crew-native-test` uses both toolchains for differential checks
 including exact quantities above 2⁵³ and signed 64-bit boundaries. It
-runs the process and storage checks with native admission. On Linux the
+also runs the fair queue replay and the process and storage checks with
+native admission. On Linux the
 original 17 checks also passed with Node absent from the command search path.
 `make crew-native-demo` admits the four film checks using native Blood.
 The checks themselves still use Node to load Seedlight.
+
+## Choose work at a job boundary
+
+The [Blood selector](../examples/crew/queue.blood) is opt-in. It makes a
+decision about a queue snapshot without starting jobs, acquiring locks or
+changing the launcher's existing retry order. Run the native and Wasm
+[replays](../tests/crew-fair.mjs) together with `make crew-fair-test`.
+The tests advance a fake clock without sleeping.
+
+Foreground work goes first until a background request reaches the caller's
+grace period. Promoted jobs compete by original submission time. Equal
+times within a class keep input order. The clock keeps running when a
+request cannot use its output or needs a resource that is unavailable.
+
+When an aged request fits except for CPU held by running jobs, Crew
+protects the openings it needs. For example, a four-core request in a
+six-core pool leaves a two-core allowance for other work. All running jobs
+started since promotion count against that **same** allowance. Each
+additional start must also fit beside the protected job in every other
+dimension and use a different output. No running job is preempted.
+
+A busy output, missing GPU, insufficient memory or disk, external block
+or request larger than the pool after fixed charges cannot hold an opening.
+Crew looks for the next eligible request instead. Cancel or refuse a
+pending offer and select again at the same timestamp to release priority.
+Forward progress depends on genuine blockers clearing, older workers
+finishing and the caller offering each boundary to the selector.
+
+### Submit a snapshot
+
+Call `crew.choose(words)` from Blood or `crew_choose` with a slice of
+nonnegative signed 64-bit integers in Wasm. For the native CLI use
+`admit --choose` followed by decimal words. The Node bridge accepts
+the same arguments with the Wasm module on stdin. Keep the six resource
+columns in [launcher order](#use-the-launcher).
+
+| Words | Meaning |
+| --- | --- |
+| 0–1 | Current monotonic time and promotion delay, both in milliseconds |
+| 2–7 | Limits |
+| 8–13 | Reserved headroom |
+| 14–19 | Fixed usage including other teams' reservations and retained scratch |
+| Each following group of 10 | State, timestamp, background flag, output key, six resource quantities |
+
+Provide up to 256 rows. Use state 0 for waiting, 1 for running, 2 for
+cancelled, 3 for refused and 4 for an external dependency. Use submission
+time for waiting rows and actual start time for running rows. No future
+times. Set the background flag to 0 or 1. Use the same positive key for
+every alias of an exclusive output directory and 0 for independent
+private outputs. A running row can represent a held output alone.
+Charge resources just once, either as fixed usage or in running rows.
+
+The result is a **one-based row number**, 0 to wait or −1 for invalid
+input (native exit 64). Before starting the selected job, recheck
+capacity, private limits and output ownership under the host lock.
+Record each successful claim as running and refresh the snapshot before
+selecting again. Keep cancelled running work charged until its owner
+actually releases it. The host owns canonical paths, private directories,
+live usage checks and enforcement.
+
+### Compare scheduling rules
+
+These are synthetic minutes with a two-minute grace period. The control
+calls the existing `crew_blocked` fit check in an unfavorable polling order
+where the newest arrival tries first. Both runs use the same submissions,
+service times, output exclusion and two-core limit. The control illustrates
+a possible interleaving. It does not predict typical wait times.
+
+| Trace | Target wait, control → fair | Longest other wait, control → fair | Last finish, control → fair | Completed by minute 18 in both runs |
+| --- | ---: | ---: | ---: | ---: |
+| Staggered one-core releases | 10 → 3 | 0 → 2 | 12 → 13 | 10 jobs, 23 core-minutes |
+| Shorter output queue | 11 → 2 | 0 → 1 | 13 → 13 | 12 jobs, 13 core-minutes |
+| Longer output queue | 14 → 2 | 0 → 1 | 16 → 16 | 15 jobs, 16 core-minutes |
+
+The two-core job arrives at minute 1. Crew leaves one core idle from
+minute 3 to 4 and starts the job at the second release. At minute 10
+the control has completed eight jobs worth 19 core-minutes and the fair
+run seven worth 17. Including work still in progress, they have used
+20 and 19 core-minutes respectively. In the output traces one core stays
+free. A new foreground request wins at minute 2 and the waiting background
+request wins at minute 3 despite another arrival.
 
 ## Use the launcher
 

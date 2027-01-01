@@ -18,7 +18,11 @@ $(crew_native): $(wildcard examples/crew/*.blood examples/crew/native/*.blood) e
 
 .PHONY: crew-native crew-native-test crew-native-demo
 crew-native: $(crew_native)
-crew-native-test: $(crew_native) $(crew_policy)
+crew-native-test: crew-fair-test
 	CREW_NATIVE="$(abspath $(crew_native))" CREW_POLICY="$(abspath $(crew_policy))" python3 -B -m unittest discover -s tests -p 'test_crew_*.py' -v
 crew-native-demo: $(crew_native) seedlight-wasm
 	python3 -B tests/crew-demo.py --native $(crew_native) $(seedlight_dir)/seedlight.wasm
+
+.PHONY: crew-fair-test
+crew-fair-test: $(crew_native) $(crew_policy)
+	node tests/crew-fair.mjs "$(abspath $(crew_native))" "$(abspath $(crew_policy))"

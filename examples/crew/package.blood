@@ -1,5 +1,5 @@
 Package {
     name: "crew"
     entry: "crew.main"
-    ffi: Ffi { symbols: ["crew_blocked"] }
+    ffi: Ffi { symbols: ["crew_blocked", "crew_choose"] }
 }
