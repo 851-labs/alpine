@@ -156,8 +156,8 @@ alpine_crew run --warm-wasm --timing --wait 10 --need 1000,180000000,0,0,0,8192 
 The [launcher](../tools/crew_session.py) starts one private Node child
 before taking the pool lock. Startup counts toward a positive wait
 deadline. Submission order begins when a ticket enters the pool.
-Budget for a Node process per waiting launcher. A single decision
-can still pay startup and shutdown costs.
+[Budget for one Node process per waiter](#budget-for-waiting-launchers-on-linux).
+A single decision can still pay startup and shutdown costs.
 
 The [bridge](../tools/crew-policy.mjs) instantiates the pinned Blood
 module once. It overwrites the input for each new request. Each policy
@@ -254,6 +254,113 @@ batch and more total scan time. The owner also waits for a scripted
 input, and worker times vary. Four pairs on one shared host cannot
 predict a speedup for other workloads. Keep this option for repeated
 admission calls when there is memory for the waiting Node processes.
+
+### Budget for waiting launchers on Linux
+
+`make crew-memory` measures a private two-slot pool. It needs Linux
+`/proc` access to its own children. The same probe can use existing modules.
+
+```sh
+out="$PWD/build"
+python3 -B tests/crew-memory.py "$out/crew/crew.wasm" "$out/seedlight/seedlight.wasm"
+```
+
+A [standalone sampler](../tests/crew-memory.py) first measures a
+launcher and its gate worker holding both slots. It submits one, two
+or four real jobs. After every launcher reports that it is blocked,
+the probe samples one second of waiting, then lets the worker exit.
+The inputs, two-slot limit, zero promotion delay and release condition
+match within each pair. Ordinary fair goes first in round one and warm
+goes first in round two. Neither mode reuses a wait answer.
+
+Task 0 is the [game replay](../tests/seedlight-wasm.mjs), including
+120 simulation steps and the contact at tick 57. Tasks 84 and
+108 are [film edits](../tests/seedlight-shot.mjs), each comparing 240
+packets to cut 96. One waiter checks the game in round one and film
+in round two. Two waiters check the game and cut 108. Four run both,
+a second game check and cut 84. All read one immutable object.
+
+#### What counts against memory
+
+Read the memory arrays as **PSS, private and summed RSS in KiB**.
+Linux `smaps_rollup` divides shared pages among their users for
+proportional set size (PSS). Private is `Private_Clean` plus
+`Private_Dirty`. Summed resident set size (RSS) counts a page in
+each process mapping it. Sharing can change even when a process makes
+no allocations. None of these numbers is a memory limit.
+
+- `jobs_median` and `jobs_peak` cover the submitted launchers and
+  their children, including transient Node processes. While blocked,
+  **all of this is outside the workers' RAM requests**.
+- `pool_median` and `pool_peak` also include the gate launcher and
+  gate worker. `added` subtracts the holder-only median from the full
+  blocked pool median. This captures changes in sharing with the gate.
+- `outside_peak` includes all launchers and policy bridges, excluding
+  worker PIDs from Crew's start events. `working_peak` covers submitted
+  jobs only, during samples with at least one live Seedlight worker.
+  The sampler itself, setup commands and unrelated processes are excluded.
+
+`bridges` gives the median and largest observed policy process count.
+The sampler enumerates the launchers' children before reading memory
+and checks parent IDs. In this fixture only launchers spawn children.
+Sum the readings within each sweep, then take the median and maximum
+of each column separately. The target interval is 20 ms. Reads are
+sequential. Short processes can escape a sweep. `gone` counts reads
+lost to exits. Peaks are observed samples, never guaranteed ceilings.
+
+#### Two paired rounds
+
+These results used two CPU slots on a shared x86-64 Linux host with
+Python 3.12.3 and Node 24.19.0. Memory columns are **MiB**. PSS,
+private and RSS are medians for the waiting jobs alone. Added PSS
+uses the gate baseline above. Wait peak and work peak are sampled
+PSS for submitted jobs. Drain is the time in milliseconds from
+releasing the gate through noticing the last exit, including polling.
+
+| Round | Mode | Waiters | PSS | Private | RSS | Added PSS | Wait peak | Work peak | Drain ms |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | fair | 1 | 13.9 | 13.5 | 18.5 | 13.7 | 38.5 | 44.1 | 243 |
+| 1 | warm | 1 | 37.9 | 37.4 | 44.2 | 37.8 | 37.9 | 45.9 | 251 |
+| 1 | fair | 2 | 37.8 | 37.0 | 48.8 | 37.6 | 52.8 | 76.0 | 409 |
+| 1 | warm | 2 | 60.8 | 45.1 | 88.4 | 60.7 | 65.2 | 71.7 | 349 |
+| 1 | fair | 4 | 68.6 | 67.3 | 89.4 | 68.3 | 79.1 | 100.9 | 732 |
+| 1 | warm | 4 | 106.4 | 90.2 | 176.7 | 106.1 | 110.6 | 122.1 | 615 |
+| 2 | warm | 1 | 37.9 | 37.4 | 44.2 | 37.8 | 37.9 | 49.1 | 309 |
+| 2 | fair | 1 | 13.9 | 13.5 | 18.5 | 13.8 | 38.5 | 49.4 | 224 |
+| 2 | warm | 2 | 60.8 | 45.1 | 88.3 | 60.6 | 63.6 | 77.3 | 433 |
+| 2 | fair | 2 | 37.4 | 36.6 | 48.4 | 37.2 | 52.4 | 61.7 | 385 |
+| 2 | warm | 4 | 106.4 | 90.3 | 176.8 | 106.2 | 110.3 | 121.3 | 502 |
+| 2 | fair | 4 | 67.6 | 66.4 | 88.2 | 67.4 | 79.2 | 97.2 | 816 |
+
+All 14 game replays passed across 12 batches. All 14 film digests
+matched by cut. The two edits produced distinct digests. Each blocked
+window had 50 sweeps. Thirteen process readings disappeared during
+those 600 sweeps, all in ordinary fair mode. The gate alone used
+about 17.8 MiB PSS. Ordinary launchers shared the lock so their
+one-shot policy processes ran one at a time. Each warm waiter kept
+its own Node process alive. At depth four the highest observed PSS
+outside worker requests was 93.4 MiB in ordinary mode and 124.3 MiB
+warm across all phases, including the gate launcher. Do not add
+peaks from different sweeps.
+
+Two further trials each queued a game and film job behind the gate.
+Cancelling the game returned 143. The remaining film request expired
+at its 2.6 s deadline with code 75. Neither worker started. Median
+waiting PSS went from 40.2 to 13.9 MiB in ordinary mode and 60.8 to
+40.6 MiB warm. After expiry only the gate tree remained. After every
+trial, the standalone child subreaper found no descendants and Crew
+reported zero active leases, waiters, handoffs and charges.
+
+**Choosing a mode.** Keep ordinary admission for a single waiter
+or when memory is tight. With two waiters the drain results split.
+At four, warm admission added 38–39 MiB of median waiting PSS
+over ordinary admission. Both four-job drains were shorter with
+the warm option.
+For a small queue that polls frequently, consider `--warm-wasm` if
+you can budget for those processes alongside your workers. Check
+[whole batches](#launcher-startup-measurements) on your workload.
+Two rounds with controlled waits cannot establish a general cutoff
+or predict costs for a large pool.
 
 ### Reuse unchanged waits
 

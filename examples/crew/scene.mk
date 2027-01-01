@@ -45,3 +45,7 @@ crew-session-test: $(crew_policy)
 
 crew-startup: $(crew_policy) seedlight-wasm
 	python3 -B tests/crew-contention.py --wasm "$(abspath $(crew_policy))" --seedlight "$(abspath $(seedlight_dir)/seedlight.wasm)" --compare-startup
+
+.PHONY: crew-memory
+crew-memory: $(crew_policy) seedlight-wasm
+	python3 -B tests/crew-memory.py "$(abspath $(crew_policy))" "$(abspath $(seedlight_dir)/seedlight.wasm)"
