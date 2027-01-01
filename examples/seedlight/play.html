@@ -51,7 +51,7 @@ output{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 </div>
 </section>
 <nav><p role="status" id="status">Load a trusted module to begin.</p>
-<button disabled id="start">Start with sound</button></nav>
+<button disabled id="start">Start with sound</button><button id="playFilm" hidden>Play film</button></nav>
 <div id="timeline" role="group" aria-label="Film preview" hidden>
 <label><input id="film" type="checkbox" autocomplete="off">Film preview</label>
 <label class="scrub">Frame <input id="frame" type="range" min="0" max="239" step="1" value="0" disabled></label>
@@ -79,6 +79,7 @@ function fail(error) {
 
 // Blood owns the indexed hull, transforms, lens, shades and sample data.
 // Reacquire each typed view after a call that can grow Wasm memory.
+const filmFrames = 240, samplesPerFrame = 2000, sampleRate = 48000
 async function load(file) {
     const mod = await WebAssembly.compile(await file.arrayBuffer())
     require(WebAssembly.Module.imports(mod).length === 0, 'Unexpected Wasm imports')
@@ -97,6 +98,8 @@ async function load(file) {
     const vertices = span(Float32Array, 267)
     const indices = span(Uint16Array, 360)
     const sound = span(Float32Array, 1920)
+    const block = typeof api.seedlight_film_audio === 'function'
+        ? span(Float32Array, samplesPerFrame) : null
     require(api.seedlight_mesh(...vertices.args, ...indices.args) === 360, 'Invalid mesh')
     require(api.seedlight_pop(...sound.args) === 1920, 'Invalid pop')
     const draw = renderer(vertices.data(), indices.data())
@@ -109,6 +112,16 @@ async function load(file) {
             return event
         },
         filmAvailable: typeof api.seedlight_shot === 'function',
+        audioAvailable: !!block,
+        soundtrack(context, cut) {
+            const buffer = context.createBuffer(1, filmFrames * samplesPerFrame, sampleRate)
+            for (let i = 0; i < filmFrames; ++i) {
+                const offset = api.seedlight_film_audio(i, cut, ...block.args)
+                require(offset === i * samplesPerFrame, 'Invalid film audio at frame ' + i)
+                buffer.copyToChannel(block.data(), 0, offset)
+            }
+            return buffer
+        },
         show(index, cut) {
             const count = index === undefined
                 ? api.seedlight_view(...words.args, ...frame.args)
@@ -296,22 +309,107 @@ function play(game) {
         delete shot.dataset.frame
         delete shot.dataset.cut
     }
+    // A separate transport keeps film audio out of the game's pause state.
+    // The cursor is a PCM sample, so pausing during a cue never replays it.
+    const playFilm = document.querySelector('#playFilm')
+    const length = filmFrames * samplesPerFrame
+    let clock, track, trackCut, run, cursor = 0
+    function position() {
+        if (run?.start === undefined) return cursor
+        // Floating-point subtraction can turn 512 elapsed samples into 511.999…
+        return Math.min(length, cursor + Math.round((clock.currentTime - run.start) * sampleRate))
+    }
+    function stopFilm() {
+        if (run) {
+            cancelAnimationFrame(run.request)
+            if (run.source) {
+                run.source.stop()
+                run.source.disconnect()
+            } else {
+                clock?.suspend().catch(() => {})
+            }
+            run = undefined
+        }
+        playFilm.textContent = cursor === length ? 'Replay film' : 'Play film'
+    }
+    function drawFilm(index) {
+        frame.value = index
+        game.show(index, cut.valueAsNumber)
+        Object.assign(shot.dataset, {frame:index, cut:cut.valueAsNumber})
+        shot.textContent = 'Frame ' + index + ' · Cut ' + cut.valueAsNumber
+    }
     function scrub() {
         if (!film.checked) return
+        cursor = frame.valueAsNumber * samplesPerFrame
+        stopFilm()
         clearShot()
+        playFilm.disabled = true
         if (!cut.validity.valid) {
             status.textContent = 'Enter a whole cut frame from 1 to 239.'
             return
         }
-        const index = frame.valueAsNumber
-        const boundary = cut.valueAsNumber
         try {
-            game.show(index, boundary)
-            Object.assign(shot.dataset, {frame:index, cut:boundary})
-            shot.textContent = 'Frame ' + index + ' · Cut ' + boundary
+            drawFilm(frame.valueAsNumber)
+            playFilm.disabled = false
             status.textContent = 'Film preview · 24 fps · Uncheck to return to play.'
         } catch (e) { status.textContent = e.message }
     }
+    function pauseFilm(atEnd = false) {
+        cursor = atEnd ? length : position()
+        stopFilm()
+        const end = cursor === length
+        drawFilm(end ? filmFrames - 1 : Math.floor(cursor / samplesPerFrame))
+        status.textContent = end ? 'End of film · 10 seconds' : 'Film paused · 24 fps'
+    }
+    function advance(take) {
+        if (take !== run) return
+        try {
+            const sample = position()
+            if (sample === length) return pauseFilm()
+            const index = Math.floor(sample / samplesPerFrame)
+            if (index !== frame.valueAsNumber) drawFilm(index)
+            take.request = requestAnimationFrame(() => advance(take))
+        } catch (e) {
+            stopFilm()
+            status.textContent = e.message
+        }
+    }
+    playFilm.onclick = async () => {
+        if (run) return pauseFilm()
+        if (!film.checked || !cut.validity.valid) return
+        const take = run = {}
+        try {
+            clock ??= new AudioContext({sampleRate})
+            playFilm.textContent = 'Pause film'
+            await clock.resume()
+            if (run !== take) return  // Seek, mode change or pause while unlocking audio.
+            if (trackCut !== cut.valueAsNumber) {
+                track = game.soundtrack(clock, cut.valueAsNumber)
+                trackCut = cut.valueAsNumber
+            }
+            if (cursor === length) cursor = 0
+            const source = clock.createBufferSource()
+            source.buffer = track
+            source.connect(clock.destination)
+            source.onended = () => {
+                if (take === run) pauseFilm(true)
+                // Let the last stop reach the audio graph before suspending it.
+                if (!run) clock.suspend().catch(() => {})
+            }
+            take.start = clock.currentTime
+            source.start(take.start, cursor / sampleRate)
+            take.source = source
+            status.textContent = 'Playing film · 24 fps · Sound on'
+            advance(take)
+        } catch (e) {
+            if (run !== take) return
+            stopFilm()
+            status.textContent = e.message
+        }
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden && run) pauseFilm()
+    })
     film.checked = false
     if (game.filmAvailable) {
         document.querySelector('#timeline').hidden = false
@@ -319,6 +417,8 @@ function play(game) {
         film.oninput = () => {
             release()
             button.disabled = film.checked
+            button.hidden = film.checked && game.audioAvailable
+            playFilm.hidden = !button.hidden
             frame.disabled = cut.disabled = !film.checked
             document.querySelector('#controls').hidden = film.checked
             if (film.checked) {
@@ -326,6 +426,7 @@ function play(game) {
                 scrub()
                 return
             }
+            stopFilm()
             clearShot()
             try {
                 show()
@@ -343,7 +444,7 @@ function play(game) {
             film.disabled = button.disabled = true
             if (!audio) {
                 audio = new AudioContext()
-                pop = audio.createBuffer(1,game.pcm.length,48000)
+                pop = audio.createBuffer(1,game.pcm.length,sampleRate)
                 pop.copyToChannel(game.pcm,0)
             }
             release()

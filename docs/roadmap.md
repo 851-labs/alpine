@@ -149,7 +149,11 @@ build/seedlight/scrub ppm 96 108 > draft.ppm
 4. Render the full ten seconds and 480000 audio sample frames in Alpine.
    The shared Wasm audio export now produces the original 480000 mono
    samples per cut, with a bit-exact contact pop when seeking backward.
-   Browser playback against a film clock and a final mix remain open.
+   [Offline Chromium playback](seedlight.md#verify-contact-timing) follows
+   the Web Audio clock. The browser test checks the scheduled samples,
+   pause during the cue, seeking and return to live play. A ten-second
+   preview ran on Linux with hardware WebGL. Speaker output, presentation
+   timing on real displays and a final mix remain open.
    Check contact at the mesh, gaze, continuity, light and sync in motion.
    Deliver a lossless sequence, synchronized master and review encode.
    Reproduce from an empty output folder. All assets, animation and edits

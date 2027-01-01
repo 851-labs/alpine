@@ -32,10 +32,18 @@ readout** for tick, position in centimetres, contact tick, pops and glow.
 Once the local module loads, check **Film preview**. Try frame 72 for
 hand contact, then frame 100. Change **Cut** from 96 to 108 to see the
 other camera at the same instant. Scrub anywhere from 0 to 239. The two
-shots use the same mesh and instance buffer as the game. The preview is
-silent. Returning to play restores the frozen state without replaying
-keyboard input or accumulating the elapsed preview time. Modules predating
-the shot export keep the game controls and hide the film controls.
+shots use the same mesh and instance buffer as the game.
+
+Choose **Play film** to watch from the selected frame with sound. The
+ten-second film starts with a wide view. The bud pops on contact at frame
+72. **Pause film** keeps your place within the current audio sample block.
+Press **Play film** again to continue, or change the frame or cut to stop
+and seek silently. At the end **Replay film** returns to frame zero.
+Hiding the tab pauses the film. Uncheck **Film preview** to return to
+the game with its original running or paused state and cue count.
+
+Use a module with both shot and film audio exports for playback. Earlier
+shot-only modules keep silent scrubbing. Game-only modules hide the timeline.
 
 ## Test the result
 
@@ -90,7 +98,19 @@ frame contains 2000 samples at 48 kHz. The test reads both cuts backward
 and compares every sample bit to the playable pop or silence. Contact on
 frame 72 starts at sample 144000. Both cuts contain the same 1920-sample
 sound and an 80-sample silent tail on that frame. This checks PCM in
-memory. The film scrubber does not play sound.
+memory.
+
+Use `node tests/seedlight-playback.cjs build/seedlight/seedlight.wasm`
+with the local Playwright setup above to check the actual browser player.
+It compares the scheduled Web Audio buffer to the live cue, pauses during
+the pop, checks the resumed sample, edits a cut, replays after frame 239
+and returns to both a running and a paused game.
+
+Blood supplies the audio, poses and cameras. The browser assembles the
+selected cut into one 48 kHz mono buffer and samples the film using the
+Web Audio clock. If rendering falls behind, the player skips ahead to the
+current frame. Use the slider to inspect a specific frame. This is a
+real-time preview. Device latency and physical speaker output are untested.
 
 ## Host contract
 
